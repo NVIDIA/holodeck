@@ -48,8 +48,10 @@ const preferSSOWarning = "AWS profile %q has SSO configured and static keys in t
 // A complete SSO profile has sso_account_id and sso_role_name, plus either
 // sso_session or the legacy sso_start_url and sso_region, all in the config
 // file: the SSO reload reads no credentials file, so values found only there
-// would give a provider with an empty account or role. Any other layout
-// keeps the default chain, without a warning.
+// would give a provider with an empty account or role. The credentials
+// file must not override any SSO field either: the aws CLI reads the merged
+// profile, so the reload would use a different account or role. Any other
+// layout keeps the default chain, without a warning.
 //
 // The SSO preference applies only when nothing explicit overrides it: no
 // static keys in the environment, no AWS_SHARED_CREDENTIALS_FILE, and no
@@ -109,7 +111,7 @@ func LoadConfig(ctx context.Context, log *logger.FunLogger, region string) (aws.
 	}
 	// The config-file-only profile: the one the SSO provider was built from.
 	configOnly, ok := sharedConfigOf(ssoCfg)
-	if !ok || !completeSSOProfile(configOnly) ||
+	if !ok || !completeSSOProfile(configOnly) || !sameSSOFields(merged, configOnly) ||
 		!aws.IsCredentialsProvider(ssoCfg.Credentials, (*ssocreds.Provider)(nil)) {
 		return cfg, nil
 	}
@@ -138,6 +140,18 @@ func completeSSOProfile(c config.SharedConfig) bool {
 		return false
 	}
 	return c.SSOSessionName != "" || (c.SSOStartURL != "" && c.SSORegion != "")
+}
+
+// sameSSOFields reports whether a and b agree on every SSO field. The aws
+// CLI reads SSO settings from the merged profile; when the credentials file
+// overrides one, the config-file-only reload would sign in as a different
+// account or role than the aws CLI would.
+func sameSSOFields(a, b config.SharedConfig) bool {
+	return a.SSOSessionName == b.SSOSessionName &&
+		a.SSOAccountID == b.SSOAccountID &&
+		a.SSORoleName == b.SSORoleName &&
+		a.SSOStartURL == b.SSOStartURL &&
+		a.SSORegion == b.SSORegion
 }
 
 // warnPreferSSO writes the prefer-SSO warning to the logger's Out writer,
