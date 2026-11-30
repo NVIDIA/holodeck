@@ -17,37 +17,15 @@
 package aws
 
 import (
-	"os"
-	"path/filepath"
-	"time"
-
-	"sigs.k8s.io/yaml"
-
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	"github.com/NVIDIA/holodeck/pkg/provider/envcache"
 
 	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func (p *Provider) Status() ([]metav1.Condition, error) {
-	// Read the cache file
-	data, err := os.ReadFile(p.cacheFile)
-	if err != nil {
-		return []metav1.Condition{}, err
-	}
-
-	// Unmarshal the data into a v1alpha1.Environment object
-	var env v1alpha1.Environment
-	err = yaml.Unmarshal(data, &env)
-	if err != nil {
-		return []metav1.Condition{}, err
-	}
-
-	if len(env.Status.Conditions) == 0 {
-		return []metav1.Condition{}, nil
-	}
-
-	return env.Status.Conditions, nil
+	return envcache.ReadConditions(p.cacheFile)
 }
 
 func (p *Provider) updateStatus(env v1alpha1.Environment, cache *AWS, condition []metav1.Condition) error {
@@ -205,21 +183,7 @@ func (p *Provider) updateStatus(env v1alpha1.Environment, cache *AWS, condition 
 
 // update the status of the aws object into a cache file
 func update(env *v1alpha1.Environment, cachePath string) error {
-	data, err := yaml.Marshal(env)
-	if err != nil {
-		return err
-	}
-
-	// Ensure the parent directory exists
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0750); err != nil {
-		return err
-	}
-
-	if err := os.WriteFile(cachePath, data, 0600); err != nil {
-		return err
-	}
-	// Enforce permissions even if the file already existed with broader perms
-	return os.Chmod(cachePath, 0600)
+	return envcache.Write(env, cachePath)
 }
 
 // updateCondition is used to update the condition of a given resource.
@@ -249,32 +213,7 @@ func (p *Provider) updateDegradedCondition(env v1alpha1.Environment, cache *AWS,
 
 // buildConditions creates a standard set of conditions with the specified type set to True.
 func buildConditions(trueType string, reason, message string) []metav1.Condition {
-	now := time.Now()
-	types := []string{
-		v1alpha1.ConditionAvailable,
-		v1alpha1.ConditionProgressing,
-		v1alpha1.ConditionDegraded,
-		v1alpha1.ConditionTerminated,
-	}
-	conditions := make([]metav1.Condition, 0, len(types))
-	for _, t := range types {
-		c := metav1.Condition{
-			Type:               t,
-			Status:             metav1.ConditionFalse,
-			LastTransitionTime: metav1.Time{Time: now},
-		}
-		if t == trueType {
-			c.Status = metav1.ConditionTrue
-		}
-		// Propagate reason/message to the true condition and to ConditionTerminated
-		// (preserving original behavior where degraded/progressing set reason on Terminated)
-		if t == trueType || (t == v1alpha1.ConditionTerminated && reason != "") {
-			c.Reason = reason
-			c.Message = message
-		}
-		conditions = append(conditions, c)
-	}
-	return conditions
+	return envcache.Conditions(trueType, reason, message)
 }
 
 func getAvailableConditions() []metav1.Condition {
