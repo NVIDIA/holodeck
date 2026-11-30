@@ -143,6 +143,7 @@ sso_registration_scopes = sso:account:access
 
 			client, ok := p.ec2.(*ec2.Client)
 			require.True(t, ok, "New must build a real *ec2.Client, got %T", p.ec2)
+			assert.Equal(t, "us-west-2", client.Options().Region, "New must load the config for the env's region")
 			creds, ok := client.Options().Credentials.(*awssdk.CredentialsCache)
 			require.True(t, ok, "credentials must be a *aws.CredentialsCache, got %T", client.Options().Credentials)
 

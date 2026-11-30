@@ -17,6 +17,7 @@
 package testutil_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -214,4 +215,64 @@ func TestRunAWSIsolatedRefusesStaleMarker(t *testing.T) {
 	assert.Contains(t, string(out),
 		fmt.Sprintf("HOME=%q is not the isolated HOME %q", os.Getenv("HOME"), stale))
 	assert.NotContains(t, string(out), "=== RUN", "no test may run")
+}
+
+// failOnPurposeEnv makes TestFailsOnPurposeWhenAsked fail. Only
+// TestRunAWSIsolatedPropagatesChildExitCode sets it, for a subprocess.
+const failOnPurposeEnv = "HOLODECK_TEST_FAIL_ON_PURPOSE"
+
+// TestFailsOnPurposeWhenAsked is a helper for
+// TestRunAWSIsolatedPropagatesChildExitCode; it skips in a normal run.
+func TestFailsOnPurposeWhenAsked(t *testing.T) {
+	if os.Getenv(failOnPurposeEnv) == "" {
+		t.Skip("helper: runs only as a subprocess of TestRunAWSIsolatedPropagatesChildExitCode")
+	}
+	t.Fatal("failing on purpose")
+}
+
+// TestRunAWSIsolatedPropagatesChildExitCode: the parent side of
+// RunAWSIsolated must exit with the isolated child's exit code. If it
+// returned 0, a failing test in any isolated package would pass silently.
+// The subprocess runs WITHOUT the isolation marker, so it takes the parent
+// path and re-executes its own isolated child.
+func TestRunAWSIsolatedPropagatesChildExitCode(t *testing.T) {
+	tests := []struct {
+		name     string
+		fail     bool
+		wantCode int
+		wantOut  string
+	}{
+		{name: "a failing child test exits 1", fail: true, wantCode: 1,
+			wantOut: "--- FAIL: TestFailsOnPurposeWhenAsked"},
+		{name: "a passing child exits 0", wantCode: 0,
+			wantOut: "--- SKIP: TestFailsOnPurposeWhenAsked"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var env []string
+			for _, kv := range os.Environ() {
+				k, _, _ := strings.Cut(kv, "=")
+				if k != testutil.IsolatedHomeEnv && k != failOnPurposeEnv {
+					env = append(env, kv)
+				}
+			}
+			if tc.fail {
+				env = append(env, failOnPurposeEnv+"=1")
+			}
+			//nolint:gosec // re-executes this same test binary with a fixed -test.run
+			cmd := exec.Command(os.Args[0], "-test.run=^TestFailsOnPurposeWhenAsked$", "-test.count=1", "-test.v")
+			cmd.Env = env
+			out, err := cmd.CombinedOutput()
+
+			code := 0
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				code = exitErr.ExitCode()
+			} else {
+				require.NoError(t, err, "output:\n%s", out)
+			}
+			assert.Equal(t, tc.wantCode, code, "output:\n%s", out)
+			assert.Contains(t, string(out), tc.wantOut)
+		})
+	}
 }

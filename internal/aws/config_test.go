@@ -19,14 +19,25 @@ package aws_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials/ssocreds"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -75,6 +86,26 @@ sso_registration_scopes = sso:account:access
 `
 
 const roleARN = "role_arn = arn:aws:iam::123456789012:role/Target\n"
+
+// sessionOnlyConfig names an sso_session but no account or role: the SDK
+// still reports it as SSO, yet its provider could never return credentials.
+const sessionOnlyConfig = `[default]
+sso_session = s
+
+[sso-session s]
+sso_start_url = ` + testStartURL + `
+sso_region = us-east-1
+sso_registration_scopes = sso:account:access
+`
+
+const legacySSOConfig = `[default]
+sso_start_url = ` + testStartURL + `
+sso_region = us-east-1
+sso_account_id = 123456789012
+sso_role_name = HolodeckTest
+`
+
+const ssoAccountAndRole = "sso_account_id = 123456789012\nsso_role_name = HolodeckTest\n"
 
 // withDefault inserts extra lines at the top of the [default] section of an
 // SSO config.
@@ -147,6 +178,7 @@ func TestLoadConfigCredentialPrecedence(t *testing.T) {
 		noAWSDir    bool
 		env         map[string]string
 		explicitCF  string // AWS_SHARED_CREDENTIALS_FILE contents, set explicitly
+		customCfg   string // AWS_CONFIG_FILE=$HOME/custom-config contents, set explicitly
 		wantSSO     bool
 		wantSources []aws.CredentialSource
 		wantErr     string
@@ -268,6 +300,58 @@ sso_role_name = HolodeckTest
 			wantSSO: true, wantSources: ssoSession, warnProfile: "default",
 		},
 		{
+			// The aws CLI (2.32.30) keeps the static keys for this layout.
+			name:        "R1 sso_session without account or role keeps the static keys without a warning",
+			config:      sessionOnlyConfig,
+			credentials: "[default]\n" + staticKeys,
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name: "R1b sso_session and account without a role keeps the static keys without a warning",
+			config: withDefault(sessionOnlyConfig,
+				"sso_account_id = 123456789012\n"),
+			credentials: "[default]\n" + staticKeys,
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name: "R1c legacy start_url and region without account or role keeps the static keys",
+			config: "[default]\nsso_start_url = " + testStartURL +
+				"\nsso_region = us-east-1\n",
+			credentials: "[default]\n" + staticKeys,
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			// The SSO reload reads no credentials file, so an account and
+			// role found only there would give an empty-account provider.
+			name:        "R2 account and role only in the credentials file keep the static keys without a warning",
+			config:      sessionOnlyConfig,
+			credentials: "[default]\n" + staticKeys + ssoAccountAndRole,
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name:        "R3 a complete legacy SSO profile in the config file flips (positive control)",
+			config:      legacySSOConfig,
+			credentials: "[default]\n" + staticKeys,
+			wantSSO:     true,
+			wantSources: []aws.CredentialSource{profileSSOLegy, ssoLegacy},
+			warnProfile: "default",
+		},
+		{
+			name:        "R4 AWS_CONFIG_FILE at a non-default path is the config file read",
+			customCfg:   defaultSSOSessionConfig,
+			credentials: "[default]\n" + staticKeys,
+			wantSSO:     true, wantSources: ssoSession, warnProfile: "default",
+		},
+		{
+			// The decoy SSO profile in the default ~/.aws/config is not the
+			// config file in use; the role_arn in AWS_CONFIG_FILE is.
+			name:        "R4b a role_arn in a non-default AWS_CONFIG_FILE does not flip",
+			config:      defaultSSOSessionConfig,
+			customCfg:   withDefault(defaultSSOSessionConfig, roleARN),
+			credentials: "[default]\n" + staticKeys,
+			wantSources: []aws.CredentialSource{profile, assumeRole},
+		},
+		{
 			name:        "A9 a missing profile fails like the SDK, without a warning",
 			config:      defaultSSOSessionConfig,
 			credentials: "[default]\n" + staticKeys,
@@ -296,6 +380,11 @@ sso_role_name = HolodeckTest
 				writeFile(t, path, tc.explicitCF)
 				t.Setenv("AWS_SHARED_CREDENTIALS_FILE", path)
 			}
+			if tc.customCfg != "" {
+				path := filepath.Join(home, "custom-config")
+				writeFile(t, path, tc.customCfg)
+				t.Setenv("AWS_CONFIG_FILE", path)
+			}
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
@@ -304,7 +393,7 @@ sso_role_name = HolodeckTest
 			cfg, err, stdout, stderr := r.cfg, r.err, r.stdout, r.stderr
 			assert.Empty(t, stdout, "nothing may go to stdout")
 			if tc.warnProfile == "" {
-				assert.NotContains(t, stderr, "has SSO configured", "no warning expected")
+				assert.Empty(t, stderr, "no warning expected")
 			} else {
 				assert.Equal(t, 1, strings.Count(stderr, preferSSOWarning(tc.warnProfile)),
 					"warning exactly once on stderr; stderr=%q", stderr)
@@ -352,4 +441,138 @@ func TestLoadConfigWarnsOncePerProcess(t *testing.T) {
 	assert.Empty(t, stdout, "nothing may go to stdout")
 	assert.Equal(t, 1, strings.Count(stderr.String(), preferSSOWarning("default")), "stderr=%q", stderr.String())
 	assert.Equal(t, 1, strings.Count(stderr.String(), "\n"), "stderr=%q", stderr.String())
+}
+
+// selfSignedPEM returns a freshly generated self-signed CA certificate, PEM
+// encoded, so a ca_bundle fixture parses without reading any system file.
+func selfSignedPEM(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "holodeck-test-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+// sharedConfigOf returns the shared-config profile an aws.Config was loaded
+// from.
+func sharedConfigOf(t *testing.T, cfg aws.Config) config.SharedConfig {
+	t.Helper()
+	for _, s := range cfg.ConfigSources {
+		if sc, ok := s.(config.SharedConfig); ok {
+			return sc
+		}
+	}
+	require.FailNow(t, "no config.SharedConfig in ConfigSources")
+	return config.SharedConfig{}
+}
+
+// rootCAs returns the custom root CA pool of cfg's HTTP client, or nil.
+func rootCAs(t *testing.T, cfg aws.Config) *x509.CertPool {
+	t.Helper()
+	client, ok := cfg.HTTPClient.(*awshttp.BuildableClient)
+	require.True(t, ok, "HTTPClient must be an *awshttp.BuildableClient, got %T", cfg.HTTPClient)
+	tr := client.GetTransport()
+	if tr.TLSClientConfig == nil {
+		return nil
+	}
+	return tr.TLSClientConfig.RootCAs
+}
+
+// TestLoadConfigKeepsCredentialsFileSettings: when LoadConfig prefers SSO,
+// only the credentials change. use_fips_endpoint, max_attempts and
+// ca_bundle in the credentials file still apply, exactly as
+// LoadDefaultConfig gives them on the same files; dropping them would
+// silently leave FIPS endpoints and the corporate CA bundle.
+func TestLoadConfigKeepsCredentialsFileSettings(t *testing.T) {
+	home := isolateAWSEnv(t)
+	require.NoError(t, os.Unsetenv("AWS_CONFIG_FILE"))
+	require.NoError(t, os.Unsetenv("AWS_SHARED_CREDENTIALS_FILE"))
+	caPEM := selfSignedPEM(t)
+	caPath := filepath.Join(home, "ca.pem")
+	writeFile(t, caPath, string(caPEM))
+	configPath := filepath.Join(home, ".aws", "config")
+	credsPath := filepath.Join(home, ".aws", "credentials")
+	writeFile(t, configPath, defaultSSOSessionConfig)
+	writeFile(t, credsPath, "[default]\n"+staticKeys+
+		"use_fips_endpoint = true\nmax_attempts = 9\nca_bundle = "+caPath+"\n")
+
+	base, err := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-west-2"),
+		config.WithSharedConfigFiles([]string{configPath}),
+		config.WithSharedCredentialsFiles([]string{credsPath}))
+	require.NoError(t, err)
+
+	r := loadConfig(t)
+	require.NoError(t, r.err)
+	assert.True(t, aws.IsCredentialsProvider(r.cfg.Credentials, (*ssocreds.Provider)(nil)),
+		"the SSO provider must be used")
+	assert.Equal(t, 1, strings.Count(r.stderr, preferSSOWarning("default")), "stderr=%q", r.stderr)
+
+	sc := sharedConfigOf(t, r.cfg)
+	assert.Equal(t, aws.FIPSEndpointStateEnabled, sc.UseFIPSEndpoint)
+	assert.Equal(t, 9, sc.RetryMaxAttempts)
+	assert.Equal(t, caPath, sc.CustomCABundle)
+	assert.Equal(t, sharedConfigOf(t, base), sc, "the profile settings must equal LoadDefaultConfig's")
+
+	assert.Equal(t, 9, r.cfg.RetryMaxAttempts)
+	assert.Equal(t, base.RetryMaxAttempts, r.cfg.RetryMaxAttempts)
+	assert.Equal(t, aws.FIPSEndpointStateEnabled,
+		ec2.NewFromConfig(r.cfg).Options().EndpointOptions.UseFIPSEndpoint)
+
+	want := x509.NewCertPool()
+	require.True(t, want.AppendCertsFromPEM(caPEM))
+	got := rootCAs(t, r.cfg)
+	require.NotNil(t, got, "the custom CA bundle must reach the HTTP client")
+	assert.True(t, want.Equal(got), "root CAs must be exactly the ca_bundle certificate")
+	assert.True(t, rootCAs(t, base).Equal(got), "root CAs must equal LoadDefaultConfig's")
+}
+
+// TestLoadConfigRejectsInvalidCredentialsFileCABundle: an invalid ca_bundle
+// in the credentials file fails LoadDefaultConfig, so it must fail
+// LoadConfig the same way even when the profile would prefer SSO.
+func TestLoadConfigRejectsInvalidCredentialsFileCABundle(t *testing.T) {
+	home := isolateAWSEnv(t)
+	require.NoError(t, os.Unsetenv("AWS_CONFIG_FILE"))
+	require.NoError(t, os.Unsetenv("AWS_SHARED_CREDENTIALS_FILE"))
+	caPath := filepath.Join(home, "bad.pem")
+	writeFile(t, caPath, "not a certificate")
+	configPath := filepath.Join(home, ".aws", "config")
+	credsPath := filepath.Join(home, ".aws", "credentials")
+	writeFile(t, configPath, defaultSSOSessionConfig)
+	writeFile(t, credsPath, "[default]\n"+staticKeys+"ca_bundle = "+caPath+"\n")
+
+	_, baseErr := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-west-2"),
+		config.WithSharedConfigFiles([]string{configPath}),
+		config.WithSharedCredentialsFiles([]string{credsPath}))
+	require.Error(t, baseErr)
+	assert.Contains(t, baseErr.Error(), "failed to load custom CA bundle PEM file")
+
+	r := loadConfig(t)
+	require.Error(t, r.err, "LoadConfig must reject the ca_bundle that LoadDefaultConfig rejects")
+	assert.Equal(t, baseErr.Error(), r.err.Error())
+	assert.Empty(t, r.stderr, "no warning on a failed load")
+}
+
+// TestLoadConfigReturnsEnvParseError: an environment the SDK cannot parse
+// must fail LoadConfig with LoadDefaultConfig's own error, never with an
+// empty config and a nil error.
+func TestLoadConfigReturnsEnvParseError(t *testing.T) {
+	isolateAWSEnv(t)
+	t.Setenv("AWS_USE_FIPS_ENDPOINT", "maybe")
+
+	_, baseErr := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-west-2"))
+	require.Error(t, baseErr)
+
+	r := loadConfig(t)
+	require.Error(t, r.err)
+	assert.Equal(t, baseErr.Error(), r.err.Error())
 }

@@ -22,8 +22,12 @@ import (
 	"crypto/sha1" //nolint:gosec // the SDK names SSO token cache files by SHA-1
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/credentials/ssocreds"
@@ -77,4 +81,57 @@ sso_role_name = HolodeckTest
 	var tokenErr *ssocreds.InvalidTokenError
 	assert.True(t, errors.As(err, &tokenErr),
 		"os ami must load through internalaws.LoadConfig, which prefers the SSO login; err=%v", err)
+}
+
+// TestAMIUsesRequestedRegion guards the region at the "holodeck os ami"
+// call site: the clients must be built for the --region the user passed.
+// A local test server (loopback, so the isolation proxy does not apply)
+// stands in for AWS and records the region in each request's SigV4
+// credential scope. The keys are fake and nothing leaves the machine.
+func TestAMIUsesRequestedRegion(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		regions []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Authorization: AWS4-HMAC-SHA256 Credential=<key>/<date>/<region>/<service>/aws4_request, ...
+		_, scope, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		parts := strings.Split(scope, "/")
+		mu.Lock()
+		if len(parts) > 2 {
+			regions = append(regions, parts[2])
+		} else {
+			regions = append(regions, "unsigned:"+r.Header.Get("Authorization"))
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"__type":"ValidationException","message":"holodeck test server"}`)) //nolint:errcheck // test server
+	}))
+	defer srv.Close()
+
+	home := testutil.IsolatedHome(t)
+	t.Setenv("HOME", home)
+	for _, k := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_REGION", "AWS_DEFAULT_REGION"} {
+		t.Setenv(k, "")
+		require.NoError(t, os.Unsetenv(k))
+	}
+	t.Setenv("AWS_ENDPOINT_URL", srv.URL)
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".aws"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".aws", "credentials"), []byte(
+		"[default]\naws_access_key_id = AKIAHOLODECKFAKE0001\naws_secret_access_key = holodeck-fake-secret\n"), 0o600))
+
+	log := logger.NewLogger()
+	log.Out = &bytes.Buffer{}
+	app := &cli.Command{Commands: []*cli.Command{oscmd.NewCommand(log)}}
+	err := app.Run(context.Background(), []string{"holodeck", "os", "ami", "ubuntu-22.04", "--region", "us-west-2"})
+	require.Error(t, err, "the test server rejects every request")
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, regions, "os ami must call AWS; err=%v", err)
+	for _, r := range regions {
+		assert.Equal(t, "us-west-2", r, "every request must be signed for --region")
+	}
 }
