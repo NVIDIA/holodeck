@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.7.0] - 2026-11-30
+
+### Changes
+
+- **aws: use an AWS SSO login over static keys in the shared credentials file (#945, @ArangoGutierrez)**: When a profile has SSO configured in `~/.aws/config` and static keys in `~/.aws/credentials`, holodeck used the static keys, as the Go SDK does, so an `aws sso login` user with old keys left in the credentials file got a 401. holodeck now uses the SSO credentials, as the aws CLI does, when the config-file profile sets `sso_account_id`, `sso_role_name` and `sso_session` (or `sso_start_url` and `sso_region`) and the credentials file overrides none of them. It prints one warning on stderr. Static keys in the environment, `AWS_SHARED_CREDENTIALS_FILE` and a profile `role_arn` keep the previous behaviour, and only the credentials change: region, `ca_bundle`, `use_fips_endpoint` and the other settings still come from both files. This changes which identity holodeck uses for anyone with both SSO and static keys on the same profile. To keep the static keys, remove the SSO settings from that profile or point `AWS_SHARED_CREDENTIALS_FILE` at the credentials file. An expired, missing or revoked SSO session now fails with `run "aws sso login --profile <name>"` instead of a raw SDK error. The `aws.New`, `cleanup.New` and `holodeck os ami` paths share this loader.
+
+### Bug Fixes
+
+- **tests: unit tests no longer reach real AWS (#945)**: Tests that load an AWS config now run with a temporary HOME, no credentials and closed-port proxies. Before this, a developer with a live AWS session could create real resources, such as a VPC, from `go test`.
+
+### CI
+
+- **Periodic cleanup covers us-west-2 and skips recent VPCs (#940, @abrarshivani)**: The periodic VPC cleanup adds us-west-2 to its region matrix. It now selects only tagged VPCs with no instance launched in the last 6 hours, fails closed on any aws error, and runs regions with `fail-fast: false`. `scripts/select-stale-vpcs_test.sh` runs in the golang check job.
+
+### Dependencies
+
+- Go module, GitHub Actions and Dockerfile bumps (#944): `aws-sdk-go-v2` v1.47.7 (`smithy-go` v1.28.8, `service/elasticloadbalancingv2` v1.63.8), `onsi/ginkgo/v2` v2.34.0, `pkg/sftp` v1.13.12, `k8s.io/apimachinery` v0.37.2, `github/codeql-action` v4.39.4, `docker/login-action` v4.8.0, the `golang` image 1.27.4-bookworm, and the `NVIDIA/holodeck` action v0.6.0 in the periodic workflow.
+
 ## [v0.6.0] - 2026-11-03
 
 ### Changes
