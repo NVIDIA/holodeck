@@ -336,6 +336,16 @@ sso_role_name = HolodeckTest
 			wantSources: []aws.CredentialSource{profile},
 		},
 		{
+			// The aws CLI merges both files, so it would use 222222222222 and
+			// OtherRole; the SSO reload would use the config file's account
+			// and role, a different identity. Keep the static keys instead.
+			name:   "RA SSO fields overridden in the credentials file keep the static keys without a warning",
+			config: defaultSSOSessionConfig,
+			credentials: "[default]\n" + staticKeys +
+				"sso_account_id = 222222222222\nsso_role_name = OtherRole\n",
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
 			name:        "R3 a complete legacy SSO profile in the config file flips (positive control)",
 			config:      legacySSOConfig,
 			credentials: "[default]\n" + staticKeys,
