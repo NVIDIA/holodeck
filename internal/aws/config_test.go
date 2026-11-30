@@ -576,3 +576,58 @@ func TestLoadConfigReturnsEnvParseError(t *testing.T) {
 	require.Error(t, r.err)
 	assert.Equal(t, baseErr.Error(), r.err.Error())
 }
+
+// TestLoadConfigReadsCallTimeHome: the SDK computes its default file paths
+// once, from HOME at package init. LoadConfig resolves them when it is
+// called and passes them to both the full load and the SSO reload, so the
+// two read the same files. Here HOME moves after init, and the SDK's
+// package-init paths point at an empty isolated HOME.
+func TestLoadConfigReadsCallTimeHome(t *testing.T) {
+	tests := []struct {
+		name        string
+		config      string
+		wantSSO     bool
+		wantSources []aws.CredentialSource
+		wantWarn    bool
+	}{
+		{
+			name:    "a complete SSO profile flips",
+			config:  defaultSSOSessionConfig,
+			wantSSO: true,
+			wantSources: []aws.CredentialSource{aws.CredentialSourceProfileSSOLegacy,
+				aws.CredentialSourceSSOLegacy, aws.CredentialSourceProfileSSO},
+			wantWarn: true,
+		},
+		{
+			name:        "a role_arn in the config file does not flip",
+			config:      withDefault(defaultSSOSessionConfig, roleARN),
+			wantSources: []aws.CredentialSource{aws.CredentialSourceProfile, aws.CredentialSourceSTSAssumeRole},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateAWSEnv(t)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			require.NoError(t, os.Unsetenv("AWS_CONFIG_FILE"))
+			require.NoError(t, os.Unsetenv("AWS_SHARED_CREDENTIALS_FILE"))
+			require.NotEqual(t, filepath.Join(home, ".aws", "config"), config.DefaultSharedConfigFiles[0],
+				"HOME must differ from the package-init HOME")
+			require.NoError(t, os.MkdirAll(filepath.Join(home, ".aws"), 0o700))
+			writeFile(t, filepath.Join(home, ".aws", "config"), tc.config)
+			writeFile(t, filepath.Join(home, ".aws", "credentials"), "[default]\n"+staticKeys)
+
+			r := loadConfig(t)
+			require.NoError(t, r.err)
+			if tc.wantWarn {
+				assert.Equal(t, 1, strings.Count(r.stderr, preferSSOWarning("default")), "stderr=%q", r.stderr)
+			} else {
+				assert.Empty(t, r.stderr)
+			}
+			creds, ok := r.cfg.Credentials.(*aws.CredentialsCache)
+			require.True(t, ok, "credentials must be a *aws.CredentialsCache, got %T", r.cfg.Credentials)
+			assert.Equal(t, tc.wantSSO, creds.IsCredentialsProvider((*ssocreds.Provider)(nil)))
+			assert.Equal(t, tc.wantSources, creds.ProviderSources())
+		})
+	}
+}
