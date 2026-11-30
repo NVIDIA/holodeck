@@ -39,19 +39,28 @@ const preferSSOWarning = "AWS profile %q has SSO configured and static keys in t
 	"credentials file to silence this warning."
 
 // LoadConfig loads the AWS SDK configuration for region through the SDK
-// default chain, with one change: when the active profile has SSO configured
-// AND static keys in the default shared credentials file, it uses SSO, as the
-// aws CLI does, and logs a warning. The Go SDK otherwise lets those (often
-// stale) keys shadow the SSO login.
+// default chain, with one change: when the active profile in the config file
+// is a complete SSO profile AND the default shared credentials file holds
+// static keys for it, the credentials come from SSO, as the aws CLI does,
+// and a warning is logged. The Go SDK otherwise lets those (often stale)
+// keys shadow the SSO login.
+//
+// A complete SSO profile has sso_account_id and sso_role_name, plus either
+// sso_session or the legacy sso_start_url and sso_region, all in the config
+// file: the SSO reload reads no credentials file, so values found only there
+// would give a provider with an empty account or role. Any other layout
+// keeps the default chain, without a warning.
 //
 // The SSO preference applies only when nothing explicit overrides it: no
 // static keys in the environment, no AWS_SHARED_CREDENTIALS_FILE, and no
-// role_arn on the profile (the reload reads no credentials file, so it would
-// drop a role that lives there). If the profile cannot be read, or the
-// reload does not actually resolve to SSO, the default chain is used
-// unchanged and nothing is logged. This follows the aws CLI order, so a
-// profile that also has credential_process, or a container credentials URI
-// in the environment, still prefers SSO.
+// role_arn on the profile. If the reload fails or does not actually resolve
+// to SSO, the default chain is used unchanged and nothing is logged. This
+// follows the aws CLI order, so a profile that also has credential_process,
+// or a container credentials URI in the environment, still prefers SSO.
+//
+// Only the credentials change. Every other setting (region, use_fips_endpoint,
+// ca_bundle, max_attempts, ...) comes from the full default load of both
+// files, and an error from that load is returned as is.
 //
 // The warning is written once per process to the logger's Out writer
 // (os.Stderr by default), never to stdout, which carries machine-readable
@@ -68,7 +77,7 @@ func LoadConfig(ctx context.Context, log *logger.FunLogger, region string) (aws.
 	// Resolve the shared file paths now, not from the SDK's
 	// DefaultSharedConfigFiles, which are computed once at package init.
 	// For a real process both give the same paths; resolving here keeps the
-	// profile check and the load below on the same files.
+	// full load and the SSO reload below on the same config file.
 	configFile := env.SharedConfigFile
 	if configFile == "" {
 		configFile = config.DefaultSharedConfigFilename()
@@ -79,47 +88,56 @@ func LoadConfig(ctx context.Context, log *logger.FunLogger, region string) (aws.
 		credsFile = config.DefaultSharedCredentialsFilename()
 	}
 
-	if !explicitCredsFile {
-		if profile, ok := ssoShadowedByStaticKeys(ctx, env, configFile, credsFile); ok {
-			cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region),
-				config.WithSharedConfigFiles([]string{configFile}),
-				// An empty, non-nil list reads no credentials file at all.
-				config.WithSharedCredentialsFiles([]string{}))
-			if err == nil && aws.IsCredentialsProvider(cfg.Credentials, (*ssocreds.Provider)(nil)) {
-				preferSSOWarnOnce.Do(func() { warnPreferSSO(log, profile) })
-				return cfg, nil
-			}
-		}
-	}
-
-	return config.LoadDefaultConfig(ctx, config.WithRegion(region),
+	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region),
 		config.WithSharedConfigFiles([]string{configFile}),
 		config.WithSharedCredentialsFiles([]string{credsFile}))
+	if err != nil || explicitCredsFile || env.Credentials.HasKeys() {
+		return cfg, err
+	}
+	// The merged profile the full load read, from both files.
+	merged, ok := sharedConfigOf(cfg)
+	if !ok || !merged.Credentials.HasKeys() || merged.RoleARN != "" {
+		return cfg, nil
+	}
+
+	ssoCfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region),
+		config.WithSharedConfigFiles([]string{configFile}),
+		// An empty, non-nil list reads no credentials file at all.
+		config.WithSharedCredentialsFiles([]string{}))
+	if err != nil {
+		return cfg, nil
+	}
+	// The config-file-only profile: the one the SSO provider was built from.
+	configOnly, ok := sharedConfigOf(ssoCfg)
+	if !ok || !completeSSOProfile(configOnly) ||
+		!aws.IsCredentialsProvider(ssoCfg.Credentials, (*ssocreds.Provider)(nil)) {
+		return cfg, nil
+	}
+
+	preferSSOWarnOnce.Do(func() { warnPreferSSO(log, merged.Profile) })
+	cfg.Credentials = ssoCfg.Credentials
+	return cfg, nil
 }
 
-// ssoShadowedByStaticKeys reports whether the active profile has both static
-// keys and an SSO configuration and assumes no role, with no static keys in
-// the environment. It returns the profile name. Any error reading the
-// profile returns false.
-func ssoShadowedByStaticKeys(ctx context.Context, env config.EnvConfig, configFile, credsFile string) (string, bool) {
-	if env.Credentials.HasKeys() {
-		return "", false
+// sharedConfigOf returns the shared-config profile among cfg's
+// ConfigSources, as LoadDefaultConfig resolved it.
+func sharedConfigOf(cfg aws.Config) (config.SharedConfig, bool) {
+	for _, s := range cfg.ConfigSources {
+		if sc, ok := s.(config.SharedConfig); ok {
+			return sc, true
+		}
 	}
-	profile := env.SharedConfigProfile // AWS_PROFILE, else AWS_DEFAULT_PROFILE
-	if profile == "" {
-		profile = "default"
+	return config.SharedConfig{}, false
+}
+
+// completeSSOProfile reports whether c names an SSO account and role, and
+// an SSO session or the legacy start URL and region: everything the SSO
+// credentials provider needs to request role credentials.
+func completeSSOProfile(c config.SharedConfig) bool {
+	if c.SSOAccountID == "" || c.SSORoleName == "" {
+		return false
 	}
-	sc, err := config.LoadSharedConfigProfile(ctx, profile, func(o *config.LoadSharedConfigOptions) {
-		o.ConfigFiles = []string{configFile}
-		o.CredentialsFiles = []string{credsFile}
-	})
-	if err != nil {
-		return "", false
-	}
-	if !sc.Credentials.HasKeys() || !hasSSOConfiguration(sc) || sc.RoleARN != "" {
-		return "", false
-	}
-	return profile, true
+	return c.SSOSessionName != "" || (c.SSOStartURL != "" && c.SSORegion != "")
 }
 
 // warnPreferSSO writes the prefer-SSO warning to the logger's Out writer,
@@ -131,12 +149,4 @@ func warnPreferSSO(log *logger.FunLogger, profile string) {
 		w = log.Out
 	}
 	fmt.Fprintf(w, "warning: "+preferSSOWarning+"\n", profile) //nolint:errcheck // best-effort warning
-}
-
-// hasSSOConfiguration mirrors the SDK's unexported
-// (*config.SharedConfig).hasSSOConfiguration in config v1.33.13:
-// hasSSOTokenProviderConfiguration() || hasLegacySSOConfiguration().
-func hasSSOConfiguration(c config.SharedConfig) bool {
-	return len(c.SSOSessionName) > 0 ||
-		len(c.SSORegion) > 0 || len(c.SSOAccountID) > 0 || len(c.SSOStartURL) > 0 || len(c.SSORoleName) > 0
 }
