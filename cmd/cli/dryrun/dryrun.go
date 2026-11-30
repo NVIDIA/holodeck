@@ -73,6 +73,11 @@ func (m command) build() *cli.Command {
 				return ctx, fmt.Errorf("failed to read config file %s: %w", opts.envFile, err)
 			}
 
+			// Reject an invalid environment before any cloud or SSH call.
+			if err := opts.cfg.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid environment in %s: %w", opts.envFile, err)
+			}
+
 			// Reject a malformed sshConfig up front, before any SSH action.
 			if err := opts.cfg.Spec.SSHConfig.Validate(); err != nil {
 				return ctx, fmt.Errorf("invalid sshConfig in %s: %w", opts.envFile, err)
