@@ -42,12 +42,15 @@ To use the AWS provider, you need:
 #### AWS SSO (IAM Identity Center)
 
 Holodeck resolves credentials like the AWS SDK default chain, with one
-change that matches the aws CLI: when the active profile has an SSO
-configuration and also static keys in the shared credentials file, Holodeck
-uses SSO, so stale keys cannot shadow your SSO login. It prints one warning
-on stderr when that happens; remove the keys to silence it. Static keys in
-the environment, an explicit `AWS_SHARED_CREDENTIALS_FILE`, and a profile
-that assumes a role (`role_arn`) keep the SDK behavior.
+change that matches the aws CLI: when the active profile in the config file
+is a complete SSO profile (`sso_account_id` and `sso_role_name`, plus
+`sso_session` or `sso_start_url` and `sso_region`) and the shared
+credentials file also holds static keys for it, Holodeck uses SSO, so stale
+keys cannot shadow your SSO login. Only the credentials change; other
+settings in either file still apply. It prints one warning on stderr when
+that happens; remove the keys to silence it. Static keys in the
+environment, an explicit `AWS_SHARED_CREDENTIALS_FILE`, and a profile that
+assumes a role (`role_arn`) keep the SDK behavior.
 
 A profile created with `aws configure sso` works. Log in, select the
 profile, then run Holodeck:
