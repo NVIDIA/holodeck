@@ -314,6 +314,13 @@ sso_role_name = HolodeckTest
 			wantSources: []aws.CredentialSource{profile},
 		},
 		{
+			name: "R1d sso_session and role without an account keeps the static keys without a warning",
+			config: withDefault(sessionOnlyConfig,
+				"sso_role_name = HolodeckTest\n"),
+			credentials: "[default]\n" + staticKeys,
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
 			name: "R1c legacy start_url and region without account or role keeps the static keys",
 			config: "[default]\nsso_start_url = " + testStartURL +
 				"\nsso_region = us-east-1\n",
