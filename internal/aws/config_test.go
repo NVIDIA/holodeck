@@ -346,6 +346,38 @@ sso_role_name = HolodeckTest
 			wantSources: []aws.CredentialSource{profile},
 		},
 		{
+			name:        "RA1 only sso_account_id overridden in the credentials file keeps the static keys",
+			config:      defaultSSOSessionConfig,
+			credentials: "[default]\n" + staticKeys + "sso_account_id = 222222222222\n",
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name:        "RA2 only sso_role_name overridden in the credentials file keeps the static keys",
+			config:      defaultSSOSessionConfig,
+			credentials: "[default]\n" + staticKeys + "sso_role_name = OtherRole\n",
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name: "RA3 sso_session overridden in the credentials file keeps the static keys",
+			config: defaultSSOSessionConfig + "\n[sso-session other]\nsso_start_url = " + testStartURL +
+				"\nsso_region = us-east-1\nsso_registration_scopes = sso:account:access\n",
+			credentials: "[default]\n" + staticKeys + "sso_session = other\n",
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name:   "RA4 legacy sso_start_url overridden in the credentials file keeps the static keys",
+			config: legacySSOConfig,
+			credentials: "[default]\n" + staticKeys +
+				"sso_start_url = https://holodeck-sso-other.awsapps.com/start\n",
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
+			name:        "RA5 legacy sso_region overridden in the credentials file keeps the static keys",
+			config:      legacySSOConfig,
+			credentials: "[default]\n" + staticKeys + "sso_region = us-west-2\n",
+			wantSources: []aws.CredentialSource{profile},
+		},
+		{
 			name:        "R3 a complete legacy SSO profile in the config file flips (positive control)",
 			config:      legacySSOConfig,
 			credentials: "[default]\n" + staticKeys,
