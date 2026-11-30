@@ -14,12 +14,13 @@
  * limitations under the License.
  */
 
-// Package awsfake provides a stateful, in-memory fake of the AWS EC2, ELBv2 and
-// SSM clients used by the holodeck AWS provider. It implements the
-// internal/aws.{EC2Client,ELBv2Client,SSMClient} interfaces so it can be
-// injected via the provider's WithEC2Client/WithSSMClient/WithELBv2Client
-// options, letting the real provisioning/teardown code run credential-free
-// against an observable resource store.
+// Package awsfake provides a stateful, in-memory fake of the AWS EC2, ELBv2,
+// SSM, EKS, IAM, Service Quotas and Classic ELB clients used by the holodeck
+// aws and eks providers and the cleaner. It implements the
+// internal/aws.{EC2Client,ELBv2Client,SSMClient,EKSClient,IAMClient,
+// ServiceQuotasClient,ELBClient} interfaces so it can be injected through the
+// callers' client options, letting the real provisioning/teardown code run
+// credential-free against an observable resource store.
 //
 // The fake is AWS's documented interface-mock pattern (AWS ships no official Go
 // SDK v2 mocks): https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/unit-testing.html
@@ -29,20 +30,28 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing/types"
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 )
 
-// Fake bundles the three fake clients over one shared Store so a single test
-// can drive create/describe/delete across EC2, ELBv2 and SSM and observe the
+// Fake bundles the fake clients over one shared Store so a single test can
+// drive create/describe/delete across every service and observe the
 // resulting resource state.
 type Fake struct {
-	Store *Store
-	EC2   *FakeEC2
-	ELBv2 *FakeELBv2
-	SSM   *FakeSSM
+	Store         *Store
+	EC2           *FakeEC2
+	ELBv2         *FakeELBv2
+	SSM           *FakeSSM
+	EKS           *FakeEKS
+	IAM           *FakeIAM
+	ServiceQuotas *FakeServiceQuotas
+	ELB           *FakeELB
 }
 
 // New returns a Fake with permissive, seeded defaults: a small image catalog
@@ -51,10 +60,14 @@ type Fake struct {
 func New() *Fake {
 	s := newStore()
 	return &Fake{
-		Store: s,
-		EC2:   &FakeEC2{store: s},
-		ELBv2: &FakeELBv2{store: s},
-		SSM:   &FakeSSM{store: s},
+		Store:         s,
+		EC2:           &FakeEC2{store: s},
+		ELBv2:         &FakeELBv2{store: s},
+		SSM:           &FakeSSM{store: s},
+		EKS:           &FakeEKS{store: s},
+		IAM:           &FakeIAM{store: s},
+		ServiceQuotas: &FakeServiceQuotas{store: s},
+		ELB:           &FakeELB{store: s},
 	}
 }
 
@@ -74,6 +87,20 @@ type Store struct {
 	NatGateways       map[string]*ec2types.NatGateway
 	Addresses         map[string]*ec2types.Address
 	NetworkInterfaces map[string]*ec2types.NetworkInterface
+	Volumes           map[string]*ec2types.Volume
+
+	// EKS resources: clusters keyed by name, node groups by
+	// "<cluster>/<nodegroup>".
+	Clusters   map[string]*ekstypes.Cluster
+	Nodegroups map[string]*ekstypes.Nodegroup
+
+	// IAM roles keyed by name, and the managed-policy ARNs attached to each
+	// role in attach order.
+	Roles            map[string]*iamtypes.Role
+	AttachedPolicies map[string][]string
+
+	// Classic ELB load balancers keyed by name.
+	ClassicLoadBalancers map[string]*elbtypes.LoadBalancerDescription
 
 	// ELBv2 resources (load balancers/target groups/listeners keyed by ARN).
 	LoadBalancers     map[string]*elbv2types.LoadBalancer
@@ -100,11 +127,39 @@ type Store struct {
 	// every standard zone of AvailabilityZones, unless seeded absent.
 	instanceTypeZones map[string][]string
 
-	// Recorder + fault injection + id generator.
+	// Per-instance-type GPU and vCPU data for DescribeInstanceTypes. Types
+	// without an entry report 2 vCPUs and no GPU.
+	instanceTypeGPUs map[string]gpuSeed
+
+	// Service Quotas values keyed by "<serviceCode>/<quotaCode>".
+	serviceQuotas map[string]float64
+
+	// Recorder + fault injection + id generator. callLog holds every recorded
+	// method name in call order.
 	calls    map[string]int
+	callLog  []string
 	inputs   map[string][]any
 	failures map[string][]error
 	counter  int
+
+	// now stamps Cluster.CreatedAt, Nodegroup.CreatedAt and Role.CreateDate.
+	now func() time.Time
+
+	// Scripted EKS transitions. eksCreatePolls and eksDeletePolls apply to
+	// every later create and delete; clusterPolls and nodegroupPolls hold, per
+	// resource key, the remaining describes that report CREATING or DELETING.
+	// clusterEndpoints holds the endpoint each CREATING cluster gets once it is
+	// ACTIVE, and nextEndpoint the one-shot SeedNextClusterEndpoint value.
+	eksCreatePolls   int
+	eksDeletePolls   int
+	clusterPolls     map[string]int
+	nodegroupPolls   map[string]int
+	clusterEndpoints map[string]clusterEndpoint
+	nextEndpoint     *clusterEndpoint
+
+	// strictDependencies makes DeleteRouteTable refuse a route table that
+	// still has a subnet association (StrictDependencies).
+	strictDependencies bool
 
 	// Scripted NAT gateway state (createNATGateway poll loop). natScript is the
 	// one-shot directive consumed by the next CreateNatGateway; natPending holds
@@ -156,6 +211,22 @@ func newStore() *Store {
 		natFinal:            map[string]ec2types.NatGatewayState{},
 		natDeleting:         map[string]int{},
 		eniDraining:         map[string]int{},
+
+		// Volumes, EKS, IAM, Service Quotas and Classic ELB state.
+		Volumes:              map[string]*ec2types.Volume{},
+		Clusters:             map[string]*ekstypes.Cluster{},
+		Nodegroups:           map[string]*ekstypes.Nodegroup{},
+		Roles:                map[string]*iamtypes.Role{},
+		AttachedPolicies:     map[string][]string{},
+		ClassicLoadBalancers: map[string]*elbtypes.LoadBalancerDescription{},
+		instanceTypeGPUs:     map[string]gpuSeed{},
+		serviceQuotas:        map[string]float64{},
+		now:                  time.Now,
+		eksCreatePolls:       1,
+		eksDeletePolls:       1,
+		clusterPolls:         map[string]int{},
+		nodegroupPolls:       map[string]int{},
+		clusterEndpoints:     map[string]clusterEndpoint{},
 	}
 	s.seed()
 	return s
@@ -207,9 +278,26 @@ func (s *Store) seed() {
 		"t3.medium", "t3.large", "t3.xlarge",
 		"m4.xlarge", "m5.xlarge", "c5.xlarge",
 		"g4dn.xlarge", "g5.xlarge", "g5g.xlarge",
+		"g4ad.xlarge",
 	} {
 		s.InstanceTypes[t] = archsFor(t)
 	}
+
+	// GPU and vCPU data for the GPU types above and p4d.24xlarge; every other
+	// type reports 2 vCPUs and no GPU. p4d.24xlarge stays out of the no-filter
+	// catalog (aws provider tests use it as a type the region does not offer);
+	// filtered DescribeInstanceTypes queries still describe it.
+	s.instanceTypeGPUs["g4dn.xlarge"] = gpuSeed{manufacturer: "NVIDIA", gpus: 1, vcpus: 4}
+	s.instanceTypeGPUs["g5.xlarge"] = gpuSeed{manufacturer: "NVIDIA", gpus: 1, vcpus: 4}
+	s.instanceTypeGPUs["g5g.xlarge"] = gpuSeed{manufacturer: "NVIDIA", gpus: 1, vcpus: 4}
+	s.instanceTypeGPUs["g4ad.xlarge"] = gpuSeed{manufacturer: "AMD", gpus: 1, vcpus: 4}
+	s.instanceTypeGPUs["p4d.24xlarge"] = gpuSeed{manufacturer: "NVIDIA", gpus: 8, vcpus: 96}
+
+	// Service Quotas the eks preflight reads: VPCs per Region, and running
+	// On-Demand Standard and G and VT instance vCPUs.
+	s.serviceQuotas[quotaKey("vpc", "L-F678F1CE")] = 5
+	s.serviceQuotas[quotaKey("ec2", "L-DB2E81BA")] = 64
+	s.serviceQuotas[quotaKey("ec2", "L-417A185B")] = 96
 
 	for _, zoneName := range []string{"us-west-2a", "us-west-2b", "us-west-2c", "us-west-2d"} {
 		s.AvailabilityZones = append(s.AvailabilityZones, ec2types.AvailabilityZone{
@@ -233,6 +321,7 @@ func (s *Store) nextID(prefix string) string {
 // Every fake client method records its params. Callers must hold mu.
 func (s *Store) record(method string, input ...any) {
 	s.calls[method]++
+	s.callLog = append(s.callLog, method)
 	if len(input) > 0 {
 		s.inputs[method] = append(s.inputs[method], input[0])
 	}
@@ -320,6 +409,44 @@ func (s *Store) CallsTo(method string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.calls[method]
+}
+
+// CallLog returns every recorded method name in call order. Teardown tests
+// read it to assert the order of deletes across services.
+func (s *Store) CallLog() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.callLog...)
+}
+
+// CallCount returns how many calls the fake has recorded across all methods.
+func (s *Store) CallCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.callLog)
+}
+
+// SetClock replaces the clock that stamps Cluster.CreatedAt,
+// Nodegroup.CreatedAt and Role.CreateDate; the default is time.Now. A nil now
+// restores the default.
+func (s *Store) SetClock(now func() time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now == nil {
+		now = time.Now
+	}
+	s.now = now
+}
+
+// StrictDependencies makes DeleteRouteTable fail with "DependencyViolation"
+// while the route table still has a non-main subnet association, as the real
+// API does. It is opt-in: the aws provider's create rollback deletes its
+// route table before the subnets (NVIDIA/holodeck#952), so on by default it
+// would turn the mock E2E rollback entries red.
+func (s *Store) StrictDependencies() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictDependencies = true
 }
 
 // SeedImage adds an image to the catalog returned by DescribeImages.
@@ -473,6 +600,13 @@ func (s *Store) countsLocked() map[string]int {
 		"loadbalancers":     len(s.LoadBalancers),
 		"targetgroups":      len(s.TargetGroups),
 		"listeners":         len(s.Listeners),
+
+		// Resources an eks environment adds.
+		"clusters":             len(s.Clusters),
+		"nodegroups":           len(s.Nodegroups),
+		"roles":                len(s.Roles),
+		"volumes":              len(s.Volumes),
+		"classicloadbalancers": len(s.ClassicLoadBalancers),
 	}
 }
 

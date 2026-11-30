@@ -81,6 +81,9 @@ type EC2Client interface {
 		params *ec2.ReplaceRouteTableAssociationInput,
 		optFns ...func(*ec2.Options)) (*ec2.ReplaceRouteTableAssociationOutput,
 		error)
+	DisassociateRouteTable(ctx context.Context,
+		params *ec2.DisassociateRouteTableInput,
+		optFns ...func(*ec2.Options)) (*ec2.DisassociateRouteTableOutput, error)
 
 	// Security Group operations
 	CreateSecurityGroup(ctx context.Context,
@@ -137,6 +140,15 @@ type EC2Client interface {
 		params *ec2.ModifyNetworkInterfaceAttributeInput,
 		optFns ...func(*ec2.Options)) (*ec2.ModifyNetworkInterfaceAttributeOutput,
 		error)
+	DeleteNetworkInterface(ctx context.Context,
+		params *ec2.DeleteNetworkInterfaceInput,
+		optFns ...func(*ec2.Options)) (*ec2.DeleteNetworkInterfaceOutput, error)
+
+	// Volume operations
+	DescribeVolumes(ctx context.Context, params *ec2.DescribeVolumesInput,
+		optFns ...func(*ec2.Options)) (*ec2.DescribeVolumesOutput, error)
+	DeleteVolume(ctx context.Context, params *ec2.DeleteVolumeInput,
+		optFns ...func(*ec2.Options)) (*ec2.DeleteVolumeOutput, error)
 
 	// Tag operations
 	CreateTags(ctx context.Context, params *ec2.CreateTagsInput,
