@@ -50,6 +50,10 @@ jobs:
       shell: bash
       run: bash scripts/select-stale-vpcs_test.sh
 
+    - name: Test real-eks gate
+      shell: bash
+      run: bash scripts/real-eks-gate_test.sh
+
     - name: Install Go
       uses: actions/setup-go@v7
       with:

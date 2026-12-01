@@ -47,3 +47,8 @@ jobs:
       if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')
       secrets: inherit
       uses: ./.github/workflows/e2e.yaml
+
+    e2e-eks:
+      needs: golang
+      secrets: inherit
+      uses: ./.github/workflows/e2e-eks.yaml

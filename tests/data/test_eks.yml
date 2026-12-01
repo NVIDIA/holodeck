@@ -1,0 +1,29 @@
+# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# real-eks CPU variant (.github/workflows/e2e-eks.yaml): one t3.medium node
+# in the CI account's region. Parsed strictly by
+# api/holodeck/v1alpha1/eks_ci_fixtures_test.go.
+apiVersion: holodeck.nvidia.com/v1alpha1
+kind: Environment
+metadata:
+  name: holodeck-eks-e2e-cpu
+spec:
+  provider: eks
+  eks:
+    region: us-west-1
+    nodeGroups:
+      - name: cpu
+        instanceType: t3.medium
+        count: 1
