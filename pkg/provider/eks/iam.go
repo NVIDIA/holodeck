@@ -1,0 +1,115 @@
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package eks
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+)
+
+// eksRole is one of the two IAM roles an eks environment uses.
+type eksRole struct {
+	name string
+	// service is the AWS service the trust policy lets assume the role.
+	service  string
+	policies []string
+	// recorded is the status field that holds the role name.
+	recorded *string
+}
+
+// assumeRolePolicy returns the IAM trust policy that lets service, one of
+// the AWS service principals above, assume a role.
+func assumeRolePolicy(service string) string {
+	return `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
+		`"Principal":{"Service":"` + service + `"},"Action":"sts:AssumeRole"}]}`
+}
+
+// createRoles creates the cluster role, trusted by eks.amazonaws.com with
+// AmazonEKSClusterPolicy, and the node role, trusted by ec2.amazonaws.com
+// with the worker node, CNI and ECR read-only policies. Both live under
+// RolePath and carry the standard tags plus TagCluster and TagRegion, so the
+// periodic sweep can match an orphan to its cluster. A role name goes into
+// st as soon as CreateRole returns.
+func (p *Provider) createRoles(ctx context.Context, st *v1alpha1.EKSStatus) error {
+	roles := []eksRole{
+		{
+			name:     ClusterRoleName(p.clusterName),
+			service:  "eks.amazonaws.com",
+			policies: []string{"arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"},
+			recorded: &st.ClusterRoleName,
+		},
+		{
+			name:    NodeRoleName(p.clusterName),
+			service: "ec2.amazonaws.com",
+			policies: []string{
+				"arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
+				"arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
+				"arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+			},
+			recorded: &st.NodeRoleName,
+		},
+	}
+	for _, r := range roles {
+		if err := p.createRole(ctx, r); err != nil {
+			return fmt.Errorf("create iam roles: %w", err)
+		}
+	}
+	return nil
+}
+
+// createRole creates r, records its name, then attaches its policies.
+func (p *Provider) createRole(ctx context.Context, r eksRole) error {
+	if _, err := p.iam.CreateRole(ctx, &iam.CreateRoleInput{
+		RoleName:                 aws.String(r.name),
+		Path:                     aws.String(RolePath),
+		AssumeRolePolicyDocument: aws.String(assumeRolePolicy(r.service)),
+		Tags:                     p.roleTags(),
+	}); err != nil {
+		return fmt.Errorf("create role %s: %w", r.name, err)
+	}
+	*r.recorded = r.name
+	p.log.Info("Created IAM role %s", r.name)
+
+	for _, arn := range r.policies {
+		if _, err := p.iam.AttachRolePolicy(ctx, &iam.AttachRolePolicyInput{
+			RoleName:  aws.String(r.name),
+			PolicyArn: aws.String(arn),
+		}); err != nil {
+			return fmt.Errorf("attach policy %s to %s: %w", arn, r.name, err)
+		}
+	}
+	return nil
+}
+
+// roleTags returns the standard tags plus TagCluster and TagRegion.
+func (p *Provider) roleTags() []iamtypes.Tag {
+	std := p.standardTags()
+	tags := make([]iamtypes.Tag, 0, len(std)+2)
+	for _, t := range std {
+		tags = append(tags, iamtypes.Tag{Key: aws.String(t.Key), Value: aws.String(t.Value)})
+	}
+	return append(tags,
+		iamtypes.Tag{Key: aws.String(TagCluster), Value: aws.String(p.clusterName)},
+		iamtypes.Tag{Key: aws.String(TagRegion), Value: aws.String(p.region)},
+	)
+}
