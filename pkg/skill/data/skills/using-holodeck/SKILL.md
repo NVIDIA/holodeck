@@ -5,8 +5,8 @@ description: Use when the user wants to provision, manage, or destroy GPU-enable
 
 # Using the holodeck CLI
 
-Holodeck provisions ephemeral GPU-enabled environments (AWS EC2 or
-existing SSH targets) for end-to-end testing of NVIDIA Kubernetes
+Holodeck provisions ephemeral GPU-enabled environments (AWS EC2, Amazon
+EKS, or existing SSH targets) for end-to-end testing of NVIDIA Kubernetes
 components: GPU Operator, device-plugin, container toolkit, and DRA
 drivers. It handles K8s install, NVIDIA stack install, and teardown.
 
@@ -57,6 +57,50 @@ spec:
 For multi-node clusters, replace `instance:` with `cluster:` (see
 `examples/aws_cluster_ha.yaml`). For pre-existing SSH targets, set
 `provider: ssh` and configure `auth.privateKey` / instance host.
+
+### EKS clusters (provider: eks)
+
+For an Amazon EKS cluster (managed control plane plus EKS managed node
+groups, built by AWS, no SSH), set `provider: eks` and describe it
+under `spec.eks` (see `examples/eks_cpu.yaml` and
+`examples/eks_gpu.yaml`):
+
+```yaml
+apiVersion: holodeck.nvidia.com/v1alpha1
+kind: Environment
+metadata:
+  name: eks-gpu
+spec:
+  provider: eks
+  eks:
+    region: us-east-1
+    nodeGroups:
+      - name: gpu
+        instanceType: g4dn.xlarge
+        count: 1               # min = max = desired
+        # amiType: AL2023_x86_64_NVIDIA   # default chosen from the type
+```
+
+EKS specifics:
+
+- `holodeck create -f env.yaml -k ./kubeconfig` or
+  `holodeck get kubeconfig <id>` writes a kubeconfig that runs
+  `aws eks get-token`, so `kubectl` needs the aws CLI and the same AWS
+  credentials that created the cluster.
+- `ssh`, `scp`, `update`, `status --live`, `get ssh-config` and
+  `create --provision` fail with
+  `<command> is not supported for provider eks`. `list`, `status`
+  and `describe` read the cache and need no credentials.
+- `spec.instance`, `spec.cluster`, `spec.loadBalancer`,
+  `spec.customTemplates`, `spec.kernel`, `spec.auth` and `install: true`
+  on the driver, runtime, toolkit or kubernetes blocks are rejected.
+- Node groups on NVIDIA types get the NVIDIA AMI by default, and
+  Holodeck installs the upstream NVIDIA device plugin v0.19.3 on
+  them. When testing your own device plugin, GPU Operator or DRA
+  driver, set
+  `spec.eks.devicePlugin.install: false`.
+- `dryrun` checks zones, AMI types and the VPC and GPU vCPU quotas.
+- Full reference: `docs/guides/eks.md`.
 
 Run `holodeck os list` to discover supported OS identifiers. Today
 that includes `ubuntu-20.04/22.04/24.04/26.04`, `rocky-9`,

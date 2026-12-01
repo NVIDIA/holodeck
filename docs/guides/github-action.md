@@ -110,6 +110,70 @@ spec:
 The path in `holodeck_config` is relative to the repository root
 (`$GITHUB_WORKSPACE`). The action prepends the workspace path automatically.
 
+## EKS Environments
+
+Set `provider: eks` in the `holodeck_config` file to create an Amazon EKS
+cluster with managed node groups instead of EC2 instances. The
+[EKS guide](eks.md) describes the `spec.eks` fields, what Holodeck creates, and
+the IAM policy the CI principal needs.
+
+```yaml
+jobs:
+  eks-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # For the kubectl steps, which run on the runner host.
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Holodeck EKS environment
+        uses: NVIDIA/holodeck@main
+        with:
+          aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          holodeck_config: "tests/data/eks.yml"
+
+      - name: Run tests
+        run: kubectl --kubeconfig "$GITHUB_WORKSPACE/kubeconfig" get nodes
+```
+
+For `provider: eks`:
+
+- `aws_ssh_key` is not needed. Holodeck does not SSH into EKS nodes.
+- The action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig` whatever
+  `kubernetes.install` says. The cluster name is `ci<attempt>-<sha8>-<uid8>`.
+- The kubeconfig authenticates with `aws eks get-token`. Steps that run
+  `kubectl` run on the runner host, not in the action's container, so the
+  runner host needs the `aws` CLI and AWS credentials in the step's
+  environment. The `aws_access_key_id` and `aws_secret_access_key` inputs reach
+  only the action's container: pass the same credentials to the later steps,
+  as job-level `env` (above) or with `aws-actions/configure-aws-credentials`.
+  The identity that created the cluster is its admin; any other identity needs
+  an EKS access entry, which Holodeck does not create. The action image does
+  not include the `aws` CLI, and Holodeck does not need it there.
+- Allow about 35 minutes of job time per create-and-delete cycle in the
+  typical case, plus the time your tests take, and set `timeout-minutes` to
+  match. Holodeck's waits are bounded: 30 minutes each for the cluster and the
+  node groups to become ACTIVE and to be deleted, 10 minutes for the device
+  plugin and 10 for network interfaces to be released. A cycle in which every
+  wait runs to its bound takes about 2.5 hours.
+- The post-entrypoint deletes the environment by the names recorded at create
+  time, including the load balancers (Classic or NLB) that the workload's
+  `type: LoadBalancer` Services created. Deleting a cluster takes 13 to 17
+  minutes, so a cancelled job may not finish its cleanup.
+- Holodeck's periodic workflow sweeps its CI account every 12 hours and tears
+  down EKS clusters older than 6 hours in stale VPCs, plus orphaned
+  `/holodeck/` roles. The worst-case leak window after a killed job is about 18
+  hours, roughly $10 at g4dn.xlarge. If your jobs use another AWS account,
+  schedule the cleanup mode below there.
+- CI that tests its own device plugin, GPU Operator or DRA driver must set
+  `spec.eks.devicePlugin.install: false`, or the job tests Holodeck's upstream
+  v0.19.3 device plugin instead of the build under test.
+
 ## Cleanup Mode: Periodic VPC Maintenance
 
 Use `action: cleanup` in a scheduled workflow to remove stale VPCs that were
@@ -175,9 +239,9 @@ variables), you can omit those inputs entirely.
 
 ### Kubeconfig output location
 
-When `kubernetes.install` is `true` in your config, the action writes the
-kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent steps can reference
-it directly:
+When `kubernetes.install` is `true` in your config, or the provider is `eks`,
+the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent
+steps can reference it directly:
 
 ```yaml
 - name: Run kubectl

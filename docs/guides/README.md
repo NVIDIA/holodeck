@@ -26,6 +26,8 @@ This section is for in-depth guides and tutorials related to Holodeck.
     specific provisioning phases with inline, file, or URL sources.
 - [GitHub Action](github-action.md): Use holodeck as a GitHub Action to
     provision GPU test environments in CI workflows.
+- [EKS Environments](eks.md): Create Amazon EKS clusters with managed CPU
+    or GPU node groups, the NVIDIA device plugin, and the IAM policy for CI.
 - [AICR Integration](aicr-integration.md): Preview walkthrough that
     provisions a single-node L40S cluster with Holodeck and captures
     an AICR snapshot + recipe. The Slurm and Dynamo deploy paths are
