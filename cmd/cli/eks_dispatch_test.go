@@ -32,7 +32,6 @@ import (
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
-	"github.com/NVIDIA/holodeck/internal/instances"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	pkgcleanup "github.com/NVIDIA/holodeck/pkg/cleanup"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
@@ -56,7 +55,8 @@ const (
 // it left behind.
 type dispatchRun struct {
 	f *awsfake.Fake
-	// st is the status.eks of the environment writeEKSCache seeded.
+	// st is the status.eks of the environment the row seeded and
+	// testutil.WriteEKSCache wrote.
 	st v1alpha1.EKSStatus
 	// dir is the cache directory; it holds <dispatchID>.yaml.
 	dir string
@@ -111,24 +111,6 @@ func requireUntouched(t *testing.T, r *dispatchRun) {
 	t.Helper()
 	require.Zero(t, r.f.Store.CallCount())
 	require.FileExists(t, r.cacheFile())
-}
-
-// writeEKSCache seeds f with the resources of a created eks environment in
-// us-west-2 whose cluster is id, and writes its cache file <dir>/<id>.yaml:
-// testutil.ValidEKSEnvironment with the labels holodeck-instance-id=<id> and
-// holodeck-instance-provisioned=false (ListInstances skips a file without
-// the first) and the seeded status.eks, which it returns.
-func writeEKSCache(t *testing.T, dir, id string, f *awsfake.Fake) v1alpha1.EKSStatus {
-	t.Helper()
-	st := f.SeedEKSEnvironment("us-west-2", id)
-	env := testutil.ValidEKSEnvironment()
-	env.Labels = map[string]string{
-		instances.InstanceLabelKey:            id,
-		instances.InstanceProvisionedLabelKey: "false",
-	}
-	env.Status.EKS = st.DeepCopy()
-	require.NoError(t, envcache.Write(env, filepath.Join(dir, id+".yaml")))
-	return st
 }
 
 // fakeOptions returns the app options that route every eks provider and
@@ -482,7 +464,8 @@ func TestEKSCommandDispatch(t *testing.T) {
 				out:        filepath.Join(t.TempDir(), "get-kubeconfig"),
 				log:        &bytes.Buffer{},
 			}
-			r.st = writeEKSCache(t, r.dir, dispatchID, f)
+			r.st = f.SeedEKSEnvironment("us-west-2", dispatchID)
+			testutil.WriteEKSCache(t, r.dir, dispatchID, r.st)
 			f.Store.SeedNextClusterEndpoint(createdEndpoint, createdCA)
 
 			log := logger.NewLogger()
