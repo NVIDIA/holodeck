@@ -428,6 +428,16 @@ What the conditions protect, and what they do not:
   trusts itself, attach `AdministratorAccess` to it and assume it. With them, a
   role it creates can carry only the four EKS managed policies and can be
   passed only to EKS.
+- `iam:CreateRole` puts no limit on the new role's trust policy. With these
+  credentials, someone could create a `/holodeck/` role that the CI principal
+  itself, or another AWS account, can assume. That role still carries only the
+  four EKS managed policies, but the cluster and CNI policies include EC2
+  network interface, security group and Elastic Load Balancing write actions on
+  every resource, so an outside account that assumes it gains those in the CI
+  account. A permissions boundary (`iam:CreateRole` conditioned on
+  `iam:PermissionsBoundary`) would close this and is a planned follow-up; until
+  then, treat leaked CI credentials as able to hand those actions to another
+  account.
 - `eks:CreateNodegroup` is authorized against the target cluster, so its
   `aws:ResourceTag/Project` condition reads the cluster's tags: a node group can
   be created only in a cluster tagged `Project=holodeck`, as every cluster
