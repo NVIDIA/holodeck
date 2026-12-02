@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -337,7 +338,13 @@ func TestActionErrorPathsReturnErrors(t *testing.T) {
 // managed policy attached.
 func seedOrphanRole(t *testing.T, f *awsfake.Fake, name string) {
 	t.Helper()
-	f.Store.SetClock(func() time.Time { return time.Now().Add(-7 * time.Hour) })
+	seedOrphanRoleAt(t, f, name, time.Now().Add(-7*time.Hour))
+}
+
+// seedOrphanRoleAt is seedOrphanRole for a role created at created.
+func seedOrphanRoleAt(t *testing.T, f *awsfake.Fake, name string, created time.Time) {
+	t.Helper()
+	f.Store.SetClock(func() time.Time { return created })
 	defer f.Store.SetClock(nil)
 	_, err := f.IAM.CreateRole(t.Context(), &iam.CreateRoleInput{
 		RoleName: aws.String(name), Path: aws.String("/holodeck/"),
@@ -358,14 +365,20 @@ func seedOrphanRole(t *testing.T, f *awsfake.Fake, name string) {
 // selected still sweeps orphaned eks roles. The roles are the two the
 // Action's own create made 7h ago, so the sweep matches the path and tags the
 // eks provider sets; their cluster is then deleted out of band. Only the
-// roles go: the sweep touches no VPC.
+// roles go: the sweep touches no VPC. A third orphan, created 1h ago, stands
+// for the roles of a create still in progress (eks create makes its roles
+// before CreateCluster, so DescribeCluster is NotFound until then): runCleanup
+// sweeps with the 6h floor, so it is kept.
 // Mutations: keep the old empty-input error -> "INPUT_VPC_IDS is required for
 // cleanup action" -> RED; drop the sweep from runCleanup -> both roles remain
 // -> RED; match a tag key the eks provider does not set -> both roles remain
-// -> RED.
+// -> RED; X1, sweep with floor 0 instead of OrphanRoleFloor -> the 1h role is
+// deleted -> RED; X2, sweep with OrphanRoleFloor/6 (1h) -> the 1h role is
+// deleted -> RED.
 func TestRunCleanupWithoutVPCIDsSweepsRoles(t *testing.T) {
+	now := time.Now()
 	a := newActionRun(t, testutil.ValidEKSEnvironment())
-	a.f.Store.SetClock(func() time.Time { return time.Now().Add(-7 * time.Hour) })
+	a.f.Store.SetClock(func() time.Time { return now.Add(-7 * time.Hour) })
 	require.NoError(t, a.r.run())
 	a.f.Store.SetClock(nil)
 	cache, err := envcache.Read(a.cacheFile())
@@ -379,12 +392,14 @@ func TestRunCleanupWithoutVPCIDsSweepsRoles(t *testing.T) {
 		}
 	}
 	delete(a.f.Store.Clusters, st.ClusterName)
+	seedOrphanRoleAt(t, a.f, "ci1-young-eks-node", now.Add(-time.Hour))
+	a.r.cleanerOpts = append(a.r.cleanerOpts, cleanuppkg.WithClock(func() time.Time { return now }))
 	t.Setenv("INPUT_VPC_IDS", "")
 	t.Setenv("INPUT_AWS_REGION", "us-west-2")
 
 	require.NoError(t, a.r.runCleanup())
 
-	require.Empty(t, a.f.Store.Roles)
+	require.Equal(t, []string{"ci1-young-eks-node"}, slices.Sorted(maps.Keys(a.f.Store.Roles)))
 	require.Contains(t, a.f.Store.Vpcs, st.VpcID)
 }
 
