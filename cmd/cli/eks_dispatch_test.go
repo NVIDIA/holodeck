@@ -526,11 +526,12 @@ func dispatchRows() []dispatchRow {
 			check: requireUntouched,
 		},
 		{
-			// Mutation: drop the cleaner options from the cleanup command ->
-			// the cleaner loads a real AWS config and the fake keeps every
-			// resource.
-			name:   "cleanup",
-			before: func(t *testing.T) { t.Skip("Task 11") },
+			// The cleanup command tears down the eks environment in the VPC.
+			// Mutations: drop the cleaner options where the cleanup command
+			// builds its cleaner (cmd/cli/cleanup) or where NewApp builds the
+			// command (cmd/cli/main.go) -> the cleaner loads a real AWS
+			// config and the fake keeps every resource -> RED.
+			name: "cleanup",
 			args: func(r *dispatchRun) []string {
 				return []string{"cleanup", "--region", "us-west-2", "--force", r.st.VpcID}
 			},

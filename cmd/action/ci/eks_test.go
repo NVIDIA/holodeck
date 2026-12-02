@@ -18,13 +18,19 @@ package ci
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
 
@@ -321,6 +327,137 @@ func TestActionErrorPathsReturnErrors(t *testing.T) {
 			}
 			if tc.check != nil {
 				tc.check(t, a)
+			}
+		})
+	}
+}
+
+// seedOrphanRole creates, 7h ago, a /holodeck/ role tagged for cluster
+// "<name>-cluster" in us-west-2, a cluster that does not exist, with a
+// managed policy attached.
+func seedOrphanRole(t *testing.T, f *awsfake.Fake, name string) {
+	t.Helper()
+	f.Store.SetClock(func() time.Time { return time.Now().Add(-7 * time.Hour) })
+	defer f.Store.SetClock(nil)
+	_, err := f.IAM.CreateRole(t.Context(), &iam.CreateRoleInput{
+		RoleName: aws.String(name), Path: aws.String("/holodeck/"),
+		AssumeRolePolicyDocument: aws.String(`{"Version":"2012-10-17"}`),
+		Tags: []iamtypes.Tag{
+			{Key: aws.String("holodeck.nvidia.com/cluster"), Value: aws.String(name + "-cluster")},
+			{Key: aws.String("holodeck.nvidia.com/region"), Value: aws.String("us-west-2")},
+		},
+	})
+	require.NoError(t, err)
+	_, err = f.IAM.AttachRolePolicy(t.Context(), &iam.AttachRolePolicyInput{
+		RoleName: aws.String(name), PolicyArn: aws.String("arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"),
+	})
+	require.NoError(t, err)
+}
+
+// TestRunCleanupWithoutVPCIDsSweepsRoles: the periodic cleanup with no VPC
+// selected still sweeps orphaned eks roles. The roles are the two the
+// Action's own create made 7h ago, so the sweep matches the path and tags the
+// eks provider sets; their cluster is then deleted out of band. Only the
+// roles go: the sweep touches no VPC.
+// Mutations: keep the old empty-input error -> "INPUT_VPC_IDS is required for
+// cleanup action" -> RED; drop the sweep from runCleanup -> both roles remain
+// -> RED; match a tag key the eks provider does not set -> both roles remain
+// -> RED.
+func TestRunCleanupWithoutVPCIDsSweepsRoles(t *testing.T) {
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	a.f.Store.SetClock(func() time.Time { return time.Now().Add(-7 * time.Hour) })
+	require.NoError(t, a.r.run())
+	a.f.Store.SetClock(nil)
+	cache, err := envcache.Read(a.cacheFile())
+	require.NoError(t, err)
+	st := cache.Status.EKS
+	require.NotNil(t, st)
+	require.Len(t, a.f.Store.Roles, 2)
+	for key := range a.f.Store.Nodegroups {
+		if strings.HasPrefix(key, st.ClusterName+"/") {
+			delete(a.f.Store.Nodegroups, key)
+		}
+	}
+	delete(a.f.Store.Clusters, st.ClusterName)
+	t.Setenv("INPUT_VPC_IDS", "")
+	t.Setenv("INPUT_AWS_REGION", "us-west-2")
+
+	require.NoError(t, a.r.runCleanup())
+
+	require.Empty(t, a.f.Store.Roles)
+	require.Contains(t, a.f.Store.Vpcs, st.VpcID)
+}
+
+// TestRunCleanupSweepsRolesAfterVPCs: with a VPC to clean up, here one that
+// holds an eks environment, runCleanup tears the VPC down first and sweeps
+// the orphaned roles after it.
+// Mutations: sweep before the VPCs -> ListRoles precedes DeleteVpc -> RED;
+// drop the sweep -> the orphan remains -> RED.
+func TestRunCleanupSweepsRolesAfterVPCs(t *testing.T) {
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	s := a.f.SeedEKSEnvironment("us-west-2", "ci1-old")
+	seedOrphanRole(t, a.f, "ci1-gone-eks-node")
+	t.Setenv("INPUT_VPC_IDS", s.VpcID)
+	t.Setenv("INPUT_AWS_REGION", "us-west-2")
+	t.Setenv("INPUT_FORCE_CLEANUP", "true")
+
+	require.NoError(t, a.r.runCleanup())
+
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	log := a.f.Store.CallLog()
+	lastDeleteVpc := -1
+	for i, m := range log {
+		if m == "DeleteVpc" {
+			lastDeleteVpc = i
+		}
+	}
+	firstListRoles := slices.Index(log, "ListRoles")
+	require.NotEqual(t, -1, lastDeleteVpc, "DeleteVpc never called: %v", log)
+	require.NotEqual(t, -1, firstListRoles, "ListRoles never called: %v", log)
+	require.Less(t, lastDeleteVpc, firstListRoles, "%v", log)
+}
+
+// TestRunCleanupErrors: a failed sweep fails runCleanup, and a failed VPC
+// does not stop the sweep; when both fail, both errors are returned.
+// Mutations: log a sweep error and return nil -> the "sweep fails" row RED;
+// skip the sweep after a failed VPC -> the orphan remains in the "vpc fails"
+// row -> RED; return only the VPC error -> the "both fail" row RED.
+func TestRunCleanupErrors(t *testing.T) {
+	const sweepErr = "sweep orphan eks roles: list roles: api error AccessDeniedException: denied"
+	const vpcErr = "cleanup completed with errors: 0 succeeded, 1 failed"
+	denied := &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "denied"}
+	tests := []struct {
+		name               string
+		failVPC, failSweep bool
+		want               string
+		// orphanLeft is whether the orphan role is still there afterwards.
+		orphanLeft bool
+	}{
+		{name: "sweep fails", failSweep: true, want: sweepErr, orphanLeft: true},
+		{name: "vpc fails", failVPC: true, want: vpcErr},
+		{name: "both fail", failVPC: true, failSweep: true, want: vpcErr + "\n" + sweepErr, orphanLeft: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newActionRun(t, testutil.ValidEKSEnvironment())
+			s := a.f.SeedEKSEnvironment("us-west-2", "ci1-old")
+			seedOrphanRole(t, a.f, "ci1-gone-eks-node")
+			t.Setenv("INPUT_VPC_IDS", "")
+			if tc.failVPC {
+				t.Setenv("INPUT_VPC_IDS", s.VpcID)
+				t.Setenv("INPUT_FORCE_CLEANUP", "true")
+				a.f.Store.FailNext("ListClusters", errors.New("injected"))
+			}
+			if tc.failSweep {
+				a.f.Store.FailNext("ListRoles", denied)
+			}
+			t.Setenv("INPUT_AWS_REGION", "us-west-2")
+
+			require.EqualError(t, a.r.runCleanup(), tc.want)
+			if tc.orphanLeft {
+				require.Contains(t, a.f.Store.Roles, "ci1-gone-eks-node")
+			} else {
+				require.NotContains(t, a.f.Store.Roles, "ci1-gone-eks-node")
 			}
 		})
 	}
