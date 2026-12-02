@@ -127,6 +127,36 @@ func TestDeleteVPCResourcesTearsDownEKS(t *testing.T) {
 	assertCalledBefore(t, log, "DeleteCluster", "DeleteSubnet")
 }
 
+// TestDeleteVPCResourcesDeletesLeakedENIsAfterCluster: a provider delete that
+// stopped after its cluster was gone but before its ENI drain leaves a VPC
+// with no cluster and an ENI the VPC CNI leaked in state available, which
+// blocks the subnets and the VPC. The sweep finds no cluster and takes the
+// legacy steps, which delete the available ENI before the subnets. An in-use
+// ENI in the VPC and an available ENI in another VPC are left alone.
+// Mutations: drop the ENI step from the legacy steps -> the leaked ENI
+// remains -> RED; run it after the subnets -> RED; delete in-use ENIs too ->
+// RED.
+func TestDeleteVPCResourcesDeletesLeakedENIsAfterCluster(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	c := newTestCleaner(t, f)
+	require.NoError(t, c.TeardownEKSCluster(t.Context(), &s))
+	leaked := f.Store.SeedNetworkInterface(s.VpcID, ec2types.NetworkInterfaceStatusAvailable)
+	inUse := f.Store.SeedNetworkInterface(s.VpcID, ec2types.NetworkInterfaceStatusInUse)
+	otherVPC := f.Store.SeedNetworkInterface("vpc-other", ec2types.NetworkInterfaceStatusAvailable)
+
+	require.NoError(t, c.DeleteVPCResources(t.Context(), s.VpcID))
+
+	assert.NotZero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps did not run")
+	assert.Equal(t, []string{leaked}, inputIDs(f, "DeleteNetworkInterface",
+		func(in *ec2.DeleteNetworkInterfaceInput) *string { return in.NetworkInterfaceId }))
+	assert.Equal(t, counts(map[string]int{"networkinterfaces": 2}), f.Store.ResourceCounts())
+	assert.Contains(t, f.Store.NetworkInterfaces, inUse)
+	assert.Contains(t, f.Store.NetworkInterfaces, otherVPC)
+	assertCalledBefore(t, f.Store.CallLog(), "DeleteNetworkInterface", "DeleteSubnet")
+}
+
 // TestDeleteVPCResourcesFailsClosedOnEKSError: an error while finding or
 // tearing down the VPC's clusters is returned and nothing else in the VPC is
 // deleted: deleting subnets under a live cluster only fails later and leaves
