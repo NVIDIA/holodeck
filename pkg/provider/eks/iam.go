@@ -19,6 +19,8 @@ package eks
 import (
 	"context"
 	"fmt"
+	"strings"
+	"unicode"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -112,15 +114,31 @@ func (p *Provider) createRole(ctx context.Context, st *v1alpha1.EKSStatus, r eks
 	return nil
 }
 
-// roleTags returns the standard tags plus TagCluster and TagRegion.
+// roleTags returns the standard tags plus TagCluster and TagRegion, each
+// value made IAM-valid (iamTagValue).
 func (p *Provider) roleTags() []iamtypes.Tag {
 	std := p.standardTags()
 	tags := make([]iamtypes.Tag, 0, len(std)+2)
 	for _, t := range std {
-		tags = append(tags, iamtypes.Tag{Key: aws.String(t.Key), Value: aws.String(t.Value)})
+		tags = append(tags, iamtypes.Tag{Key: aws.String(t.Key), Value: aws.String(iamTagValue(t.Value))})
 	}
 	return append(tags,
-		iamtypes.Tag{Key: aws.String(TagCluster), Value: aws.String(p.clusterName)},
-		iamtypes.Tag{Key: aws.String(TagRegion), Value: aws.String(p.region)},
+		iamtypes.Tag{Key: aws.String(TagCluster), Value: aws.String(iamTagValue(p.clusterName))},
+		iamtypes.Tag{Key: aws.String(TagRegion), Value: aws.String(iamTagValue(p.region))},
 	)
+}
+
+// iamTagValue returns v with every rune outside IAM's tag value pattern,
+// [\p{L}\p{Z}\p{N}_.:/=+\-@]*, replaced by '_'. IAM refuses a whole
+// CreateRole over one such value, and the standard tags carry free text
+// from the GitHub context: the GITHUB_ACTOR of a GitHub App is
+// "<app>[bot]". EC2 and EKS tag values have no such pattern, so only the
+// role tags go through it. A valid cluster name or region is unchanged.
+func iamTagValue(v string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.Is(unicode.Z, r) || unicode.IsNumber(r) || strings.ContainsRune("_.:/=+-@", r) {
+			return r
+		}
+		return '_'
+	}, v)
 }
