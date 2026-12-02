@@ -166,7 +166,9 @@ func (p *Provider) waitDaemonSetReady(ctx context.Context, api *kubeAPI, cluster
 				ds.ref(), devicePluginReadyTimeout, ready, desired)
 		}
 		p.log.Info("Waiting for daemonset %s on cluster %s: %d/%d pods ready", ds.ref(), cluster, ready, desired)
-		p.sleep(devicePluginPollInterval)
+		if err := p.sleep(ctx, devicePluginPollInterval); err != nil {
+			return fmt.Errorf("wait for daemonset %s: %w", ds.ref(), err)
+		}
 	}
 }
 

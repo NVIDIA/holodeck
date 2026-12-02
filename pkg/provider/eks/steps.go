@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -86,10 +85,7 @@ func (p *Provider) teardown(ctx context.Context, st *v1alpha1.EKSStatus) error {
 		cleanup.WithEKSClient(p.eks),
 		cleanup.WithIAMClient(p.iam),
 		cleanup.WithELBClient(p.elb),
-		cleanup.WithSleep(func(ctx context.Context, d time.Duration) error {
-			p.sleep(d)
-			return ctx.Err()
-		}),
+		cleanup.WithSleep(p.sleep),
 		cleanup.WithEKSWaiterDelay(p.waiterDelay),
 		cleanup.WithClock(p.now),
 	)

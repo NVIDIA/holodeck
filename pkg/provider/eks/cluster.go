@@ -133,7 +133,7 @@ func (p *Provider) clusterInput(st *v1alpha1.EKSStatus, caller string) *awseks.C
 // createClusterRetryingIAM calls CreateCluster, retrying while the cluster
 // role is not assumable yet.
 func (p *Provider) createClusterRetryingIAM(ctx context.Context, in *awseks.CreateClusterInput) (*awseks.CreateClusterOutput, error) {
-	return retryIAMPropagation(p, p.clusterRoleARN, func() (*awseks.CreateClusterOutput, error) {
+	return retryIAMPropagation(ctx, p, p.clusterRoleARN, func() (*awseks.CreateClusterOutput, error) {
 		return p.eks.CreateCluster(ctx, in)
 	})
 }
@@ -203,8 +203,9 @@ func (p *Provider) replaceSubnets(ctx context.Context, st *v1alpha1.EKSStatus, z
 // retryIAMPropagation calls create until it succeeds, fails with anything
 // but an IAM propagation delay of roleARN (isIAMPropagation), or
 // iamPropagationTimeout has passed since the first call; it waits
-// iamPropagationInterval between calls.
-func retryIAMPropagation[T any](p *Provider, roleARN string, create func() (T, error)) (T, error) {
+// iamPropagationInterval between calls. When ctx ends during a wait, it
+// returns "wait to retry: <ctx's error>" and calls create no more.
+func retryIAMPropagation[T any](ctx context.Context, p *Provider, roleARN string, create func() (T, error)) (T, error) {
 	start := p.now()
 	for {
 		out, err := create()
@@ -212,7 +213,10 @@ func retryIAMPropagation[T any](p *Provider, roleARN string, create func() (T, e
 			return out, err
 		}
 		p.log.Info("IAM role %s is not assumable yet; retrying in %s", roleARN, iamPropagationInterval)
-		p.sleep(iamPropagationInterval)
+		if err := p.sleep(ctx, iamPropagationInterval); err != nil {
+			var zero T
+			return zero, fmt.Errorf("wait to retry: %w", err)
+		}
 	}
 }
 

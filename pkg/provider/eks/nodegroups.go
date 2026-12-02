@@ -53,7 +53,7 @@ func (p *Provider) createNodegroups(ctx context.Context, st *v1alpha1.EKSStatus,
 		// Built before the goroutines start: they only read it.
 		in := p.nodegroupInput(st, ng, amiTypes[ng.Name])
 		g.Go(func() error {
-			if _, err := retryIAMPropagation(p, p.nodeRoleARN, func() (*awseks.CreateNodegroupOutput, error) {
+			if _, err := retryIAMPropagation(gctx, p, p.nodeRoleARN, func() (*awseks.CreateNodegroupOutput, error) {
 				return p.eks.CreateNodegroup(gctx, in)
 			}); err != nil {
 				return fmt.Errorf("create node group %s: %w", ng.Name, err)

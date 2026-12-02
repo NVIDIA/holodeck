@@ -93,8 +93,9 @@ type Provider struct {
 
 	// callerCIDR returns the caller's public IP as a /32.
 	callerCIDR func() (string, error)
-	// sleep waits between retries and polls.
-	sleep func(time.Duration)
+	// sleep waits between retries and polls; it returns ctx's error when
+	// ctx ends first.
+	sleep func(ctx context.Context, d time.Duration) error
 	// waiterDelay, when positive, is the fixed delay between the polls of
 	// the EKS waiters; zero keeps the SDK defaults.
 	waiterDelay time.Duration
@@ -148,9 +149,18 @@ func WithCallerCIDR(fn func() (string, error)) Option { return func(p *Provider)
 // default is the environment name.
 func WithClusterName(name string) Option { return func(p *Provider) { p.clusterName = name } }
 
-// WithSleep replaces the wait between retries and polls; the default is
-// time.Sleep.
-func WithSleep(fn func(time.Duration)) Option { return func(p *Provider) { p.sleep = fn } }
+// WithSleep replaces the wait between retries and polls. fn cannot see the
+// context: the wait ends when fn returns, with the context's error if the
+// context has ended by then. The default waits on a timer and returns the
+// context's error as soon as the context ends (sleepContext).
+func WithSleep(fn func(time.Duration)) Option {
+	return func(p *Provider) {
+		p.sleep = func(ctx context.Context, d time.Duration) error {
+			fn(d)
+			return ctx.Err()
+		}
+	}
+}
 
 // WithWaiterDelay sets both the minimum and the maximum delay between the
 // polls of the EKS waiters; zero keeps the SDK defaults.
@@ -174,7 +184,7 @@ func New(log *logger.FunLogger, env v1alpha1.Environment, cacheFile string, opts
 		clusterName: env.Name,
 		region:      env.Spec.EKS.Region,
 		callerCIDR:  utils.GetIPAddress,
-		sleep:       time.Sleep,
+		sleep:       sleepContext,
 		now:         time.Now,
 	}
 	for _, opt := range opts {
@@ -187,6 +197,18 @@ func New(log *logger.FunLogger, env v1alpha1.Environment, cacheFile string, opts
 		}
 	}
 	return p, nil
+}
+
+// sleepContext waits for d, or returns ctx's error if ctx ends first.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // Name returns the provider name.
