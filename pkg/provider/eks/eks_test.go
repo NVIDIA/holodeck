@@ -69,16 +69,64 @@ func TestNewUsesSpecRegionNotAWSRegionEnv(t *testing.T) {
 	})
 }
 
-// TestEnsureClientsLoadsNoConfigWhenAllInjected: with all six clients
-// injected, ensureClients loads no AWS config, so a missing AWS profile (which
-// makes LoadConfig fail, see TestNewMakesNoCalls) does not fail it.
-// Mutation: drop the all-injected early return -> LoadConfig runs -> RED.
-func TestEnsureClientsLoadsNoConfigWhenAllInjected(t *testing.T) {
-	t.Setenv("AWS_PROFILE", "holodeck-missing-profile")
-	f := awsfake.New()
-	p, _ := newTestProvider(t, testutil.ValidEKSEnvironment(), f)
-	require.NoError(t, p.ensureClients(t.Context()))
-	require.Same(t, f.EKS, p.eks)
+// TestEnsureClientsLoadsConfigOnlyWhenSomethingIsMissing (R8): ensureClients
+// loads the AWS config only when a client or the token source was not
+// injected, and a token source that was not injected is built from that
+// config, in the provider's region. A missing AWS profile makes LoadConfig
+// fail (see TestNewMakesNoCalls), which shows whether it ran.
+// Mutations: drop the all-injected early return -> the first row RED; leave
+// the token source out of the all-injected check -> no config loads and no
+// token source is built -> the second and third rows RED; build the default
+// token source in another region -> the third row RED.
+func TestEnsureClientsLoadsConfigOnlyWhenSomethingIsMissing(t *testing.T) {
+	sixClients := func(f *awsfake.Fake) []Option {
+		return []Option{
+			WithEKSClient(f.EKS), WithIAMClient(f.IAM), WithEC2Client(f.EC2),
+			WithELBv2Client(f.ELBv2), WithELBClient(f.ELB), WithServiceQuotasClient(f.ServiceQuotas),
+		}
+	}
+
+	t.Run("six clients and a token source injected: no config loads", func(t *testing.T) {
+		t.Setenv("AWS_PROFILE", "holodeck-missing-profile")
+		f := awsfake.New()
+		p, err := New(testLogger(), *testutil.ValidEKSEnvironment(), filepath.Join(t.TempDir(), "cache.yaml"),
+			append(sixClients(f), WithTokenSource(testTokenSource))...)
+		require.NoError(t, err)
+		require.NoError(t, p.ensureClients(t.Context()))
+		require.Same(t, f.EKS, p.eks)
+	})
+
+	t.Run("six clients and no token source: the config loads", func(t *testing.T) {
+		t.Setenv("AWS_PROFILE", "holodeck-missing-profile")
+		f := awsfake.New()
+		p, err := New(testLogger(), *testutil.ValidEKSEnvironment(), filepath.Join(t.TempDir(), "cache.yaml"),
+			sixClients(f)...)
+		require.NoError(t, err)
+		require.EqualError(t, p.ensureClients(t.Context()),
+			"load aws config for region us-west-2: failed to get shared config profile, holodeck-missing-profile")
+	})
+
+	t.Run("six clients and no token source: the token source comes from the loaded config", func(t *testing.T) {
+		// Static keys give the presign credentials; presigning is local, so
+		// nothing reaches the isolated endpoint.
+		t.Setenv("AWS_ACCESS_KEY_ID", "AKIDEXAMPLE")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
+		env := testutil.ValidEKSEnvironment()
+		env.Spec.EKS.Region = "eu-central-1"
+		f := awsfake.New()
+		p, err := New(testLogger(), *env, filepath.Join(t.TempDir(), "cache.yaml"), sixClients(f)...)
+		require.NoError(t, err)
+		require.NoError(t, p.ensureClients(t.Context()))
+		require.Same(t, f.EKS, p.eks)
+		require.NotNil(t, p.tokenSource)
+
+		token, err := p.tokenSource(t.Context(), "test-eks")
+		require.NoError(t, err)
+		scope := strings.Split(presignedURL(t, token).Query().Get("X-Amz-Credential"), "/")
+		require.Len(t, scope, 5)
+		require.Equal(t, []string{"AKIDEXAMPLE", "eu-central-1", "sts", "aws4_request"},
+			[]string{scope[0], scope[2], scope[3], scope[4]})
+	})
 }
 
 // TestNewRoleNameTooLong: IAM limits role names to 64 characters, and the

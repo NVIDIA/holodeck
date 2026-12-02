@@ -57,6 +57,9 @@ func TestCreateNodegroupsInput(t *testing.T) {
 		{Name: "gpu", InstanceType: "g4dn.xlarge", Count: 1, DiskSizeGB: 100, Labels: map[string]string{"team": "gpu"}},
 		{Name: "arm", InstanceType: "g5g.xlarge", Count: 3},
 	}
+	// The fake cluster has no Kubernetes API; the device plugin install is
+	// TestInstallDevicePlugin's subject, and the label goes on either way.
+	env.Spec.EKS.DevicePlugin = &v1alpha1.EKSDevicePluginSpec{Install: aws.Bool(false)}
 	f := awsfake.New()
 	p, cache := newTestProvider(t, env, f)
 

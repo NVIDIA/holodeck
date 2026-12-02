@@ -17,6 +17,7 @@
 package eks
 
 import (
+	"context"
 	"io"
 	"maps"
 	"path/filepath"
@@ -44,6 +45,12 @@ import (
 // caller.
 const testCallerCIDR = "203.0.113.7/32"
 
+// testToken is the EKS token that newTestProvider's token source returns.
+const testToken = "k8s-aws-v1.fake" //nolint:gosec // G101: a fake token the fake API server accepts
+
+// testTokenSource returns testToken for any cluster.
+func testTokenSource(context.Context, string) (string, error) { return testToken, nil }
+
 // The condition states a cache holds, as conditionStates reports them.
 var (
 	progressingStates = []string{"Available=False", "Progressing=True", "Degraded=False", "Terminated=False"}
@@ -62,8 +69,8 @@ func testLogger() *logger.FunLogger {
 func noSleep(time.Duration) {}
 
 // testOptions returns what newTestProvider gives every provider: every fake
-// client of f, a no-op sleep, a 1ms waiter delay and testCallerCIDR as the
-// caller's public IP.
+// client of f, testTokenSource, a no-op sleep, a 1ms waiter delay and
+// testCallerCIDR as the caller's public IP.
 func testOptions(f *awsfake.Fake) []Option {
 	return []Option{
 		WithEKSClient(f.EKS),
@@ -72,6 +79,7 @@ func testOptions(f *awsfake.Fake) []Option {
 		WithELBv2Client(f.ELBv2),
 		WithELBClient(f.ELB),
 		WithServiceQuotasClient(f.ServiceQuotas),
+		WithTokenSource(testTokenSource),
 		WithSleep(noSleep),
 		WithWaiterDelay(time.Millisecond),
 		WithCallerCIDR(func() (string, error) { return testCallerCIDR, nil }),
