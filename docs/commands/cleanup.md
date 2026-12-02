@@ -29,7 +29,7 @@ to ensure jobs are completed.
 
 - `--region, -r`: AWS region (overrides AWS_REGION environment variable)
 - `--force, -f`: Force cleanup without checking GitHub job status
-- `--timeout, -t`: Timeout per VPC cleanup operation (default: 15m)
+- `--timeout, -t`: Timeout per VPC cleanup operation (default: 75m)
 
 ## Environment Variables
 
@@ -63,10 +63,10 @@ holodeck cleanup --force vpc-12345678
 holodeck cleanup --region us-west-2 vpc-12345678
 ```
 
-### Clean up a VPC that holds an EKS cluster
+### Clean up with a longer timeout per VPC
 
 ```bash
-holodeck cleanup --region us-west-2 --timeout 75m vpc-12345678
+holodeck cleanup --timeout 90m vpc-12345678
 ```
 
 ## GitHub Job Status Checking
@@ -110,10 +110,10 @@ cluster fails later and leaves the cluster billing.
   its cluster is still being created.
 - `--timeout` bounds the whole cleanup of one VPC, waits included. The node
   group and cluster waits allow 30 minutes each and the network interface wait
-  10, so `--timeout 75m` lets every wait run to its bound; a delete took 11 to
-  17 minutes in our runs. A cleanup cut short can be run again, but once the
-  cluster is gone a new run no longer finds the cluster's roles; the GitHub
-  Action's cleanup mode deletes such roles later (see
+  10, so the default of 75 minutes lets every wait run to its bound; a delete
+  took 11 to 17 minutes in our runs. A cleanup cut short can be run again, but
+  once the cluster is gone a new run no longer finds the cluster's roles; the
+  GitHub Action's cleanup mode deletes such roles later (see
   [Orphaned EKS Roles](#orphaned-eks-roles)).
 
 For an environment that is still in your cache, prefer `holodeck delete <id>`:

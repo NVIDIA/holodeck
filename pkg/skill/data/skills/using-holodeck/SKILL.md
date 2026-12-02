@@ -144,9 +144,9 @@ EKS specifics:
   when the rollback failed too. `holodeck delete <id>` removes what is
   left.
 - `holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears
-  the cluster down too, with no age check. Pass `--timeout 75m`: the
-  default 15m can cut the 30-minute EKS waits short. Prefer
-  `holodeck delete <id>` while the environment is in the cache.
+  the cluster down too, with no age check. Its default `--timeout` of
+  75m lets every EKS wait run to its bound; do not pass a shorter one.
+  Prefer `holodeck delete <id>` while the environment is in the cache.
 - Full reference: `docs/guides/eks.md`.
 
 Run `holodeck os list` to discover supported OS identifiers. Today

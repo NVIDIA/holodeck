@@ -30,8 +30,12 @@ import (
 	cli "github.com/urfave/cli/v3"
 )
 
-// Default timeout for cleanup operations (15 minutes per VPC)
-const defaultCleanupTimeout = 15 * time.Minute
+// defaultCleanupTimeout bounds the cleanup of one VPC. It covers the EKS
+// teardown that cleanup runs for a VPC that holds a cluster when every wait
+// runs to its bound: 30m for the node groups, 30m for the cluster, 10m for
+// the network interfaces, 1.5m of VPC delete retries and about 2m for the
+// rest, 73.5m in all.
+const defaultCleanupTimeout = 75 * time.Minute
 
 type command struct {
 	log         *logger.FunLogger
@@ -83,7 +87,7 @@ Examples:
   holodeck cleanup --region us-west-2 vpc-12345678
 
   # Clean up with custom timeout (per VPC)
-  holodeck cleanup --timeout 30m vpc-12345678`,
+  holodeck cleanup --timeout 90m vpc-12345678`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "region",
@@ -100,7 +104,7 @@ Examples:
 			&cli.DurationFlag{
 				Name:        "timeout",
 				Aliases:     []string{"t"},
-				Usage:       "Timeout per VPC cleanup operation (default: 15m)",
+				Usage:       "Timeout per VPC cleanup operation (default: 75m)",
 				Value:       defaultCleanupTimeout,
 				Destination: &m.timeout,
 			},
