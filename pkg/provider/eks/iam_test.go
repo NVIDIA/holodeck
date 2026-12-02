@@ -18,9 +18,11 @@ package eks
 
 import (
 	"errors"
+	"regexp"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -140,5 +142,35 @@ func TestCreateRolesErrors(t *testing.T) {
 			}
 			require.Equal(t, sortedKeys(f.Store.Roles), recorded)
 		})
+	}
+}
+
+// TestCreateRoleTagValuesMatchIAMPattern (RF 2): IAM refuses a whole
+// CreateRole when one tag value falls outside its tagValueType pattern
+// [\p{L}\p{Z}\p{N}_.:/=+\-@]* (the IAM API model), and the GITHUB_ACTOR of a
+// GitHub App, Dependabot's among them, is "<app>[bot]". Every rune outside
+// the pattern becomes '_'; letters of any script, spaces and digits stay.
+// Mutations: send the values as they are -> RED; keep only ASCII letters
+// and digits -> the Branch value RED.
+func TestCreateRoleTagValuesMatchIAMPattern(t *testing.T) {
+	t.Setenv("GITHUB_ACTOR", "dependabot[bot]")
+	t.Setenv("GITHUB_REF_NAME", "fix/\u00fcber #42")
+	f := awsfake.New()
+	p, _ := newTestProvider(t, testutil.ValidEKSEnvironment(), f)
+
+	require.NoError(t, p.createRoles(t.Context(), &v1alpha1.EKSStatus{}))
+	tagValue := regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`)
+	ins := inputs[*iam.CreateRoleInput](t, f, "CreateRole")
+	require.Len(t, ins, 2)
+	for _, in := range ins {
+		role := aws.ToString(in.RoleName)
+		tags := map[string]string{}
+		for _, tag := range in.Tags {
+			key, value := aws.ToString(tag.Key), aws.ToString(tag.Value)
+			require.Regexp(t, tagValue, value, "%s: tag %s", role, key)
+			tags[key] = value
+		}
+		require.Equal(t, "dependabot_bot_", tags["Actor"], role)
+		require.Equal(t, "fix/\u00fcber _42", tags["Branch"], role)
 	}
 }
