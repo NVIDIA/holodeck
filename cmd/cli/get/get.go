@@ -27,6 +27,7 @@ import (
 	"github.com/NVIDIA/holodeck/internal/instances"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	cli "github.com/urfave/cli/v3"
@@ -37,12 +38,18 @@ type command struct {
 	cachePath string
 	output    string
 	node      string
+	// eksOpts are passed to the eks provider that writes an eks
+	// environment's kubeconfig; tests inject fake clients.
+	eksOpts []eks.Option
 }
 
-// NewCommand constructs the get command with the specified logger
-func NewCommand(log *logger.FunLogger) *cli.Command {
+// NewCommand constructs the get command with the specified logger. eksOpts
+// are passed to the eks provider that writes an eks environment's
+// kubeconfig.
+func NewCommand(log *logger.FunLogger, eksOpts ...eks.Option) *cli.Command {
 	c := command{
-		log: log,
+		log:     log,
+		eksOpts: eksOpts,
 	}
 	return c.build()
 }
@@ -157,6 +164,12 @@ func (m command) runKubeconfig(instanceID string) error {
 		return fmt.Errorf("failed to read environment: %w", err)
 	}
 
+	// The EKS API gives an eks environment's kubeconfig, whatever
+	// spec.kubernetes.install says (Validate rejects it for eks).
+	if env.Spec.Provider == v1alpha1.ProviderEKS {
+		return m.writeEKSKubeconfig(instanceID, env, instance.CacheFile)
+	}
+
 	// Check if Kubernetes is installed
 	if !env.Spec.Kubernetes.Install {
 		return fmt.Errorf("instance %s does not have Kubernetes installed", instanceID)
@@ -168,18 +181,9 @@ func (m command) runKubeconfig(instanceID string) error {
 		return fmt.Errorf("failed to get host URL: %w", err)
 	}
 
-	// Determine output path
-	outputPath := m.output
-	if outputPath == "" {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("failed to get home directory: %w", err)
-		}
-		kubeDir := filepath.Join(homeDir, ".kube")
-		if err := os.MkdirAll(kubeDir, 0750); err != nil {
-			return fmt.Errorf("failed to create .kube directory: %w", err)
-		}
-		outputPath = filepath.Join(kubeDir, fmt.Sprintf("config-%s", instanceID))
+	outputPath, err := m.kubeconfigOutputPath(instanceID)
+	if err != nil {
+		return err
 	}
 
 	// Download kubeconfig
@@ -194,6 +198,47 @@ func (m command) runKubeconfig(instanceID string) error {
 	m.log.Info("To use: export KUBECONFIG=%s", outputPath)
 
 	return nil
+}
+
+// writeEKSKubeconfig writes the kubeconfig of the eks environment env, whose
+// cache is cacheFile, through the eks provider: the cluster and region come
+// from the cache's status.eks, the endpoint and CA from the EKS API.
+func (m command) writeEKSKubeconfig(instanceID string, env v1alpha1.Environment, cacheFile string) error {
+	p, err := eks.New(m.log, env, cacheFile, m.eksOpts...)
+	if err != nil {
+		return fmt.Errorf("failed to create EKS provider: %w", err)
+	}
+
+	outputPath, err := m.kubeconfigOutputPath(instanceID)
+	if err != nil {
+		return err
+	}
+
+	if err := p.WriteKubeconfig(outputPath); err != nil {
+		return fmt.Errorf("failed to write kubeconfig: %w", err)
+	}
+
+	m.log.Info("Kubeconfig saved to: %s", outputPath)
+	m.log.Info("To use: export KUBECONFIG=%s", outputPath)
+
+	return nil
+}
+
+// kubeconfigOutputPath returns the --output path, or by default
+// ~/.kube/config-<instance-id>, creating ~/.kube.
+func (m command) kubeconfigOutputPath(instanceID string) (string, error) {
+	if m.output != "" {
+		return m.output, nil
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to get home directory: %w", err)
+	}
+	kubeDir := filepath.Join(homeDir, ".kube")
+	if err := os.MkdirAll(kubeDir, 0750); err != nil {
+		return "", fmt.Errorf("failed to create .kube directory: %w", err)
+	}
+	return filepath.Join(kubeDir, fmt.Sprintf("config-%s", instanceID)), nil
 }
 
 //nolint:errcheck // stdout writes for SSH config output

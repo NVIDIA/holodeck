@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/holodeck/internal/logger"
-	"github.com/NVIDIA/holodeck/pkg/cleanup"
+	pkgcleanup "github.com/NVIDIA/holodeck/pkg/cleanup"
 
 	cli "github.com/urfave/cli/v3"
 )
@@ -38,12 +38,16 @@ type command struct {
 	region      string
 	forceDelete bool
 	timeout     time.Duration
+	// cleanerOpts are passed to the cleaner; tests inject fake clients.
+	cleanerOpts []pkgcleanup.CleanerOption
 }
 
-// NewCommand constructs the cleanup command with the specified logger
-func NewCommand(log *logger.FunLogger) *cli.Command {
+// NewCommand constructs the cleanup command with the specified logger. opts
+// are passed to the cleaner it builds.
+func NewCommand(log *logger.FunLogger, opts ...pkgcleanup.CleanerOption) *cli.Command {
 	c := &command{
-		log: log,
+		log:         log,
+		cleanerOpts: opts,
 	}
 	return c.build()
 }
@@ -137,7 +141,7 @@ func (m *command) run(cmd *cli.Command) error {
 	defer stop()
 
 	// Create the cleaner
-	cleaner, err := cleanup.New(m.log, region)
+	cleaner, err := pkgcleanup.New(m.log, region, m.cleanerOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to create cleaner: %w", err)
 	}

@@ -29,6 +29,7 @@ import (
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -76,17 +77,32 @@ type ClusterInfo struct {
 type Manager struct {
 	log       *logger.FunLogger
 	cachePath string
+	// eksOpts are passed to every eks provider the manager builds.
+	eksOpts []eks.Option
+}
+
+// ManagerOption configures a Manager.
+type ManagerOption func(*Manager)
+
+// WithEKSOptions passes opts to every eks provider the manager builds; tests
+// inject fake clients with it.
+func WithEKSOptions(opts ...eks.Option) ManagerOption {
+	return func(m *Manager) { m.eksOpts = append(m.eksOpts, opts...) }
 }
 
 // NewManager creates a new instance manager
-func NewManager(log *logger.FunLogger, cachePath string) *Manager {
+func NewManager(log *logger.FunLogger, cachePath string, opts ...ManagerOption) *Manager {
 	if cachePath == "" {
 		cachePath = filepath.Join(os.Getenv("HOME"), ".cache", "holodeck")
 	}
-	return &Manager{
+	m := &Manager{
 		log:       log,
 		cachePath: cachePath,
 	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
 }
 
 // GenerateInstanceID creates a unique ID for a new instance
@@ -315,6 +331,14 @@ func (m *Manager) DeleteInstance(instanceID string) error {
 		}
 		if err := client.Delete(); err != nil {
 			return fmt.Errorf("failed to delete AWS resources: %w", err)
+		}
+	case v1alpha1.ProviderEKS:
+		client, err := eks.New(m.log, env, cacheFile, m.eksOpts...)
+		if err != nil {
+			return fmt.Errorf("failed to create EKS provider: %w", err)
+		}
+		if err := client.Delete(); err != nil {
+			return fmt.Errorf("failed to delete EKS resources: %w", err)
 		}
 	case v1alpha1.ProviderSSH:
 		m.log.Info("SSH infrastructure cleanup not implemented")

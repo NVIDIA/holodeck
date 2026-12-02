@@ -19,6 +19,7 @@ package create
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 	"github.com/NVIDIA/holodeck/pkg/provider"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 
@@ -54,12 +56,18 @@ const dedicatedCPThreshold = 5
 
 type command struct {
 	log *logger.FunLogger
+	// eksOpts are passed to the eks provider that creates an eks
+	// environment, after the cluster name and kubeconfig path; tests inject
+	// fake clients.
+	eksOpts []eks.Option
 }
 
-// NewCommand constructs the create command with the specified logger
-func NewCommand(log *logger.FunLogger) *cli.Command {
+// NewCommand constructs the create command with the specified logger.
+// eksOpts are passed to the eks provider that creates an eks environment.
+func NewCommand(log *logger.FunLogger, eksOpts ...eks.Option) *cli.Command {
 	c := command{
-		log: log,
+		log:     log,
+		eksOpts: eksOpts,
 	}
 	return c.build()
 }
@@ -116,6 +124,12 @@ func (m command) build() *cli.Command {
 			// file or any cloud resource exists.
 			if err := opts.cfg.Validate(); err != nil {
 				return ctx, fmt.Errorf("invalid environment in %s: %w", opts.envFile, err)
+			}
+
+			// Nothing is provisioned over SSH in an eks environment; reject
+			// --provision before an instance ID or any cloud resource exists.
+			if opts.provision && opts.cfg.Spec.Provider == v1alpha1.ProviderEKS {
+				return ctx, errors.New("create --provision is not supported for provider eks")
 			}
 
 			// Reject a malformed sshConfig up front, before any cloud/SSH action.
@@ -194,6 +208,17 @@ func (m command) run(opts *options) error {
 			return err
 		}
 
+	case v1alpha1.ProviderEKS:
+		// The cluster, and through it the IAM roles, are named after the
+		// instance ID.
+		provider, err = eks.New(m.log, opts.cfg, opts.cacheFile, append([]eks.Option{
+			eks.WithClusterName(instanceID),
+			eks.WithKubeconfigPath(opts.kubeconfig),
+		}, m.eksOpts...)...)
+		if err != nil {
+			return err
+		}
+
 	case v1alpha1.ProviderSSH:
 		if opts.cfg.Spec.Username == "" {
 			opts.cfg.Spec.Username = os.Getenv("USER")
@@ -229,6 +254,11 @@ func (m command) run(opts *options) error {
 }
 
 func (m *command) showSuccessMessage(instanceID string, opts *options) {
+	if opts.cfg.Spec.Provider == v1alpha1.ProviderEKS {
+		m.showEKSSuccessMessage(instanceID, opts)
+		return
+	}
+
 	// Check if this is a cluster deployment
 	isCluster := opts.cfg.Spec.Cluster != nil
 
@@ -304,6 +334,29 @@ func (m *command) showClusterSuccessMessage(instanceID string, opts *options) {
 	m.log.Info("   - View live health: holodeck status %s --live", instanceID)
 	m.log.Info("   - List all instances: holodeck list")
 	m.log.Info("   - Delete cluster: holodeck delete %s", instanceID)
+}
+
+// showEKSSuccessMessage prints how to reach an eks environment: its nodes
+// take no SSH, so it points at the kubeconfig instead.
+func (m *command) showEKSSuccessMessage(instanceID string, opts *options) {
+	m.log.Info("\nSuccessfully created EKS environment: %s\n", instanceID)
+
+	m.log.Info("Kubernetes Access:")
+	if opts.kubeconfig != "" {
+		absPath, err := filepath.Abs(opts.kubeconfig)
+		if err != nil {
+			absPath = opts.kubeconfig
+		}
+		m.log.Info("   Kubeconfig saved to: %s", absPath)
+		m.log.Info("   export KUBECONFIG=%s", absPath)
+	}
+	m.log.Info("   Write a kubeconfig: holodeck get kubeconfig %s", instanceID)
+	m.log.Info("   kubectl needs the aws CLI and the AWS credentials used for create\n")
+
+	m.log.Info("Next Steps:")
+	m.log.Info("   - Get environment status: holodeck status %s", instanceID)
+	m.log.Info("   - List instances: holodeck list")
+	m.log.Info("   - Delete environment: holodeck delete %s", instanceID)
 }
 
 func (m *command) showSingleNodeSuccessMessage(instanceID string, opts *options) {
@@ -439,6 +492,12 @@ func runProvision(log *logger.FunLogger, opts *options) error {
 }
 
 func runSingleNodeProvision(log *logger.FunLogger, opts *options) error {
+	// create's Before already rejects --provision for eks; an eks
+	// environment has no SSH host to provision.
+	if opts.cfg.Spec.Provider == v1alpha1.ProviderEKS {
+		return errors.New("provisioning is not supported for provider eks")
+	}
+
 	var hostUrl string
 
 	if opts.cfg.Spec.Provider == v1alpha1.ProviderAWS {

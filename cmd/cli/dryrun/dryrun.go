@@ -26,6 +26,7 @@ import (
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
 	"github.com/NVIDIA/holodeck/pkg/sshutil"
 
@@ -40,12 +41,17 @@ type options struct {
 
 type command struct {
 	log *logger.FunLogger
+	// eksOpts are passed to the eks provider that checks an eks
+	// environment; tests inject fake clients.
+	eksOpts []eks.Option
 }
 
-// NewCommand constructs the DryRun command with the specified logger
-func NewCommand(log *logger.FunLogger) *cli.Command {
+// NewCommand constructs the DryRun command with the specified logger.
+// eksOpts are passed to the eks provider that checks an eks environment.
+func NewCommand(log *logger.FunLogger, eksOpts ...eks.Option) *cli.Command {
 	c := command{
-		log: log,
+		log:     log,
+		eksOpts: eksOpts,
 	}
 	return c.build()
 }
@@ -119,13 +125,20 @@ func (m command) run(opts *options) error {
 		if err := connectOrDie(opts.cfg.Spec.PrivateKey, opts.cfg.Spec.Username, opts.cfg.Spec.HostUrl); err != nil {
 			return err
 		}
+	case v1alpha1.ProviderEKS:
+		if err := validateEKS(m.log, opts, m.eksOpts); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unknown provider %s", opts.cfg.Spec.Provider)
 	}
 
-	// Check Provisioner
-	if err := provisioner.Dryrun(m.log, opts.cfg); err != nil {
-		return err
+	// Check Provisioner. Nothing is provisioned over SSH in an eks
+	// environment, so its checks do not apply there.
+	if opts.cfg.Spec.Provider != v1alpha1.ProviderEKS {
+		if err := provisioner.Dryrun(m.log, opts.cfg); err != nil {
+			return err
+		}
 	}
 
 	m.log.Info("Dryrun succeeded \U0001F389")
@@ -144,6 +157,16 @@ func validateAWS(log *logger.FunLogger, opts *options) error {
 	}
 
 	return nil
+}
+
+// validateEKS runs the eks provider's read-only checks (zones, AMI types and
+// quotas) on the environment. It writes no cache file.
+func validateEKS(log *logger.FunLogger, opts *options, eksOpts []eks.Option) error {
+	p, err := eks.New(log, opts.cfg, "", eksOpts...)
+	if err != nil {
+		return err
+	}
+	return p.DryRun()
 }
 
 // dryrunDialer builds the sshutil.Dialer used by connectOrDie. Extracted so
