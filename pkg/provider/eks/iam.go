@@ -35,6 +35,8 @@ type eksRole struct {
 	policies []string
 	// recorded is the status field that holds the role name.
 	recorded *string
+	// arn receives the role ARN CreateRole returns.
+	arn *string
 }
 
 // assumeRolePolicy returns the IAM trust policy that lets service, one of
@@ -57,6 +59,7 @@ func (p *Provider) createRoles(ctx context.Context, st *v1alpha1.EKSStatus) erro
 			service:  "eks.amazonaws.com",
 			policies: []string{"arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"},
 			recorded: &st.ClusterRoleName,
+			arn:      &p.clusterRoleARN,
 		},
 		{
 			name:    NodeRoleName(p.clusterName),
@@ -67,6 +70,7 @@ func (p *Provider) createRoles(ctx context.Context, st *v1alpha1.EKSStatus) erro
 				"arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
 			},
 			recorded: &st.NodeRoleName,
+			arn:      &p.nodeRoleARN,
 		},
 	}
 	for _, r := range roles {
@@ -77,17 +81,20 @@ func (p *Provider) createRoles(ctx context.Context, st *v1alpha1.EKSStatus) erro
 	return nil
 }
 
-// createRole creates r, records its name, then attaches its policies.
+// createRole creates r, records its name and keeps its ARN, then attaches
+// its policies.
 func (p *Provider) createRole(ctx context.Context, r eksRole) error {
-	if _, err := p.iam.CreateRole(ctx, &iam.CreateRoleInput{
+	out, err := p.iam.CreateRole(ctx, &iam.CreateRoleInput{
 		RoleName:                 aws.String(r.name),
 		Path:                     aws.String(RolePath),
 		AssumeRolePolicyDocument: aws.String(assumeRolePolicy(r.service)),
 		Tags:                     p.roleTags(),
-	}); err != nil {
+	})
+	if err != nil {
 		return fmt.Errorf("create role %s: %w", r.name, err)
 	}
 	*r.recorded = r.name
+	*r.arn = aws.ToString(out.Role.Arn)
 	p.log.Info("Created IAM role %s", r.name)
 
 	for _, arn := range r.policies {

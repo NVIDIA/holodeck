@@ -71,6 +71,10 @@ type Provider struct {
 	// region is where the clients act: spec.eks.region, or on delete the
 	// status.eks.region the cache records.
 	region string
+	// clusterRoleARN and nodeRoleARN are the ARNs CreateRole returned for
+	// the two roles; CreateCluster and CreateNodegroup pass them.
+	clusterRoleARN string
+	nodeRoleARN    string
 
 	eks    internalaws.EKSClient
 	iam    internalaws.IAMClient

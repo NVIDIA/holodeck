@@ -96,10 +96,20 @@ func (p *Provider) selectZones(ctx context.Context, allowed []string) ([]string,
 	}
 	slices.Sort(zones)
 	if len(zones) < 2 {
-		return nil, fmt.Errorf("no two availability zones in %s offer every requested instance type (%s)",
-			p.region, strings.Join(types, ", "))
+		return nil, &tooFewZonesError{region: p.region, types: types}
 	}
 	return zones[:2], nil
+}
+
+// tooFewZonesError is selectZones' error when fewer than two zones qualify.
+type tooFewZonesError struct {
+	region string
+	types  []string
+}
+
+func (e *tooFewZonesError) Error() string {
+	return fmt.Sprintf("no two availability zones in %s offer every requested instance type (%s)",
+		e.region, strings.Join(e.types, ", "))
 }
 
 // createNetwork creates the VPC with DNS support and hostnames on, an
