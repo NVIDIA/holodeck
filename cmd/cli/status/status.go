@@ -18,6 +18,7 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -165,6 +166,11 @@ func (m command) run(instanceID string) error {
 		if err != nil {
 			return fmt.Errorf("failed to get instance: %w", err)
 		}
+	}
+	// --live queries the cluster over SSH, which an eks environment does
+	// not take; reject it before printing anything.
+	if m.live && instance.Provider == v1alpha1.ProviderEKS {
+		return errors.New("status --live is not supported for provider eks")
 	}
 
 	age := time.Since(instance.CreatedAt).Round(time.Second)

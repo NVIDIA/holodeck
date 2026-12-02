@@ -18,6 +18,7 @@ package get
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -251,6 +252,11 @@ func (m command) runSSHConfig(instanceID string) error {
 	instance, err := manager.GetInstance(instanceID)
 	if err != nil {
 		return fmt.Errorf("failed to get instance: %w", err)
+	}
+	// An eks environment has no node to SSH into; reject it before
+	// printing any Host block.
+	if instance.Provider == v1alpha1.ProviderEKS {
+		return errors.New("get ssh-config is not supported for provider eks")
 	}
 
 	// Load environment

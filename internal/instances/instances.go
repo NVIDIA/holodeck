@@ -136,10 +136,14 @@ func (m *Manager) GetInstanceCacheFile(instanceID string) (string, error) {
 	return filepath.Join(m.cachePath, instanceID+".yaml"), nil
 }
 
-// getProviderStatus retrieves the status of an instance from its provider
-func (m *Manager) getProviderStatus(env v1alpha1.Environment, cacheFile string) string {
+// getProviderStatus retrieves the status of the instance instanceID, whose
+// environment is env and whose cache is cacheFile, from its provider. An eks
+// provider reads the conditions from the cache only: it loads no AWS config,
+// so list and status need no credentials.
+func (m *Manager) getProviderStatus(env v1alpha1.Environment, cacheFile, instanceID string) string {
 	status := "unknown"
-	if env.Spec.Provider == v1alpha1.ProviderAWS {
+	switch env.Spec.Provider {
+	case v1alpha1.ProviderAWS:
 		client, err := aws.New(m.log, env, cacheFile)
 		if err != nil {
 			m.log.Warning("Failed to create AWS provider for status check: %v", err)
@@ -150,41 +154,49 @@ func (m *Manager) getProviderStatus(env v1alpha1.Environment, cacheFile string) 
 			m.log.Warning("Failed to get instance status: %v", err)
 			return status
 		}
-		// Check conditions in order of priority
-		statusFound := false
-		for _, condition := range conditions {
-			if statusFound {
-				break
-			}
-			switch condition.Type {
-			case v1alpha1.ConditionTerminated:
-				if condition.Status == metav1.ConditionTrue {
-					status = "terminated"
-					statusFound = true
-				}
-			case v1alpha1.ConditionDegraded:
-				if condition.Status == metav1.ConditionTrue {
-					if condition.Reason != "" {
-						status = fmt.Sprintf("degraded (%s)", condition.Reason)
-					} else {
-						status = "degraded"
-					}
-					statusFound = true
-				}
-			case v1alpha1.ConditionProgressing:
-				if condition.Status == metav1.ConditionTrue {
-					status = "progressing"
-					statusFound = true
-				}
-			case v1alpha1.ConditionAvailable:
-				if condition.Status == metav1.ConditionTrue {
-					status = "running"
-					statusFound = true
-				}
-			}
+		return statusFromConditions(conditions)
+	case v1alpha1.ProviderEKS:
+		client, err := eks.New(m.log, env, cacheFile, append([]eks.Option{
+			eks.WithClusterName(EKSClusterName(env.Status.EKS, instanceID)),
+		}, m.eksOpts...)...)
+		if err != nil {
+			m.log.Warning("Failed to create EKS provider for status check: %v", err)
+			return status
 		}
+		conditions, err := client.Status()
+		if err != nil {
+			m.log.Warning("Failed to get instance status: %v", err)
+			return status
+		}
+		return statusFromConditions(conditions)
 	}
 	return status
+}
+
+// statusFromConditions maps the conditions of a provider's Status to the
+// status that list and status print: the first True condition among them
+// gives "terminated", "degraded" or "degraded (<reason>)", "progressing" or
+// "running"; with none it is "unknown".
+func statusFromConditions(conditions []metav1.Condition) string {
+	for _, condition := range conditions {
+		if condition.Status != metav1.ConditionTrue {
+			continue
+		}
+		switch condition.Type {
+		case v1alpha1.ConditionTerminated:
+			return "terminated"
+		case v1alpha1.ConditionDegraded:
+			if condition.Reason != "" {
+				return fmt.Sprintf("degraded (%s)", condition.Reason)
+			}
+			return "degraded"
+		case v1alpha1.ConditionProgressing:
+			return "progressing"
+		case v1alpha1.ConditionAvailable:
+			return "running"
+		}
+	}
+	return "unknown"
 }
 
 // ListInstances returns all running instances
@@ -212,7 +224,7 @@ func (m *Manager) ListInstances() ([]Instance, error) {
 		}
 
 		// Get instance status from provider
-		status := m.getProviderStatus(env, cacheFile)
+		status := m.getProviderStatus(env, cacheFile, instanceID)
 
 		// Get file info for creation time
 		fileInfo, err := os.Stat(cacheFile)
@@ -288,7 +300,7 @@ func (m *Manager) GetInstance(instanceID string) (*Instance, error) {
 	}
 
 	// Get instance status from provider
-	status := m.getProviderStatus(env, cacheFile)
+	status := m.getProviderStatus(env, cacheFile, instanceID)
 
 	instance := &Instance{
 		ID:          instanceID,
@@ -385,7 +397,7 @@ func (m *Manager) GetInstanceByFilename(filename string) (*Instance, error) {
 	}
 
 	// Get instance status from provider
-	status := m.getProviderStatus(env, cacheFile)
+	status := m.getProviderStatus(env, cacheFile, filename)
 
 	return &Instance{
 		ID:        filename,
