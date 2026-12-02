@@ -114,6 +114,19 @@ func (m *Manager) GenerateInstanceID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// EKSClusterName returns the cluster name of the eks environment whose cache
+// records st and whose instance ID is instanceID: st.ClusterName, or, when
+// the cache records no cluster (create failed before the cluster step), the
+// instance ID that create names the cluster after. Commands that build the
+// eks provider for an existing environment pass it, so the provider checks
+// the IAM role names create used, not names derived from metadata.name.
+func EKSClusterName(st *v1alpha1.EKSStatus, instanceID string) string {
+	if st != nil && st.ClusterName != "" {
+		return st.ClusterName
+	}
+	return instanceID
+}
+
 // GetInstanceCacheFile returns the cache file path for an instance.
 // It validates that the instance ID matches expected formats to prevent path traversal.
 func (m *Manager) GetInstanceCacheFile(instanceID string) (string, error) {
@@ -333,7 +346,9 @@ func (m *Manager) DeleteInstance(instanceID string) error {
 			return fmt.Errorf("failed to delete AWS resources: %w", err)
 		}
 	case v1alpha1.ProviderEKS:
-		client, err := eks.New(m.log, env, cacheFile, m.eksOpts...)
+		client, err := eks.New(m.log, env, cacheFile, append([]eks.Option{
+			eks.WithClusterName(EKSClusterName(env.Status.EKS, instanceID)),
+		}, m.eksOpts...)...)
 		if err != nil {
 			return fmt.Errorf("failed to create EKS provider: %w", err)
 		}

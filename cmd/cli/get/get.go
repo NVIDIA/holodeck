@@ -202,9 +202,12 @@ func (m command) runKubeconfig(instanceID string) error {
 
 // writeEKSKubeconfig writes the kubeconfig of the eks environment env, whose
 // cache is cacheFile, through the eks provider: the cluster and region come
-// from the cache's status.eks, the endpoint and CA from the EKS API.
+// from the cache's status.eks, the endpoint and CA from the EKS API. The
+// provider is named after the cluster create made (instances.EKSClusterName).
 func (m command) writeEKSKubeconfig(instanceID string, env v1alpha1.Environment, cacheFile string) error {
-	p, err := eks.New(m.log, env, cacheFile, m.eksOpts...)
+	p, err := eks.New(m.log, env, cacheFile, append([]eks.Option{
+		eks.WithClusterName(instances.EKSClusterName(env.Status.EKS, instanceID)),
+	}, m.eksOpts...)...)
 	if err != nil {
 		return fmt.Errorf("failed to create EKS provider: %w", err)
 	}

@@ -159,10 +159,16 @@ func validateAWS(log *logger.FunLogger, opts *options) error {
 	return nil
 }
 
+// dryrunClusterName names the cluster an eks dryrun checks. create names the
+// cluster after the instance ID it draws, which has 8 characters, so the eks
+// provider checks IAM role names of the length create will use; the default,
+// metadata.name, can be longer than any name create uses.
+const dryrunClusterName = "<new-id>"
+
 // validateEKS runs the eks provider's read-only checks (zones, AMI types and
 // quotas) on the environment. It writes no cache file.
 func validateEKS(log *logger.FunLogger, opts *options, eksOpts []eks.Option) error {
-	p, err := eks.New(log, opts.cfg, "", eksOpts...)
+	p, err := eks.New(log, opts.cfg, "", append([]eks.Option{eks.WithClusterName(dryrunClusterName)}, eksOpts...)...)
 	if err != nil {
 		return err
 	}
