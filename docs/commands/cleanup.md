@@ -16,6 +16,7 @@ The cleanup command performs comprehensive deletion of AWS VPC resources includi
 - EKS clusters in the VPC, with their node groups, load balancers, volumes and
   IAM roles (see [EKS Clusters](#eks-clusters))
 - EC2 instances
+- Network interfaces in state `available`
 - Security groups (with ENI detachment)
 - Subnets
 - Route tables
@@ -100,7 +101,10 @@ and tears down each one that runs in that VPC, with the steps of
 When the VPC held a cluster, that teardown deletes the VPC, and the steps in
 [Description](#description) do not run. An error in it stops the cleanup of
 that VPC with nothing else deleted in it, because deleting subnets under a live
-cluster fails later and leaves the cluster billing.
+cluster fails later and leaves the cluster billing. A VPC whose cluster is
+already gone, after a teardown that stopped before its network interface wait,
+takes those steps, which delete the network interfaces the cluster left
+`available`.
 
 - For every VPC it is given, also one without a cluster, `cleanup` lists the
   region's clusters (`eks:ListClusters`) and describes each one

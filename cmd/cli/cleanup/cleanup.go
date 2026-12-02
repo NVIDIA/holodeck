@@ -67,6 +67,7 @@ This command will:
 - Check GitHub job status (if GITHUB_TOKEN is set and tags are present)
 - Delete all resources in the VPC including:
   * EC2 instances
+  * Network interfaces in state available
   * Security groups
   * Subnets
   * Route tables

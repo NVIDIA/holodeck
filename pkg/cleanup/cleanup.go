@@ -343,7 +343,9 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // An error there is returned and nothing else is deleted: deleting subnets
 // under a live cluster only fails later and leaves the cluster billing. When
 // the VPC held a cluster, that teardown also deleted the VPC and the steps
-// below do not run.
+// below do not run. Those steps delete the VPC's available network
+// interfaces after its instances, so a VPC whose cluster is already gone
+// does not keep the ones the VPC CNI leaked.
 func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
 	c.log.Info("Starting cleanup of resources in VPC: %s", vpcID)
 
@@ -377,6 +379,18 @@ func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
 
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("cleanup cancelled after instance deletion: %w", err)
+	}
+
+	// Delete the network interfaces left in state available, which block the
+	// subnets and the VPC: the VPC CNI leaks some, and an EKS teardown that
+	// stopped after its cluster was gone but before its own drain leaves them
+	// in a VPC that no longer holds a cluster.
+	if _, err := c.deleteAvailableNetworkInterfaces(ctx, vpcID); err != nil {
+		c.log.Warning("Failed to delete available network interfaces: %v", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("cleanup cancelled after network interface deletion: %w", err)
 	}
 
 	// Delete security groups
