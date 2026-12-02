@@ -34,11 +34,13 @@ const (
 	instanceProvisionedLabelKey = "holodeck-instance-provisioned"
 )
 
-// WriteEKSCache writes the cache file <dir>/<id>.yaml of an eks environment
-// whose status.eks is st: ValidEKSEnvironment with the labels
-// holodeck-instance-id=<id> and holodeck-instance-provisioned=false
-// (instances.ListInstances skips a file without the first) and st as
-// status.eks.
+// WriteEKSCache writes the cache file <dir>/<id>.yaml that a successful eks
+// create leaves for the environment whose status.eks is st:
+// ValidEKSEnvironment with the labels holodeck-instance-id=<id> and
+// holodeck-instance-provisioned=false (instances.ListInstances skips a file
+// without the first), st as status.eks, and the conditions create writes
+// last: Available True, reason v1alpha1.Created, message "EKS cluster
+// <st.ClusterName> is active".
 //
 // The caller seeds st, usually with awsfake.(*Fake).SeedEKSEnvironment. This
 // package cannot take the fake itself: internal/aws/awsfake's tests import
@@ -51,5 +53,7 @@ func WriteEKSCache(t testing.TB, dir, id string, st v1alpha1.EKSStatus) {
 		instanceProvisionedLabelKey: "false",
 	}
 	env.Status.EKS = st.DeepCopy()
+	env.Status.Conditions = envcache.Conditions(v1alpha1.ConditionAvailable,
+		"v1alpha1.Created", "EKS cluster "+st.ClusterName+" is active")
 	require.NoError(t, envcache.Write(env, filepath.Join(dir, id+".yaml")))
 }
