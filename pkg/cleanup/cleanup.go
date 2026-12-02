@@ -79,7 +79,8 @@ type Cleaner struct {
 	// waiterDelay, when positive, is the fixed delay between the polls of
 	// the EKS deleted-waiters; zero keeps the SDK defaults.
 	waiterDelay time.Duration
-	// now is the clock that bounds the ENI drain.
+	// now is the clock that bounds the ENI drain and ages the roles the
+	// orphan-role sweep finds.
 	now func() time.Time
 }
 
@@ -143,8 +144,8 @@ func WithEKSWaiterDelay(d time.Duration) CleanerOption {
 	}
 }
 
-// WithClock replaces the clock that bounds the ENI drain; the default is
-// time.Now.
+// WithClock replaces the clock that bounds the ENI drain and ages the roles
+// SweepOrphanEKSRoles finds; the default is time.Now.
 func WithClock(now func() time.Time) CleanerOption {
 	return func(c *Cleaner) {
 		c.now = now
@@ -337,12 +338,27 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // DeleteVPCResources deletes all resources associated with a VPC.
 // The provided context controls cancellation and timeout for all operations.
 // If the context is cancelled, cleanup will stop and return an error.
+//
+// It first tears down the EKS clusters in the VPC (TeardownEKSClustersInVPC).
+// An error there is returned and nothing else is deleted: deleting subnets
+// under a live cluster only fails later and leaves the cluster billing. When
+// the VPC held a cluster, that teardown also deleted the VPC and the steps
+// below do not run.
 func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
 	c.log.Info("Starting cleanup of resources in VPC: %s", vpcID)
 
 	// Check for context cancellation before each step
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("cleanup cancelled: %w", err)
+	}
+
+	hadCluster, err := c.TeardownEKSClustersInVPC(ctx, vpcID)
+	if err != nil {
+		return fmt.Errorf("find and tear down eks clusters in %s: %w", vpcID, err)
+	}
+	if hadCluster {
+		c.log.Info("Successfully deleted the EKS clusters in VPC %s and the VPC", vpcID)
+		return nil
 	}
 
 	// Delete load balancers (NLBs/ALBs) — must happen before subnets/IGW/VPC

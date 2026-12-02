@@ -16,9 +16,11 @@
 # Usage: select-stale-vpcs.sh <min-age-hours>
 #
 # Prints, space-separated on stdout, the IDs of the VPCs in $AWS_REGION
-# tagged Project=holodeck, Environment=cicd that hold no non-terminated
-# instance launched less than <min-age-hours> ago. A VPC with no live
-# instance is a leak and is selected. Skipped VPCs are logged on stderr.
+# tagged Project=holodeck, Environment=cicd that hold no EKS cluster created
+# and no non-terminated instance launched less than <min-age-hours> ago. A
+# VPC with neither is a leak and is selected. Skipped VPCs are logged on
+# stderr. The EKS clusters are listed only when there is a VPC to check; a
+# cluster deleted between list-clusters and describe-cluster is skipped.
 #
 # Fails closed: on any error nothing is printed on stdout.
 #
@@ -26,7 +28,7 @@
 #   0  success (stdout is empty when nothing is selected)
 #   2  usage error: bad <min-age-hours>, AWS_REGION unset, bad HOLODECK_NOW_EPOCH
 #   3  an aws call failed
-#   4  a LaunchTime could not be parsed
+#   4  a LaunchTime or an EKS cluster createdAt could not be parsed
 #
 # HOLODECK_NOW_EPOCH overrides the current time (seconds since the epoch).
 # Timestamps are parsed with GNU date -d, as on the Linux CI runners.
@@ -53,6 +55,18 @@ to_epoch() {
 	printf '%s\n' "$epoch"
 }
 
+# created_epoch <createdAt>: prints seconds since the epoch of an EKS
+# cluster's createdAt, which the aws CLI v2 prints in the ISO form and v1 as
+# the wire value, a decimal epoch; or returns 1.
+created_epoch() {
+	local ts=$1
+	if [[ $ts =~ ^([1-9][0-9]*)(\.[0-9]+)?$ ]]; then
+		printf '%s\n' "${BASH_REMATCH[1]}"
+		return 0
+	fi
+	to_epoch "$ts"
+}
+
 if [[ $# -ne 1 || ! $1 =~ ^[1-9][0-9]*$ ]]; then
 	die 2 "usage: select-stale-vpcs.sh <min-age-hours>"
 fi
@@ -74,15 +88,51 @@ if ! vpc_ids=$(aws ec2 describe-vpcs --region "$AWS_REGION" \
 	die 3 "aws ec2 describe-vpcs failed in $AWS_REGION"
 fi
 
+# young_clusters holds one "<vpc> <name> <createdAt>" line, tab-separated,
+# per EKS cluster created less than <min-age-hours> ago.
+young_clusters=""
+if [[ -n $vpc_ids ]]; then
+	if ! clusters=$(aws eks list-clusters --region "$AWS_REGION" --query clusters --output text); then
+		die 3 "aws eks list-clusters failed in $AWS_REGION"
+	fi
+	errfile=$(mktemp)
+	trap 'rm -f "$errfile"' EXIT
+	for name in $clusters; do
+		if ! described=$(aws eks describe-cluster --region "$AWS_REGION" --name "$name" \
+			--query '[cluster.resourcesVpcConfig.vpcId,cluster.createdAt]' --output text 2>"$errfile"); then
+			if grep -q ResourceNotFoundException "$errfile"; then
+				echo "skip eks cluster $name: deleted during the sweep" >&2
+				continue
+			fi
+			cat "$errfile" >&2
+			die 3 "aws eks describe-cluster failed for $name in $AWS_REGION"
+		fi
+		IFS=$'\t' read -r cluster_vpc created_at <<<"$described"
+		if ! created=$(created_epoch "$created_at"); then
+			die 4 "cannot parse createdAt '$created_at' of eks cluster $name"
+		fi
+		if ((now - created < min_age_secs)); then
+			young_clusters+="$cluster_vpc"$'\t'"$name"$'\t'"$created_at"$'\n'
+		fi
+	done
+fi
+
 selected=""
 for vpc in $vpc_ids; do
+	young=""
+	while IFS=$'\t' read -r cluster_vpc name created_at; do
+		if [[ $cluster_vpc == "$vpc" ]]; then
+			young="eks cluster $name created $created_at"
+			break
+		fi
+	done <<<"$young_clusters"
+
 	if ! instances=$(aws ec2 describe-instances --region "$AWS_REGION" \
 		--filters "Name=vpc-id,Values=$vpc" "Name=instance-state-name,Values=$LIVE_STATES" \
 		--query "Reservations[].Instances[].[InstanceId,LaunchTime]" --output text); then
 		die 3 "aws ec2 describe-instances failed for $vpc in $AWS_REGION"
 	fi
 
-	young=""
 	while IFS=$'\t' read -r id ts; do
 		[[ -n $id ]] || continue
 		if ! launched=$(to_epoch "$ts"); then
