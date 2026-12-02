@@ -29,7 +29,10 @@ import (
 // Create provisions the environment in spec.eks.region: it resolves the
 // node groups' AMI types (read-only, so a rejection comes before anything is
 // created), then creates the network, the IAM roles, the cluster and the
-// node groups, waiting for each to be ACTIVE, and marks the cache
+// node groups, waiting for each to be ACTIVE. When a node group has an
+// NVIDIA AMI and spec.eks.devicePlugin.install is not false, it installs
+// the NVIDIA device plugin and waits for it to be ready; with
+// WithKubeconfigPath it writes the kubeconfig. Then it marks the cache
 // Available. The cache records every ID after each step; on a failure
 // everything it records is torn down (runSteps).
 func (p *Provider) Create() error {
@@ -62,6 +65,19 @@ func (p *Provider) Create() error {
 			return p.createNodegroups(ctx, st, amiTypes)
 		}},
 	); err != nil {
+		return err
+	}
+
+	var finish []step
+	if p.devicePluginWanted(amiTypes) {
+		finish = append(finish, step{name: "nvidia device plugin", run: p.installDevicePlugin})
+	}
+	if p.kubeconfigPath != "" {
+		finish = append(finish, step{name: "kubeconfig", run: func(ctx context.Context, st *v1alpha1.EKSStatus) error {
+			return p.writeKubeconfig(ctx, p.kubeconfigPath, st.ClusterName, st.Region)
+		}})
+	}
+	if err := p.runSteps(ctx, st, finish...); err != nil {
 		return err
 	}
 

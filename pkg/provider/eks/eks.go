@@ -34,6 +34,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/servicequotas"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -82,6 +83,12 @@ type Provider struct {
 	elbv2  internalaws.ELBv2Client
 	elb    internalaws.ELBClient
 	quotas internalaws.ServiceQuotasClient
+	// tokenSource makes the bearer token for the cluster's Kubernetes API.
+	// Unless injected, ensureClients builds it from the loaded AWS config.
+	tokenSource TokenSource
+
+	// kubeconfigPath, when not empty, is where Create writes the kubeconfig.
+	kubeconfigPath string
 
 	// callerCIDR returns the caller's public IP as a /32.
 	callerCIDR func() (string, error)
@@ -120,6 +127,15 @@ func WithELBClient(c internalaws.ELBClient) Option { return func(p *Provider) { 
 func WithServiceQuotasClient(c internalaws.ServiceQuotasClient) Option {
 	return func(p *Provider) { p.quotas = c }
 }
+
+// WithTokenSource sets the source of the bearer token for the cluster's
+// Kubernetes API; the default presigns an STS GetCallerIdentity URL with the
+// provider's AWS config (newSTSTokenSource).
+func WithTokenSource(ts TokenSource) Option { return func(p *Provider) { p.tokenSource = ts } }
+
+// WithKubeconfigPath makes Create write the cluster's kubeconfig to path once
+// the cluster is ready; an empty path writes none.
+func WithKubeconfigPath(path string) Option { return func(p *Provider) { p.kubeconfigPath = path } }
 
 // WithCallerCIDR replaces the lookup of the caller's public IP (/32) that
 // goes on the API endpoint allowlist; the default is utils.GetIPAddress.
@@ -191,12 +207,16 @@ func ClusterRoleName(cluster string) string { return cluster + "-eks-cluster" }
 // NodeRoleName returns the name of the cluster's node IAM role.
 func NodeRoleName(cluster string) string { return cluster + "-eks-node" }
 
-// ensureClients builds the clients that were not injected, in p.region, from
-// one internalaws.LoadConfig. It loads the config at most once and only when
-// a client is missing. Every API path calls it before its first AWS call.
+// ensureClients builds the clients and the token source that were not
+// injected, in p.region, from one internalaws.LoadConfig. It loads the
+// config at most once and only when a client or the token source is
+// missing: a token source that was not injected is built from that config,
+// so it is never left without one. Every API path calls it before its first
+// AWS call.
 func (p *Provider) ensureClients(ctx context.Context) error {
 	p.clientsOnce.Do(func() {
-		if p.eks != nil && p.iam != nil && p.ec2 != nil && p.elbv2 != nil && p.elb != nil && p.quotas != nil {
+		if p.eks != nil && p.iam != nil && p.ec2 != nil && p.elbv2 != nil && p.elb != nil && p.quotas != nil &&
+			p.tokenSource != nil {
 			return
 		}
 		cfg, err := internalaws.LoadConfig(ctx, p.log, p.region)
@@ -221,6 +241,9 @@ func (p *Provider) ensureClients(ctx context.Context) error {
 		}
 		if p.quotas == nil {
 			p.quotas = servicequotas.NewFromConfig(cfg)
+		}
+		if p.tokenSource == nil {
+			p.tokenSource = newSTSTokenSource(sts.NewFromConfig(cfg))
 		}
 	})
 	return p.clientsErr
