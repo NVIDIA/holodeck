@@ -146,6 +146,9 @@ For `provider: eks`:
 - `aws_ssh_key` is not needed. Holodeck does not SSH into EKS nodes.
 - The action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig` whatever
   `kubernetes.install` says. The cluster name is `ci<attempt>-<sha8>-<uid8>`.
+  The file has mode `0600` and belongs to the owner of the workspace, the
+  user the later steps run as, so they can read it although the action's
+  container runs as root.
 - The kubeconfig authenticates with `aws eks get-token`. Steps that run
   `kubectl` run on the runner host, not in the action's container, so the
   runner host needs the `aws` CLI and AWS credentials in the step's

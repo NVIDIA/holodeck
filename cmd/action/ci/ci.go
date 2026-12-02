@@ -42,11 +42,14 @@ type runner struct {
 	workspace   string
 	eksOpts     []eks.Option
 	cleanerOpts []cleanuppkg.CleanerOption
+	// chown changes a file's owner and group: os.Chown, unless a test
+	// replaces it.
+	chown func(name string, uid, gid int) error
 }
 
 // newRunner returns a runner on the GitHub Actions workspace.
 func newRunner(log *logger.FunLogger) *runner {
-	return &runner{log: log, workspace: workspace}
+	return &runner{log: log, workspace: workspace, chown: os.Chown}
 }
 
 // cacheDir holds the cache file and the SSH key. The main step creates it,

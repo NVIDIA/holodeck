@@ -18,6 +18,8 @@ package ci
 
 import (
 	"fmt"
+	"os"
+	"syscall"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
@@ -78,7 +80,7 @@ func (r *runner) entrypoint() error {
 	// The nodes of an eks environment take no SSH, and Create wrote the
 	// kubeconfig, so there is nothing to provision.
 	if cfg.Spec.Provider == v1alpha1.ProviderEKS {
-		return nil
+		return r.giveKubeconfigToWorkspaceOwner()
 	}
 
 	// Read cache after creating the environment
@@ -126,5 +128,26 @@ func (r *runner) entrypoint() error {
 		}
 	}
 
+	return nil
+}
+
+// giveKubeconfigToWorkspaceOwner chowns the kubeconfig to the owner and
+// group of the workspace directory. The Action runs as root in its
+// container, so the kubeconfig the eks provider wrote, 0600, is root's,
+// and the steps after the Action, which run on the runner host as the
+// workspace's owner, could not read it. The file holds the endpoint, the
+// CA and an exec stanza that runs `aws eks get-token`, no credential.
+func (r *runner) giveKubeconfigToWorkspaceOwner() error {
+	info, err := os.Stat(r.workspace)
+	if err != nil {
+		return fmt.Errorf("stat workspace: %w", err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("workspace %s reports no owner", r.workspace)
+	}
+	if err := r.chown(r.kubeconfig(), int(st.Uid), int(st.Gid)); err != nil {
+		return fmt.Errorf("chown kubeconfig %s to the workspace owner %d:%d: %w", r.kubeconfig(), st.Uid, st.Gid, err)
+	}
 	return nil
 }
