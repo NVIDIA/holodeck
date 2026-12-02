@@ -309,6 +309,24 @@ func TestInstallDevicePluginConflictIsInstalled(t *testing.T) {
 	require.Equal(t, availableStates, conditionStates(readCache(t, cache).Status.Conditions))
 }
 
+// TestDevicePluginZeroScheduledIsNotReady: a DaemonSet the controller has
+// not reconciled yet reports 0 of 0 pods, the usual first GET right after
+// the POST; that is not ready, so the wait polls again and returns once the
+// next GET reports 1 of 1.
+// Mutation: `if desired > 0 && ready == desired {` -> `if ready == desired {`
+// (0/0 counts as ready on the first poll) -> 1 GET -> RED.
+func TestDevicePluginZeroScheduledIsNotReady(t *testing.T) {
+	api := newFakeKubeAPI(t, func(a *fakeKubeAPI) { a.counts = []dsCounts{{0, 0}, {1, 1}} })
+	f := awsfake.New()
+	api.seed(f)
+	p, cache := newTestProvider(t, gpuEnv(), f)
+
+	require.NoError(t, p.Create())
+	_, _, getAuths := api.recorded()
+	require.Len(t, getAuths, 2)
+	require.Equal(t, availableStates, conditionStates(readCache(t, cache).Status.Conditions))
+}
+
 // TestDevicePluginSkipped: no node group with an NVIDIA AMI, or
 // devicePlugin.install false, means no request reaches the cluster's API
 // and no token is made.

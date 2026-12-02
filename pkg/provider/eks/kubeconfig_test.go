@@ -226,6 +226,33 @@ func TestWriteKubeconfigErrors(t *testing.T) {
 	}
 }
 
+// TestWriteKubeconfigLoadsConfigInStatusRegion (RF 3): with no client
+// injected, WriteKubeconfig loads its AWS config, and so sends its
+// DescribeCluster, in status.eks.region, not the spec region and not
+// AWS_REGION; a config that does not load fails the write, naming that
+// region, and no file is written. The missing profile makes the load fail
+// before any AWS call.
+// Mutation: delete `p.region = st.Region` in WriteKubeconfig (the config
+// loads in the spec region us-east-1) -> RED.
+func TestWriteKubeconfigLoadsConfigInStatusRegion(t *testing.T) {
+	t.Setenv("AWS_REGION", "eu-west-1")
+	t.Setenv("AWS_PROFILE", "holodeck-missing-profile")
+	env := testutil.ValidEKSEnvironment()
+	env.Spec.EKS.Region = "us-east-1"
+	cached := testutil.ValidEKSEnvironment()
+	cached.Status.EKS = &v1alpha1.EKSStatus{ClusterName: "ci1-aaaa", Region: "us-west-2"}
+	cache := filepath.Join(t.TempDir(), "cache.yaml")
+	writeCache(t, cached, cache)
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+
+	p, err := New(testLogger(), *env, cache)
+	require.NoError(t, err)
+	require.EqualError(t, p.WriteKubeconfig(path), "write kubeconfig for cluster ci1-aaaa: "+
+		"load aws config for region us-west-2: failed to get shared config profile, holodeck-missing-profile")
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 // TestCreateWritesKubeconfig: with WithKubeconfigPath, Create writes the
 // kubeconfig of the cluster it made, then marks the cache Available.
 // Mutation: skip the kubeconfig step -> RED.
