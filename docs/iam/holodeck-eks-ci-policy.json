@@ -83,13 +83,24 @@
       "Effect": "Allow",
       "Action": [
         "eks:CreateCluster",
-        "eks:CreateNodegroup",
         "eks:TagResource"
       ],
       "Resource": "*",
       "Condition": {
         "StringEquals": {
           "aws:RequestTag/Project": "holodeck"
+        }
+      }
+    },
+    {
+      "Sid": "EKSCreateNodegroup",
+      "Effect": "Allow",
+      "Action": "eks:CreateNodegroup",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/Project": "holodeck",
+          "aws:ResourceTag/Project": "holodeck"
         }
       }
     },

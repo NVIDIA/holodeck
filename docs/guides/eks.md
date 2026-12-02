@@ -402,7 +402,7 @@ aws iam attach-user-policy --user-name <ci-user> \
   --policy-arn arn:aws:iam::<account-id>:policy/holodeck-eks-ci
 ```
 
-The policy has 3,948 characters without whitespace: it fits the 6,144-character
+The policy has 4,122 characters without whitespace: it fits the 6,144-character
 limit of a managed policy, but not the 2,048-character limit of an inline user
 policy.
 
@@ -414,7 +414,8 @@ policy.
 | `IAMRoleReadDelete` | `iam:GetRole`, `iam:ListAttachedRolePolicies`, `iam:DeleteRole` | `role/holodeck/*` | none |
 | `IAMList` | `iam:ListRoles` | `*` | none |
 | `IAMServiceLinked` | `iam:CreateServiceLinkedRole` | the EKS and EKS node group service-linked roles | `iam:AWSServiceName` is `eks.amazonaws.com` or `eks-nodegroup.amazonaws.com` |
-| `EKSCreate` | `eks:CreateCluster`, `eks:CreateNodegroup`, `eks:TagResource` | `*` | `aws:RequestTag/Project` is `holodeck` |
+| `EKSCreate` | `eks:CreateCluster`, `eks:TagResource` | `*` | `aws:RequestTag/Project` is `holodeck` |
+| `EKSCreateNodegroup` | `eks:CreateNodegroup` | `*` | `aws:RequestTag/Project` and the cluster's `aws:ResourceTag/Project` are `holodeck` |
 | `EKSDelete` | `eks:DeleteCluster`, `eks:DeleteNodegroup` | `*` | `aws:ResourceTag/Project` is `holodeck` |
 | `EKSRead` | `eks:DescribeCluster`, `eks:DescribeNodegroup`, `eks:ListNodegroups`, `eks:ListClusters` | `*` | none |
 | `EC2`, `ELB`, `SSM`, `Quotas` | every other action of the client interfaces | `*` | none |
@@ -426,14 +427,20 @@ What the conditions protect, and what they do not:
   trusts itself, attach `AdministratorAccess` to it and assume it. With them, a
   role it creates can carry only the four EKS managed policies and can be
   passed only to EKS.
-- The `EKSDelete` condition is an accident guard, not a security boundary.
-  `eks:TagResource` is granted on every cluster with only an
-  `aws:RequestTag/Project` condition, so the CI principal can tag any cluster in
-  the account `Project=holodeck`, after which the delete condition passes. The
-  EC2 deletes (`ec2:DeleteVpc`, `ec2:TerminateInstances` and the others) are
-  granted on every resource in the account anyway. Treat the CI principal as
-  able to delete any EKS cluster and any VPC in its account, and keep that
-  account for CI only.
+- `eks:CreateNodegroup` is authorized against the target cluster, so its
+  `aws:ResourceTag/Project` condition reads the cluster's tags: a node group can
+  be created only in a cluster tagged `Project=holodeck`, as every cluster
+  Holodeck creates is. With the request tag alone, the CI principal could add
+  nodes running under a `/holodeck/` role it controls to any cluster in the
+  account.
+- The `EKSDelete` and `EKSCreateNodegroup` resource-tag conditions are accident
+  guards, not a security boundary. `eks:TagResource` is granted on every cluster
+  with only an `aws:RequestTag/Project` condition, so the CI principal can tag
+  any cluster in the account `Project=holodeck`, after which both conditions
+  pass. The EC2 deletes (`ec2:DeleteVpc`, `ec2:TerminateInstances` and the
+  others) are granted on every resource in the account anyway. Treat the CI
+  principal as able to delete any EKS cluster and any VPC in its account and to
+  add node groups to any EKS cluster in it, and keep that account for CI only.
 - `eks:DescribeCluster`, `eks:DescribeNodegroup` and `iam:GetRole` carry no
   condition on purpose. A tag condition turns a missing resource's NotFound
   into AccessDenied, which breaks idempotent delete, the leak check and the
