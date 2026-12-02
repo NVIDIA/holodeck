@@ -75,14 +75,26 @@ When `amiType` is unset, Holodeck reads the instance type's GPU and
 architecture from EC2 (`DescribeInstanceTypes`) instead of guessing from its
 name:
 
-- a type with NVIDIA GPUs gets `AL2023_x86_64_NVIDIA`, or `AL2023_ARM_64_NVIDIA`
-  on arm64;
-- any other type gets `AL2023_x86_64_STANDARD` or `AL2023_ARM_64_STANDARD`, by
-  architecture;
-- a type with GPUs from another vendor, such as `g4ad.xlarge` (AMD), is
-  rejected, because no EKS AMI in this release supports it.
+- a type with an NVIDIA GPU gets `AL2023_x86_64_NVIDIA`, or
+  `AL2023_ARM_64_NVIDIA` on arm64;
+- a type without a GPU gets `AL2023_x86_64_STANDARD` or
+  `AL2023_ARM_64_STANDARD`, by architecture.
 
-An explicit `amiType` must match the instance type's architecture.
+A type that has GPUs but no NVIDIA GPU is rejected whatever `amiType` says,
+an explicit `AL2023_x86_64_STANDARD` included, because no EKS AMI in this
+release supports it. The error names the vendor that `DescribeInstanceTypes`
+reports:
+
+```text
+instance type <type> has <vendor> GPUs; no EKS AMI in this release supports them
+```
+
+An explicit `amiType` must match the instance type's architecture:
+
+```text
+node group <name>: amiType <amiType> does not match instance type <type> (<arch>)
+```
+
 `AL2023_x86_64_STANDARD` on an NVIDIA type is allowed: it gives a GPU node
 with no driver, for GPU Operator to install one.
 
@@ -135,7 +147,8 @@ gets cluster admin through its bootstrap access entry. Holodeck grants no other
 identity access.
 
 Each wait allows 30 minutes. In the design spike a create took 13 to 14 minutes
-and a delete 13 to 17 minutes.
+and a delete 13 to 17 minutes. In a run on 2026-12-02 with one `t3.medium`
+node group, create took 15 minutes and delete 11.
 
 Rejections that need no AWS write (a GPU vendor without an AMI, an `amiType`
 that does not match the architecture) happen before the first create call. Any
@@ -154,7 +167,7 @@ holodeck get kubeconfig <instance-id> -o ./kubeconfig
 holodeck delete <instance-id>
 ```
 
-`dryrun` creates nothing and writes no cache file. It runs every check and
+`dryrun` creates nothing and writes no cache file. It runs these checks and
 reports every failure, one per line:
 
 - the region has at least two available Availability Zones;
@@ -162,12 +175,80 @@ reports every failure, one per line:
 - two zones offer every requested instance type;
 - the VPC quota (`L-F678F1CE`, VPCs per Region) has room for one more VPC;
 - the vCPUs of the node groups on NVIDIA instance types fit the
-  `L-DB2E81BA` (Running On-Demand G and VT instances) and `L-417A185B`
-  (Running On-Demand P instances) quotas. Running instances are not
-  subtracted.
+  `L-DB2E81BA` (Running On-Demand G and VT instances) quota for `g` types and
+  the `L-417A185B` (Running On-Demand P instances) quota for `p` types.
+  Running instances are not subtracted.
+
+The zone check runs only when the region check passed, and the AMI and vCPU
+checks only when `DescribeInstanceTypes` described every instance type.
+
+An account's G and VT quota can be 0 in a region. `dryrun` reports that before
+anything is created. For one `g4dn.xlarge` (4 vCPUs) node group named `gpu` in
+`us-west-2`:
+
+```text
+dryrun failed for eks environment <new-id>:
+- vCPU quota L-DB2E81BA (Running On-Demand G and VT instances) in us-west-2 is 0; node groups gpu need 4
+```
+
+`<new-id>` stands for the instance ID that `create` draws. `create` does not
+read the quotas, so without `dryrun` a quota of 0 shows up only when the node
+group does not become ACTIVE, after the cluster is up; `create` then rolls
+back. Request a quota increase in Service Quotas, or pick a region with room.
+
+A create of an environment with one CPU node group, no device plugin and
+`-k ./kubeconfig` prints:
+
+```text
+Creating AMI types for EKS cluster a1b2c3d4
+Creating network for EKS cluster a1b2c3d4
+Created VPC vpc-0123456789abcdef0
+Created subnet subnet-0123456789abcdef0 (10.0.0.0/19) in us-west-2a
+Created subnet subnet-0fedcba9876543210 (10.0.32.0/19) in us-west-2b
+Creating iam roles for EKS cluster a1b2c3d4
+Created IAM role a1b2c3d4-eks-cluster
+Created IAM role a1b2c3d4-eks-node
+Creating cluster for EKS cluster a1b2c3d4
+Created EKS cluster a1b2c3d4; waiting for it to be active
+Creating node groups for EKS cluster a1b2c3d4
+Created EKS node group cpu; waiting for it to be active
+Creating kubeconfig for EKS cluster a1b2c3d4
+Wrote the kubeconfig of EKS cluster a1b2c3d4 to ./kubeconfig
+Created EKS environment a1b2c3d4
+
+Successfully created EKS environment: a1b2c3d4
+Kubernetes Access:
+   Kubeconfig saved to: /home/user/kubeconfig
+   export KUBECONFIG=/home/user/kubeconfig
+   Write a kubeconfig: holodeck get kubeconfig a1b2c3d4
+   kubectl needs the aws CLI and the AWS credentials used for create
+Next Steps:
+   - Get environment status: holodeck status a1b2c3d4
+   - List instances: holodeck list
+   - Delete environment: holodeck delete a1b2c3d4
+```
+
+With a node group on an NVIDIA AMI, a `Creating nvidia device plugin` step
+runs before the kubeconfig step.
 
 `list`, `status` and `describe` read the cache file only, so they need no AWS
-credentials.
+credentials. `list` shows `single` and `1` in its TYPE and NODES columns for
+every eks environment, whatever its node groups hold; `describe` names the
+cluster and its node groups:
+
+```text
+=== Provider ===
+Type:     eks
+Username:
+Key Name:
+
+=== EKS ===
+Cluster:             a1b2c3d4
+Region:              us-west-2
+Endpoint:            https://ABCDEF0123456789ABCDEF0123456789.gr7.us-west-2.eks.amazonaws.com
+Kubernetes Version:  1.37
+Node Groups:         cpu
+```
 
 These commands do not apply to EKS and fail before any AWS call or SSH dial:
 
@@ -186,7 +267,10 @@ These commands do not apply to EKS and fail before any AWS call or SSH dial:
 the kubeconfig for `provider: eks`; neither connects to a node. Holodeck reads
 the endpoint and the CA from `DescribeCluster`, and the cluster name and region
 from `status.eks` in the cache file, so `AWS_REGION` never changes them. The
-file is written with mode `0600`.
+file is written with mode `0600`. `get kubeconfig` calls `DescribeCluster`, so
+unlike `list`, `status` and `describe` it needs AWS credentials. It writes
+`~/.kube/config-<instance-id>` unless `-o` names another path, and its `--node`
+flag does not apply to eks. See [get](../commands/get.md).
 
 The user entry is an exec plugin:
 
@@ -271,16 +355,30 @@ name:
 1. a leak check, one query per resource type.
 
 Every step treats NotFound as done, so running `delete` again after a partial
-failure finishes the teardown. AccessDenied is never treated as NotFound.
+failure finishes the teardown. AccessDenied is never treated as NotFound. A
+resource that is still there after the teardown fails the leak check with
+`leak check failed: <kind> <id> still exists`. When `delete` fails, the cache
+file stays, so `list` still shows the environment and the next `delete` finds
+it.
+
+`holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears that
+cluster down with the same steps; see
+[cleanup](../commands/cleanup.md#eks-clusters).
 
 Holodeck's periodic workflow (`.github/workflows/periodic.yaml`) sweeps its CI
-account every 12 hours. For a VPC that holds an EKS cluster, the cluster's
-`createdAt` decides the VPC's age, so a create in progress is never swept; a
-cluster older than 6 hours is torn down with the steps above. Orphaned roles
-under `/holodeck/` whose cluster no longer exists are deleted too. After a
-killed job, the worst case is a control plane and one GPU node billing for about
-18 hours, roughly $10 at g4dn.xlarge. The EKS control plane alone bills about
-$0.10 per hour.
+account every 12 hours: `scripts/select-stale-vpcs.sh 6` selects the stale
+VPCs and the cleanup action deletes them. The selector skips a VPC that holds
+an EKS cluster created less than 6 hours ago (by the cluster's `createdAt`), so
+a cluster that is still creating is never swept. A create is exposed only in
+the few minutes between its VPC and its cluster: the VPC then holds neither a
+cluster nor an instance, and the selector picks it. On each run that selects a
+VPC, the cleanup action tears down the EKS clusters in every VPC it is given,
+with the steps above, then deletes the orphaned roles under `/holodeck/`
+whose cluster no longer exists and that are at least 6 hours old. That takes a
+cleanup action from a release with EKS support: the workflow runs the release
+that its `uses:` line pins. After a killed job, the worst case is a control
+plane and one GPU node billing for about 18 hours, roughly $10 at g4dn.xlarge.
+The EKS control plane alone bills about $0.10 per hour.
 
 ## IAM policy for CI
 
@@ -346,8 +444,10 @@ What the conditions protect, and what they do not:
   account, to create `AWSServiceRoleForAmazonEKS` and
   `AWSServiceRoleForAmazonEKSNodegroup`.
 
-For Holodeck's own CI, apply this policy before the EKS-aware stale-VPC
-selector merges: without `eks:ListClusters` and `eks:DescribeCluster` the
-selector fails closed and stops every periodic sweep. The label-gated
-`real-eks` workflow stays disabled until the repository variable
-`HOLODECK_REAL_EKS` is `enabled`.
+Holodeck's own CI needs this policy even with no EKS job: the stale-VPC
+selector (`scripts/select-stale-vpcs.sh`) runs `aws eks list-clusters` and
+`aws eks describe-cluster`, and without `eks:ListClusters` and
+`eks:DescribeCluster` it fails closed, so the periodic sweep deletes nothing.
+The cleanup action and `holodeck cleanup` call `eks:ListClusters` for every VPC
+too. The label-gated `real-eks` workflow stays disabled until the repository
+variable `HOLODECK_REAL_EKS` is `enabled`.

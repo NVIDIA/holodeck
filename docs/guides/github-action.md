@@ -163,13 +163,15 @@ For `provider: eks`:
   wait runs to its bound takes about 2.5 hours.
 - The post-entrypoint deletes the environment by the names recorded at create
   time, including the load balancers (Classic or NLB) that the workload's
-  `type: LoadBalancer` Services created. Deleting a cluster takes 13 to 17
-  minutes, so a cancelled job may not finish its cleanup.
+  `type: LoadBalancer` Services created. A delete took 11 minutes in a run
+  with one CPU node and 13 to 17 minutes in the design spike, so a cancelled
+  job may not finish its cleanup.
 - Holodeck's periodic workflow sweeps its CI account every 12 hours and tears
   down EKS clusters older than 6 hours in stale VPCs, plus orphaned
-  `/holodeck/` roles. The worst-case leak window after a killed job is about 18
-  hours, roughly $10 at g4dn.xlarge. If your jobs use another AWS account,
-  schedule the cleanup mode below there.
+  `/holodeck/` roles, once the release its `uses:` line pins has EKS support
+  (see the [EKS guide](eks.md#delete-and-cleanup)). The worst-case leak window
+  after a killed job is about 18 hours, roughly $10 at g4dn.xlarge. If your
+  jobs use another AWS account, schedule the cleanup mode below there.
 - CI that tests its own device plugin, GPU Operator or DRA driver must set
   `spec.eks.devicePlugin.install: false`, or the job tests Holodeck's upstream
   v0.19.3 device plugin instead of the build under test.
@@ -213,6 +215,22 @@ jobs:
 When `force_cleanup` is `false` (the default), Holodeck checks the GitHub
 job status associated with each VPC before deleting it. Set `force_cleanup`
 to `true` to skip that check and delete resources unconditionally.
+
+For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
+(load balancers, node groups, the cluster, its owned volumes and its
+`/holodeck/` roles), then the VPC, and runs the leak check; an error there
+leaves the rest of that VPC in place. It does not check the cluster's age, so
+pass only VPCs you mean to delete: Holodeck's periodic workflow selects them
+with `scripts/select-stale-vpcs.sh`, which skips a VPC whose cluster is younger
+than the hours it is given. The cleanup lists the region's EKS clusters for
+every VPC, so the principal needs `eks:ListClusters` and `eks:DescribeCluster`
+even when no VPC holds a cluster (see the
+[IAM policy](eks.md#iam-policy-for-ci)).
+
+After the VPCs, and also when one failed, the action deletes the IAM roles
+under `/holodeck/`, tagged for the cleanup's region, whose EKS cluster no
+longer exists and that are at least 6 hours old. `vpc_ids` may be empty; the
+action then only sweeps those roles.
 
 ## Tips
 
