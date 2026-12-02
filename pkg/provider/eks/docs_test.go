@@ -165,7 +165,8 @@ func TestIAMPolicyCoversClients(t *testing.T) {
 // aws:ResourceTag condition to the describe statement (a missing cluster's
 // NotFound would turn into AccessDenied and break idempotent delete); drop
 // aws:ResourceTag from eks:CreateNodegroup (node groups could join any
-// cluster in the account).
+// cluster in the account); widen ssm:GetParameter to "*" (the account's
+// SecureString parameters become readable).
 func TestIAMPolicyConditions(t *testing.T) {
 	t.Parallel()
 
@@ -173,6 +174,10 @@ func TestIAMPolicyConditions(t *testing.T) {
 
 	holodeckRoles := stringList{"arn:aws:iam::ACCOUNT_ID:role/holodeck/*"}
 	everything := stringList{"*"}
+	// Holodeck reads only the public /aws/service/ AMI parameters, whose ARNs
+	// have an empty account field. On "*", ssm:GetParameter would also read
+	// and decrypt the account's own SecureString parameters.
+	publicParameters := stringList{"arn:aws:ssm:*::parameter/aws/service/*"}
 	serviceLinkedRoles := stringList{
 		"arn:aws:iam::ACCOUNT_ID:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS",
 		"arn:aws:iam::ACCOUNT_ID:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup",
@@ -235,6 +240,7 @@ func TestIAMPolicyConditions(t *testing.T) {
 		{"eks:DescribeNodegroup", "EKSRead", everything, nil},
 		{"eks:ListNodegroups", "EKSRead", everything, nil},
 		{"eks:ListClusters", "EKSRead", everything, nil},
+		{"ssm:GetParameter", "SSM", publicParameters, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.action, func(t *testing.T) {
