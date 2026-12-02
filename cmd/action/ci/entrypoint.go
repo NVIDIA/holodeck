@@ -18,30 +18,32 @@ package ci
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
-	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 )
 
-func entrypoint(log *logger.FunLogger) error {
-	log.Info("Running Entrypoint function")
+func (r *runner) entrypoint() error {
+	r.log.Info("Running Entrypoint function")
 
-	configFile := os.Getenv("INPUT_HOLODECK_CONFIG")
-	if configFile == "" {
-		log.Error(fmt.Errorf("config file not provided"))
-		os.Exit(1)
+	configFile, err := r.configPath()
+	if err != nil {
+		return err
 	}
-	configFile = "/github/workspace/" + configFile
 
 	// Read the config file
 	cfg, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](configFile)
 	if err != nil {
 		return fmt.Errorf("error reading config file: %w", err)
+	}
+
+	// Reject an environment that breaks a rule needing no cloud call (the
+	// spec.eks rules among them) before creating anything.
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid environment in %s: %w", configFile, err)
 	}
 
 	// Reject a malformed sshConfig up front, before creating any cloud resources.
@@ -63,7 +65,7 @@ func entrypoint(log *logger.FunLogger) error {
 	// Set default values for the environment
 	setCfgName(&cfg)
 
-	provider, err := newProvider(log, &cfg)
+	provider, err := r.newProvider(&cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}
@@ -73,8 +75,14 @@ func entrypoint(log *logger.FunLogger) error {
 		return err
 	}
 
+	// The nodes of an eks environment take no SSH, and Create wrote the
+	// kubeconfig, so there is nothing to provision.
+	if cfg.Spec.Provider == v1alpha1.ProviderEKS {
+		return nil
+	}
+
 	// Read cache after creating the environment
-	cache, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](cacheFile)
+	cache, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](r.cacheFile())
 	if err != nil {
 		return fmt.Errorf("failed to read cache file: %w", err)
 	}
@@ -82,10 +90,10 @@ func entrypoint(log *logger.FunLogger) error {
 	// Get the host url
 	var hostUrl string
 	if cfg.Spec.Provider == v1alpha1.ProviderAWS {
-		if err := getSSHKeyFile(log, "AWS_SSH_KEY"); err != nil {
+		if err := r.getSSHKeyFile("AWS_SSH_KEY"); err != nil {
 			return err
 		}
-		cfg.Spec.PrivateKey = sshKeyFile
+		cfg.Spec.PrivateKey = r.sshKeyFile()
 		cfg.Spec.Username = "ubuntu"
 		for _, p := range cache.Status.Properties {
 			if p.Name == aws.PublicDnsName {
@@ -96,24 +104,24 @@ func entrypoint(log *logger.FunLogger) error {
 	}
 
 	// Run the provisioner
-	p, err := provisioner.New(log, sshKeyFile, cfg.Spec.Username, hostUrl,
+	p, err := provisioner.New(r.log, r.sshKeyFile(), cfg.Spec.Username, hostUrl,
 		provisioner.WithSSHConfig(cfg.Spec.SSHConfig))
 	if err != nil {
 		return err
 	}
 	defer p.Client.Close() // nolint: errcheck
 
-	log.Info("Provisioning \u2699")
+	r.log.Info("Provisioning \u2699")
 	if _, err = p.Run(cfg); err != nil {
 		return fmt.Errorf("failed to run provisioner: %w", err)
 	}
 
 	if cfg.Spec.Kubernetes.Install {
-		err = utils.GetKubeConfig(log, &cfg, hostUrl, kubeconfig)
+		err = utils.GetKubeConfig(r.log, &cfg, hostUrl, r.kubeconfig())
 		if err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
 		}
-		if err := utils.ApplyRemoteAccess(&cfg, hostUrl, kubeconfig); err != nil {
+		if err := utils.ApplyRemoteAccess(&cfg, hostUrl, r.kubeconfig()); err != nil {
 			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}

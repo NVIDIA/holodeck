@@ -17,26 +17,28 @@
 package ci
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
-	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func cleanup(log *logger.FunLogger) error {
-	log.Info("Running Cleanup function")
+// cleanup deletes the environment the cache file records, then the
+// kubeconfig and the SSH key. Without a cache file nothing was created, so
+// it returns nil.
+func (r *runner) cleanup() error {
+	r.log.Info("Running Cleanup function")
 
 	// Read the config file
-	configFile := os.Getenv("INPUT_HOLODECK_CONFIG")
-	if configFile == "" {
-		log.Error(fmt.Errorf("config file not provided"))
-		os.Exit(1)
+	configFile, err := r.configPath()
+	if err != nil {
+		return err
 	}
-	configFile = "/github/workspace/" + configFile
 	cfg, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](configFile)
 	if err != nil {
 		return fmt.Errorf("error reading config file: %w", err)
@@ -46,57 +48,55 @@ func cleanup(log *logger.FunLogger) error {
 	setCfgName(&cfg)
 
 	// check if cache exists
-	if _, err := os.Stat(cacheFile); err != nil {
-		fmt.Printf("Error reading cache file: %s\n", err)
-		fmt.Printf("Cache file %s does not exist\n", cacheFile)
-		os.Exit(1)
+	if _, err := os.Stat(r.cacheFile()); errors.Is(err, fs.ErrNotExist) {
+		r.log.Info("Cache file %s does not exist, nothing to delete", r.cacheFile())
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("error reading cache file: %w", err)
 	}
 
-	provider, err := newProvider(log, &cfg)
+	provider, err := r.newProvider(&cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}
 
 	if err := provider.Delete(); err != nil {
-		log.Error(err)
-		log.Exit(1)
+		return fmt.Errorf("failed to delete environment: %w", err)
 	}
 
 	// Delete the cache kubeconfig and ssh key
 	// if kubeconfig exists, delete it
-	if _, err := os.Stat(kubeconfig); err == nil {
-		if err := os.Remove(kubeconfig); err != nil {
-			log.Error(fmt.Errorf("error deleting kubeconfig: %w", err))
+	if _, err := os.Stat(r.kubeconfig()); err == nil {
+		if err := os.Remove(r.kubeconfig()); err != nil {
+			r.log.Error(fmt.Errorf("error deleting kubeconfig: %w", err))
 		}
 	}
 
-	if _, err := os.Stat(sshKeyFile); err == nil {
-		if err := os.Remove(sshKeyFile); err != nil {
-			log.Error(fmt.Errorf("error deleting ssh key: %w", err))
+	if _, err := os.Stat(r.sshKeyFile()); err == nil {
+		if err := os.Remove(r.sshKeyFile()); err != nil {
+			r.log.Error(fmt.Errorf("error deleting ssh key: %w", err))
 		}
 	}
 
-	log.Info("Successfully deleted environment %s\n", cfg.Name)
+	r.log.Info("Successfully deleted environment %s\n", cfg.Name)
 
 	return nil
 }
 
-func isTerminated(log *logger.FunLogger) (bool, error) {
-	log.Info("Checking for Terminated condition")
+func (r *runner) isTerminated() (bool, error) {
+	r.log.Info("Checking for Terminated condition")
 
 	// Read the config file
-	configFile := os.Getenv("INPUT_HOLODECK_CONFIG")
-	if configFile == "" {
-		log.Error(fmt.Errorf("config file not provided"))
-		os.Exit(1)
+	configFile, err := r.configPath()
+	if err != nil {
+		return false, err
 	}
-	configFile = "/github/workspace/" + configFile
 	cfg, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](configFile)
 	if err != nil {
 		return false, fmt.Errorf("error reading config file: %w", err)
 	}
 
-	provider, err := newProvider(log, &cfg)
+	provider, err := r.newProvider(&cfg)
 	if err != nil {
 		return false, fmt.Errorf("failed to create provider: %w", err)
 	}

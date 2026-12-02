@@ -29,7 +29,13 @@ import (
 // RunCleanup performs standalone VPC cleanup based on INPUT_VPC_IDS.
 // This mode is used for periodic cleanup workflows.
 func RunCleanup(log *logger.FunLogger) error {
-	log.Info("Running VPC Cleanup action")
+	return newRunner(log).runCleanup()
+}
+
+// runCleanup is RunCleanup on the runner: its cleaner gets the runner's
+// cleaner options.
+func (r *runner) runCleanup() error {
+	r.log.Info("Running VPC Cleanup action")
 
 	// Read AWS credentials from inputs
 	if err := readInputs(); err != nil {
@@ -45,7 +51,7 @@ func RunCleanup(log *logger.FunLogger) error {
 	// Parse space-separated VPC IDs
 	vpcIDs := strings.Fields(vpcIDsStr)
 	if len(vpcIDs) == 0 {
-		log.Info("No VPC IDs provided, nothing to clean up")
+		r.log.Info("No VPC IDs provided, nothing to clean up")
 		return nil
 	}
 
@@ -67,7 +73,7 @@ func RunCleanup(log *logger.FunLogger) error {
 	forceCleanup := os.Getenv("INPUT_FORCE_CLEANUP") == "true"
 
 	// Create the cleaner
-	cleaner, err := cleanuppkg.New(log, region)
+	cleaner, err := cleanuppkg.New(r.log, region, r.cleanerOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to create cleaner: %w", err)
 	}
@@ -82,7 +88,7 @@ func RunCleanup(log *logger.FunLogger) error {
 			continue
 		}
 
-		log.Info("Processing VPC: %s", vpcID)
+		r.log.Info("Processing VPC: %s", vpcID)
 
 		var cleanupErr error
 		if forceCleanup {
@@ -94,10 +100,10 @@ func RunCleanup(log *logger.FunLogger) error {
 		}
 
 		if cleanupErr != nil {
-			log.Error(fmt.Errorf("failed to cleanup VPC %s: %w", vpcID, cleanupErr))
+			r.log.Error(fmt.Errorf("failed to cleanup VPC %s: %w", vpcID, cleanupErr))
 			failCount++
 		} else {
-			log.Info("Successfully cleaned up VPC %s", vpcID)
+			r.log.Info("Successfully cleaned up VPC %s", vpcID)
 			successCount++
 		}
 	}
@@ -108,6 +114,6 @@ func RunCleanup(log *logger.FunLogger) error {
 			successCount, failCount)
 	}
 
-	log.Info("Cleanup completed successfully: %d VPCs cleaned up", successCount)
+	r.log.Info("Cleanup completed successfully: %d VPCs cleaned up", successCount)
 	return nil
 }
