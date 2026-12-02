@@ -101,16 +101,20 @@ func (e *siblingFailsEKS) calls() int {
 // another node group fails and the group's context ends: it does not sleep
 // the 10s interval out, and it does not call CreateNodegroup again with the
 // ended context.
-// Mutations: sleep without the context (time.Sleep) -> a second cpu call
-// after 10s -> RED; retry once more after the sleep returns the context's
-// error -> RED.
+// Mutations: sleep without the context (time.Sleep, then ctx.Err()) ->
+// the create returns after 10s -> RED; ignore the sleep's error -> a second
+// cpu call -> RED.
 func TestNodegroupIAMRetryStopsWhenASiblingFails(t *testing.T) {
 	f := awsfake.New()
 	e := &siblingFailsEKS{FakeEKS: f.EKS, cpuRefused: make(chan struct{})}
 	p := newDefaultSleepProvider(t, twoGroupEnv(), f, WithEKSClient(e))
 
-	require.EqualError(t, p.Create(), "create eks environment test-eks: create node groups: create node group gpu: injected")
+	start := time.Now()
+	err := p.Create()
+	elapsed := time.Since(start)
+	require.EqualError(t, err, "create eks environment test-eks: create node groups: create node group gpu: injected")
 	require.Equal(t, 1, e.calls())
+	require.Less(t, elapsed, 5*time.Second)
 	require.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
 }
 
