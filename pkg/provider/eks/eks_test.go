@@ -24,6 +24,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/stretchr/testify/require"
 
@@ -306,6 +308,7 @@ func TestRunStepsRollsBack(t *testing.T) {
 		require.True(t, f.Store.Empty(), "left after delete: %v", f.Store.ResourceCounts())
 	})
 
+	// The first write is the one right after CreateVpc returns.
 	t.Run("a cache write that fails rolls back", func(t *testing.T) {
 		f := awsfake.New()
 		blocker := filepath.Join(t.TempDir(), "file")
@@ -315,8 +318,10 @@ func TestRunStepsRollsBack(t *testing.T) {
 
 		err = p.runSteps(t.Context(), newStatus(), networkStep(p))
 		mkdirFailed := "create env cache directory: mkdir " + blocker + ": not a directory"
-		require.EqualError(t, err, "create eks environment test-eks: write cache after network: "+mkdirFailed+
-			"\nrecord rollback in cache: "+mkdirFailed)
+		vpc := aws.ToString(inputs[*ec2.DeleteVpcInput](t, f, "DeleteVpc")[0].VpcId)
+		require.EqualError(t, err, "create eks environment test-eks: create network: write cache after creating vpc "+
+			vpc+": "+mkdirFailed+"\nrecord rollback in cache: "+mkdirFailed)
+		require.Zero(t, f.Store.CallsTo("ModifyVpcAttribute"))
 		require.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
 	})
 }
