@@ -163,7 +163,9 @@ func TestIAMPolicyCoversClients(t *testing.T) {
 // iam:PassedToService; scope iam:ListRoles to role/holodeck/* (ListRoles has
 // no resource type, so the grant would never match); add an
 // aws:ResourceTag condition to the describe statement (a missing cluster's
-// NotFound would turn into AccessDenied and break idempotent delete).
+// NotFound would turn into AccessDenied and break idempotent delete); drop
+// aws:ResourceTag from eks:CreateNodegroup (node groups could join any
+// cluster in the account).
 func TestIAMPolicyConditions(t *testing.T) {
 	t.Parallel()
 
@@ -180,6 +182,15 @@ func TestIAMPolicyConditions(t *testing.T) {
 	}
 	resourceTagged := iamConditions{
 		"StringEquals": {"aws:ResourceTag/Project": {"holodeck"}},
+	}
+	// CreateNodegroup is authorized against the cluster, so the resource
+	// tag is the cluster's: without it the principal could add node groups
+	// to any cluster in the account by tagging only the request.
+	requestAndClusterTagged := iamConditions{
+		"StringEquals": {
+			"aws:RequestTag/Project":  {"holodeck"},
+			"aws:ResourceTag/Project": {"holodeck"},
+		},
 	}
 	managedPolicies := iamConditions{
 		"ArnEquals": {"iam:PolicyARN": {
@@ -216,7 +227,7 @@ func TestIAMPolicyConditions(t *testing.T) {
 		{"iam:ListRoles", "IAMList", everything, nil},
 		{"iam:CreateServiceLinkedRole", "IAMServiceLinked", serviceLinkedRoles, eksServiceNames},
 		{"eks:CreateCluster", "EKSCreate", everything, requestTagged},
-		{"eks:CreateNodegroup", "EKSCreate", everything, requestTagged},
+		{"eks:CreateNodegroup", "EKSCreateNodegroup", everything, requestAndClusterTagged},
 		{"eks:TagResource", "EKSCreate", everything, requestTagged},
 		{"eks:DeleteCluster", "EKSDelete", everything, resourceTagged},
 		{"eks:DeleteNodegroup", "EKSDelete", everything, resourceTagged},
