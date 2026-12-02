@@ -402,7 +402,7 @@ aws iam attach-user-policy --user-name <ci-user> \
   --policy-arn arn:aws:iam::<account-id>:policy/holodeck-eks-ci
 ```
 
-The policy has 4,122 characters without whitespace: it fits the 6,144-character
+The policy has 4,159 characters without whitespace: it fits the 6,144-character
 limit of a managed policy, but not the 2,048-character limit of an inline user
 policy.
 
@@ -418,7 +418,8 @@ policy.
 | `EKSCreateNodegroup` | `eks:CreateNodegroup` | `*` | `aws:RequestTag/Project` and the cluster's `aws:ResourceTag/Project` are `holodeck` |
 | `EKSDelete` | `eks:DeleteCluster`, `eks:DeleteNodegroup` | `*` | `aws:ResourceTag/Project` is `holodeck` |
 | `EKSRead` | `eks:DescribeCluster`, `eks:DescribeNodegroup`, `eks:ListNodegroups`, `eks:ListClusters` | `*` | none |
-| `EC2`, `ELB`, `SSM`, `Quotas` | every other action of the client interfaces | `*` | none |
+| `SSM` | `ssm:GetParameter` | the public parameters, `arn:aws:ssm:*::parameter/aws/service/*` | none |
+| `EC2`, `ELB`, `Quotas` | every other action of the client interfaces | `*` | none |
 
 What the conditions protect, and what they do not:
 
@@ -447,6 +448,10 @@ What the conditions protect, and what they do not:
   orphaned-role sweep.
 - `iam:ListRoles` and `eks:ListClusters` have no resource type, so they are
   granted on `*`.
+- `ssm:GetParameter` is granted only on the public parameters under
+  `/aws/service/`, whose ARNs carry no account ID. Holodeck reads AMI IDs only
+  from there. On `*` the CI principal could also read the parameters stored in
+  its own account.
 - `iam:CreateServiceLinkedRole` is used only the first time EKS runs in the
   account, to create `AWSServiceRoleForAmazonEKS` and
   `AWSServiceRoleForAmazonEKSNodegroup`.

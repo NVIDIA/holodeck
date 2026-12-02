@@ -205,7 +205,7 @@
       "Sid": "SSM",
       "Effect": "Allow",
       "Action": "ssm:GetParameter",
-      "Resource": "*"
+      "Resource": "arn:aws:ssm:*::parameter/aws/service/*"
     },
     {
       "Sid": "Quotas",
