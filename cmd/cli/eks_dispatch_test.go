@@ -66,11 +66,51 @@ type dispatchRun struct {
 	// kubeconfig -o writes to.
 	kubeconfig string
 	out        string
-	// log is what the logger wrote to log.Out; stdout what the command
+	// log is what the logger wrote to log.Out; stdout what the last run
 	// wrote to os.Stdout (logger.Loading, Check, Warning and Error print
 	// there).
 	log    *bytes.Buffer
 	stdout string
+	// run runs one holodeck command line through a new NewApp over the
+	// fake clients, logging to log and keeping its stdout in stdout.
+	run func(args ...string) error
+}
+
+// cacheFile returns the path of dispatchID's cache file.
+func (r *dispatchRun) cacheFile() string {
+	return filepath.Join(r.dir, dispatchID+".yaml")
+}
+
+// longEnvName returns a metadata.name of 53 characters. ClusterRoleName
+// appends "-eks-cluster" (12 characters), so a cluster named after it would
+// need a 65-character IAM role name, one over the limit of 64; create names
+// the cluster after the 8-character instance ID instead.
+func longEnvName() string { return strings.Repeat("a", 53) }
+
+// useLongEnvName points r.envFile at testutil.ValidEKSEnvironment renamed to
+// longEnvName.
+func useLongEnvName(t *testing.T, r *dispatchRun) {
+	t.Helper()
+	env := testutil.ValidEKSEnvironment()
+	env.Name = longEnvName()
+	r.envFile = writeEnvFile(t, env)
+}
+
+// editCache rewrites dispatchID's cache file with edit applied.
+func editCache(t *testing.T, r *dispatchRun, edit func(env *v1alpha1.Environment)) {
+	t.Helper()
+	env, err := envcache.Read(r.cacheFile())
+	require.NoError(t, err)
+	edit(env)
+	require.NoError(t, envcache.Write(env, r.cacheFile()))
+}
+
+// requireUntouched checks that a failed command made no AWS call and kept
+// dispatchID's cache file.
+func requireUntouched(t *testing.T, r *dispatchRun) {
+	t.Helper()
+	require.Zero(t, r.f.Store.CallCount())
+	require.FileExists(t, r.cacheFile())
 }
 
 // writeEKSCache seeds f with the resources of a created eks environment in
@@ -200,9 +240,14 @@ func TestEKSCommandDispatch(t *testing.T) {
 	tests := []struct {
 		name string
 		// before runs first; a row that cannot pass yet skips there.
-		before  func(t *testing.T)
-		args    func(r *dispatchRun) []string
-		wantErr string
+		before func(t *testing.T)
+		// setup, when set, changes the row's files after the seed is
+		// written and before args runs.
+		setup func(t *testing.T, r *dispatchRun)
+		args  func(r *dispatchRun) []string
+		// wantErr, when set, returns the exact error args must give;
+		// otherwise args must succeed.
+		wantErr func(r *dispatchRun) string
 		check   func(t *testing.T, r *dispatchRun)
 	}{
 		{
@@ -210,7 +255,8 @@ func TestEKSCommandDispatch(t *testing.T) {
 			// and create fails; drop WithClusterName(instanceID) -> the
 			// cluster and the kubeconfig context are "test-eks"; drop
 			// WithKubeconfigPath -> no kubeconfig; drop the eks success
-			// message -> no "holodeck get kubeconfig <id>" line.
+			// message -> no "holodeck get kubeconfig <id>" line; add an
+			// SSH line to the eks success message -> it contains "ssh".
 			name: "create",
 			args: func(r *dispatchRun) []string {
 				return []string{"create", "-f", r.envFile, "-c", r.dir, "-k", r.kubeconfig}
@@ -223,6 +269,36 @@ func TestEKSCommandDispatch(t *testing.T) {
 				require.Equal(t, createdEndpoint, kc.Clusters[0].Cluster.Server)
 				require.Zero(t, r.f.Store.CallsTo("RunInstances"))
 				require.Contains(t, r.log.String(), "holodeck get kubeconfig "+id+"\n")
+				// The nodes of an eks environment take no SSH, so the
+				// success message has no SSH lines.
+				i := strings.Index(r.log.String(), "Successfully created EKS environment: "+id)
+				require.GreaterOrEqual(t, i, 0, "log:\n%s", r.log.String())
+				require.NotContains(t, strings.ToLower(r.log.String()[i:]), "ssh")
+			},
+		},
+		{
+			// create names the cluster after the instance ID, so it accepts a
+			// metadata.name too long to name the IAM roles; get kubeconfig
+			// and delete must build their provider with the cluster name
+			// create used. Mutations: drop WithClusterName from get
+			// kubeconfig or from DeleteInstance -> that command fails with
+			// `eks provider: IAM role name "<53 a>-eks-cluster" is 65
+			// characters; the limit is 64` and delete leaves every resource
+			// of the new environment.
+			name:  "create, get kubeconfig and delete with a 53-character name",
+			setup: useLongEnvName,
+			args: func(r *dispatchRun) []string {
+				return []string{"create", "-f", r.envFile, "-c", r.dir}
+			},
+			check: func(t *testing.T, r *dispatchRun) {
+				id := createdID(t, r.dir)
+				require.NoError(t, r.run("get", "kubeconfig", "-c", r.dir, "-o", r.out, id), "log:\n%s", r.log.String())
+				require.Equal(t, createdEndpoint, readKubeconfig(t, r.out).Clusters[0].Cluster.Server)
+				require.NoError(t, r.run("delete", "-c", r.dir, id, dispatchID), "log:\n%s", r.log.String())
+				require.True(t, r.f.Store.Empty(), "resources left: %v", r.f.Store.ResourceCounts())
+				entries, err := os.ReadDir(r.dir)
+				require.NoError(t, err)
+				require.Empty(t, entries)
 			},
 		},
 		{
@@ -233,7 +309,7 @@ func TestEKSCommandDispatch(t *testing.T) {
 			args: func(r *dispatchRun) []string {
 				return []string{"create", "-p", "-f", r.envFile, "-c", r.dir}
 			},
-			wantErr: "create --provision is not supported for provider eks",
+			wantErr: func(*dispatchRun) string { return "create --provision is not supported for provider eks" },
 			check: func(t *testing.T, r *dispatchRun) {
 				require.Zero(t, r.f.Store.CallCount())
 				entries, err := os.ReadDir(r.dir)
@@ -255,6 +331,22 @@ func TestEKSCommandDispatch(t *testing.T) {
 			},
 		},
 		{
+			// dryrun checks the IAM role names at the length create gives
+			// them: create names the cluster after an 8-character instance
+			// ID, so dryrun names it "<new-id>". Mutation: drop dryrun's
+			// WithClusterName -> `eks provider: IAM role name "<53
+			// a>-eks-cluster" is 65 characters; the limit is 64`.
+			name:  "dryrun with a 53-character name",
+			setup: useLongEnvName,
+			args: func(r *dispatchRun) []string {
+				return []string{"dryrun", "-f", r.envFile}
+			},
+			check: func(t *testing.T, r *dispatchRun) {
+				require.Equal(t, 1, r.f.Store.CallsTo("GetServiceQuota"))
+				require.Contains(t, r.log.String(), "Dry run passed for EKS environment <new-id> in us-west-2\n")
+			},
+		},
+		{
 			// Mutation: drop get kubeconfig's eks branch -> "instance
 			// 1a2b3c4d does not have Kubernetes installed".
 			name: "get kubeconfig",
@@ -272,6 +364,46 @@ func TestEKSCommandDispatch(t *testing.T) {
 			},
 		},
 		{
+			// Mutation: change get kubeconfig's "failed to create EKS
+			// provider" wrapper -> the message differs.
+			name: "get kubeconfig without spec.eks",
+			setup: func(t *testing.T, r *dispatchRun) {
+				editCache(t, r, func(env *v1alpha1.Environment) { env.Spec.EKS = nil })
+			},
+			args: func(r *dispatchRun) []string {
+				return []string{"get", "kubeconfig", "-c", r.dir, "-o", r.out, dispatchID}
+			},
+			wantErr: func(*dispatchRun) string {
+				return "failed to create EKS provider: eks provider: spec.eks is required"
+			},
+			check: func(t *testing.T, r *dispatchRun) {
+				requireUntouched(t, r)
+				require.NoFileExists(t, r.out)
+			},
+		},
+		{
+			// A cache with no status.eks (create failed before recording
+			// any) still builds the provider: the cluster name falls back
+			// to the instance ID. Mutations: read status.eks.clusterName
+			// without the nil check -> panic; change the "failed to write
+			// kubeconfig" wrapper -> the message differs.
+			name: "get kubeconfig without status.eks",
+			setup: func(t *testing.T, r *dispatchRun) {
+				editCache(t, r, func(env *v1alpha1.Environment) { env.Status.EKS = nil })
+			},
+			args: func(r *dispatchRun) []string {
+				return []string{"get", "kubeconfig", "-c", r.dir, "-o", r.out, dispatchID}
+			},
+			wantErr: func(r *dispatchRun) string {
+				return "failed to write kubeconfig: write kubeconfig: " + r.cacheFile() +
+					" records no status.eks.clusterName or status.eks.region"
+			},
+			check: func(t *testing.T, r *dispatchRun) {
+				requireUntouched(t, r)
+				require.NoFileExists(t, r.out)
+			},
+		},
+		{
 			// Mutation: drop DeleteInstance's eks case -> the cache file
 			// goes but every seeded resource stays.
 			name: "delete",
@@ -283,6 +415,40 @@ func TestEKSCommandDispatch(t *testing.T) {
 				_, err := os.Stat(filepath.Join(r.dir, dispatchID+".yaml"))
 				require.ErrorIs(t, err, fs.ErrNotExist)
 			},
+		},
+		{
+			// Mutation: change DeleteInstance's "failed to create EKS
+			// provider" wrapper -> the message differs.
+			name: "delete without spec.eks",
+			setup: func(t *testing.T, r *dispatchRun) {
+				editCache(t, r, func(env *v1alpha1.Environment) { env.Spec.EKS = nil })
+			},
+			args: func(r *dispatchRun) []string {
+				return []string{"delete", "-c", r.dir, dispatchID}
+			},
+			wantErr: func(*dispatchRun) string {
+				return "failed to delete instance 1a2b3c4d: failed to create EKS provider: eks provider: spec.eks is required"
+			},
+			check: requireUntouched,
+		},
+		{
+			// A cache with no status.eks still builds the provider: the
+			// cluster name falls back to the instance ID. Mutations: read
+			// status.eks.clusterName without the nil check -> panic; change
+			// the "failed to delete EKS resources" wrapper -> the message
+			// differs.
+			name: "delete without status.eks",
+			setup: func(t *testing.T, r *dispatchRun) {
+				editCache(t, r, func(env *v1alpha1.Environment) { env.Status.EKS = nil })
+			},
+			args: func(r *dispatchRun) []string {
+				return []string{"delete", "-c", r.dir, dispatchID}
+			},
+			wantErr: func(r *dispatchRun) string {
+				return "failed to delete instance 1a2b3c4d: failed to delete EKS resources: delete eks environment: " +
+					r.cacheFile() + " records no status.eks.region"
+			},
+			check: requireUntouched,
 		},
 		{
 			// Mutation: drop the cleaner options from the cleanup command ->
@@ -321,14 +487,21 @@ func TestEKSCommandDispatch(t *testing.T) {
 
 			log := logger.NewLogger()
 			log.Out = r.log
-			app := NewApp(log, fakeOptions(f)...)
-			var err error
-			r.stdout = captureStdout(t, func() {
-				err = app.Run(context.Background(), append([]string{"holodeck"}, tt.args(r)...))
-			})
+			r.run = func(args ...string) error {
+				app := NewApp(log, fakeOptions(f)...)
+				var err error
+				r.stdout = captureStdout(t, func() {
+					err = app.Run(context.Background(), append([]string{"holodeck"}, args...))
+				})
+				return err
+			}
+			if tt.setup != nil {
+				tt.setup(t, r)
+			}
+			err := r.run(tt.args(r)...)
 
-			if tt.wantErr != "" {
-				require.EqualError(t, err, tt.wantErr)
+			if tt.wantErr != nil {
+				require.EqualError(t, err, tt.wantErr(r))
 			} else {
 				require.NoError(t, err, "log:\n%s\nstdout:\n%s", r.log.String(), r.stdout)
 			}
