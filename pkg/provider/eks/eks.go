@@ -40,6 +40,7 @@ import (
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
+	"github.com/NVIDIA/holodeck/pkg/provider"
 	"github.com/NVIDIA/holodeck/pkg/provider/envcache"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 )
@@ -103,6 +104,8 @@ type Provider struct {
 	clientsOnce sync.Once
 	clientsErr  error
 }
+
+var _ provider.Provider = (*Provider)(nil)
 
 // Option configures a Provider.
 type Option func(*Provider)
