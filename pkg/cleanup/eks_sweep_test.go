@@ -268,6 +268,150 @@ func addNodegroup(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus, name, nod
 	f.Store.SeedEKSTransitions(1, 1)
 }
 
+// TestDeleteVPCResourcesTeardownErrorPaths covers, through DeleteVPCResources
+// on a VPC with an eks environment and its workloads, the teardown calls that
+// the Task 4 tests in eks_test.go do not fail: the ELBv2 describe and delete,
+// the two deleted-waiters, and the subnet, security group and VPC steps. A
+// failure is returned with the step's error and what the step did not delete
+// is kept. The ELBv2 and subnet deletes only log their error, so the leak
+// check is what names what they left. Waiter rows let the earlier calls of
+// the same method through with nil entries: DescribeNodegroup is called by
+// discovery and before the delete, DescribeCluster by discovery and before
+// the node groups.
+// Mutations: return nil on a failed waiter (node group or cluster) -> that
+// row RED; skip the load balancer leak check -> the DeleteLoadBalancer row
+// RED; skip the subnet leak check -> the DeleteSubnet row RED; return nil
+// after the last DeleteVpc attempt -> the DeleteVpc row RED.
+func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
+	t.Parallel()
+	const denied = ": api error AccessDeniedException: denied"
+	tests := []struct {
+		name string
+		fail func(f *awsfake.Fake)
+		want func(s v1alpha1.EKSStatus, w workload, f *awsfake.Fake) string
+		// check asserts what the failed step kept.
+		check func(t *testing.T, s v1alpha1.EKSStatus, w workload, f *awsfake.Fake, before map[string]int)
+	}{
+		{
+			name: "describe load balancers",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeLoadBalancers", accessDenied()) },
+			want: func(v1alpha1.EKSStatus, workload, *awsfake.Fake) string {
+				return "teardown eks cluster ci1-abc: delete load balancers: failed to describe load balancers" + denied
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, before map[string]int) {
+				assert.Equal(t, before, f.Store.ResourceCounts())
+			},
+		},
+		{
+			name: "delete load balancer",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteLoadBalancer", accessDenied()) },
+			want: func(_ v1alpha1.EKSStatus, w workload, _ *awsfake.Fake) string {
+				return "leak check failed: load balancer " + w.nlbARN + " still exists"
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, w workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Contains(t, f.Store.LoadBalancers, w.nlbARN)
+			},
+		},
+		{
+			name: "wait for node group deletion",
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DescribeNodegroup", nil)
+				f.Store.FailNext("DescribeNodegroup", nil)
+				f.Store.FailNext("DescribeNodegroup", accessDenied())
+			},
+			want: func(v1alpha1.EKSStatus, workload, *awsfake.Fake) string {
+				return "teardown eks cluster ci1-abc: wait for node group ng deletion" + denied
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Contains(t, f.Store.Nodegroups, testCluster+"/ng")
+				assert.Contains(t, f.Store.Clusters, testCluster)
+				assert.Zero(t, f.Store.CallsTo("DeleteCluster"), "DeleteCluster")
+			},
+		},
+		{
+			name: "wait for cluster deletion",
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DescribeCluster", nil)
+				f.Store.FailNext("DescribeCluster", nil)
+				f.Store.FailNext("DescribeCluster", accessDenied())
+			},
+			want: func(v1alpha1.EKSStatus, workload, *awsfake.Fake) string {
+				return "teardown eks cluster ci1-abc: wait for cluster deletion" + denied
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Contains(t, f.Store.Clusters, testCluster)
+				assert.Len(t, f.Store.Roles, 2)
+			},
+		},
+		{
+			name: "describe subnets",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeSubnets", accessDenied()) },
+			want: func(s v1alpha1.EKSStatus, _ workload, _ *awsfake.Fake) string {
+				return "teardown eks vpc " + s.VpcID + ": delete subnets: failed to describe subnets" + denied
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Equal(t, counts(map[string]int{"vpcs": 1, "subnets": 2}), f.Store.ResourceCounts())
+			},
+		},
+		{
+			name: "delete subnet",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteSubnet", accessDenied()) },
+			want: func(_ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake) string {
+				// The one subnet left, whichever the fake listed first.
+				var left string
+				for id := range f.Store.Subnets {
+					left = id
+				}
+				return "leak check failed: subnet " + left + " still exists"
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Equal(t, counts(map[string]int{"subnets": 1}), f.Store.ResourceCounts())
+			},
+		},
+		{
+			name: "describe security groups",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeSecurityGroups", accessDenied()) },
+			want: func(s v1alpha1.EKSStatus, _ workload, _ *awsfake.Fake) string {
+				return "teardown eks vpc " + s.VpcID + ": delete security groups: failed to describe security groups" + denied
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Equal(t, counts(map[string]int{"vpcs": 1}), f.Store.ResourceCounts())
+			},
+		},
+		{
+			name: "delete vpc",
+			fail: func(f *awsfake.Fake) {
+				for range 3 {
+					f.Store.FailNext("DeleteVpc", accessDenied())
+				}
+			},
+			want: func(s v1alpha1.EKSStatus, _ workload, _ *awsfake.Fake) string {
+				return "teardown eks vpc " + s.VpcID + ": delete vpc: failed to delete VPC " + s.VpcID + " after 3 attempts"
+			},
+			check: func(t *testing.T, _ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake, _ map[string]int) {
+				assert.Equal(t, counts(map[string]int{"vpcs": 1}), f.Store.ResourceCounts())
+				assert.Equal(t, 3, f.Store.CallsTo("DeleteVpc"))
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			before := f.Store.ResourceCounts()
+			tc.fail(f)
+
+			err := newTestCleaner(t, f).DeleteVPCResources(t.Context(), s.VpcID)
+
+			require.EqualError(t, err, "find and tear down eks clusters in "+s.VpcID+": "+tc.want(s, w, f))
+			tc.check(t, s, w, f, before)
+			assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+		})
+	}
+}
+
 // TestTeardownEKSClustersInVPCScope: only the clusters in the given VPC are
 // torn down, a VPC without a cluster is left to the legacy steps, and a
 // cluster that is gone by the time it is described (deleted during the sweep)
@@ -328,20 +472,31 @@ func TestTeardownEKSClustersInVPCScope(t *testing.T) {
 }
 
 // TestTeardownEKSClustersInVPCDeletesEveryNodeRole: a cluster whose node
-// groups use two different /holodeck/ node roles loses both.
-// Mutation: delete only the first node role found (gpu's, node groups are
-// taken in name order) -> ci1-abc-eks-node remains -> RED.
+// groups use two different /holodeck/ node roles loses both, and each role
+// is torn down once although a second node group shares the gpu node role
+// and a third runs under the cluster role. A role delete lists its policies
+// first and stops there when the role is gone, so a second teardown of a
+// role shows as a fourth ListAttachedRolePolicies, not as a DeleteRole.
+// Mutations: delete only the first node role found (gpu's, node groups are
+// taken in name order) -> ci1-abc-eks-node remains -> RED; keep a node role
+// that is already in the list -> ListAttachedRolePolicies 4 -> RED; keep a
+// node role that is the cluster role -> ListAttachedRolePolicies 4 -> RED.
 func TestTeardownEKSClustersInVPCDeletesEveryNodeRole(t *testing.T) {
 	t.Parallel()
 	f := awsfake.New()
 	s := f.SeedEKSEnvironment(testRegion, testCluster)
-	addNodegroup(t, f, s, "gpu", seedRole(t, f, time.Now(), testRole{name: "ci1-abc-eks-gpu-node", path: "/holodeck/"}))
+	gpuRole := seedRole(t, f, time.Now(), testRole{name: "ci1-abc-eks-gpu-node", path: "/holodeck/"})
+	addNodegroup(t, f, s, "gpu", gpuRole)
+	addNodegroup(t, f, s, "gpu2", gpuRole)
+	addNodegroup(t, f, s, "odd", aws.ToString(f.Store.Clusters[testCluster].RoleArn))
 
 	found, err := newTestCleaner(t, f).TeardownEKSClustersInVPC(t.Context(), s.VpcID)
 
 	require.NoError(t, err)
 	assert.True(t, found)
 	require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+	assert.Equal(t, 3, f.Store.CallsTo("ListAttachedRolePolicies"), "ListAttachedRolePolicies")
+	assert.Equal(t, 3, f.Store.CallsTo("DeleteRole"), "DeleteRole")
 }
 
 // TestTeardownNeverDeletesNonHolodeckRoles: a cluster or node role whose ARN
