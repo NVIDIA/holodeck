@@ -109,11 +109,12 @@ sudo mv ./bin/holodeck /usr/local/bin/holodeck
 ## E2E Testing
 
 Holodeck's end-to-end tests are Ginkgo specs tagged with `Label()`
-annotations. Most drive `pkg/provider/aws` against a stateful in-memory AWS
-fake (`internal/aws/awsfake`, credential-free); the rest drive it against
-real AWS infrastructure. CI selects specs with boolean label-filter
-expressions across three tiers — nothing runs in a scheduled or gated tier
-unless its label appears in that tier's filter or matrix.
+annotations. Most drive `pkg/provider/aws` or `pkg/provider/eks` against a
+stateful in-memory AWS fake (`internal/aws/awsfake`, credential-free); the
+rest drive them against real AWS infrastructure. CI selects specs with boolean
+label-filter expressions across three tiers, plus the label-gated real-EKS
+tier: nothing runs in a scheduled or gated tier unless its label appears in
+that tier's filter or matrix.
 
 ### E2E Test Structure
 
@@ -169,6 +170,34 @@ cron or manual `workflow_dispatch`:
   `e2e-arm64`, or `integration-test` fails. Does not cover `e2e-dispatch`
   failures.
 
+**Real-EKS tier**: `.github/workflows/e2e-eks.yaml`, called from `ci.yaml` on
+the same pushes as the PR tier, and run on its own by a Monday 07:00 UTC cron
+and by `workflow_dispatch` (input `variant`: `cpu` or `gpu`). It creates paid
+EKS clusters in the CI account, so nothing runs until the repository variable
+`HOLODECK_REAL_EKS` is `enabled`, which is set only after
+`docs/iam/holodeck-eks-ci-policy.json` is applied to the CI principal. Then:
+
+- on a push to `pull-request/<N>`, `scripts/real-eks-gate.sh` runs the job
+  only when PR `<N>` carries the `real-eks` label; a push to `main` or
+  `release-*` never runs it;
+- a labelled PR runs the CPU variant, `--label-filter='real-eks && !eks-gpu'`;
+  the cron runs the GPU variant, `--label-filter='real-eks && eks-gpu'`; a
+  dispatch runs the variant it names;
+- one run at a time (concurrency group `holodeck-real-eks`), never cancelled,
+  because cancelling a create leaks the cluster, its VPC and its IAM roles;
+  the job allows 175 minutes;
+- the job checks `aws --version` on the runner first: the kubeconfig
+  authenticates with `aws eks get-token`.
+
+The specs are in `tests/eks_real_test.go`, with the fixtures
+`tests/data/test_eks.yml` and `tests/data/test_eks_gpu.yml` (both in
+`us-west-1`). Each creates an environment, checks its node with `kubectl` (the
+GPU entry also runs `nvidia-smi` in a pod), deletes it, and runs the leak check
+with a cleaner of its own. They skip unless both `HOLODECK_REAL_EKS=1` and
+`AWS_ACCESS_KEY_ID` are set in the test's environment, so AWS credentials alone
+never start a paid run; the workflow sets `HOLODECK_REAL_EKS=1` for its test
+step. `scripts/real-eks-gate_test.sh` runs in the golang check job.
+
 ### The Mock Suite
 
 `tests/e2e_mock_test.go` drives the real `pkg/provider/aws` `Create` /
@@ -178,6 +207,13 @@ Every spec carries `Label("mock")` and needs no `AWS_*` credentials or
 `E2E_SSH_KEY`. Coverage includes topology provisioning and teardown across
 single-node and cluster configurations, rollback on injected API failures,
 partial-cluster cleanup, and delete idempotency.
+
+`tests/eksmock` is the mock suite of the eks provider, in a package of its own.
+It drives `pkg/provider/eks` `Create`, `WriteKubeconfig` and `Delete`, with the
+real `pkg/cleanup` teardown underneath, against `awsfake` and a fake
+Kubernetes API for the device plugin. Its specs carry `Label("mock", "eks")`,
+so the same `mock` filter selects them, and every test in the package runs
+isolated from real AWS (`tests/eksmock/aws_isolation_test.go`).
 
 Run it locally:
 
@@ -233,6 +269,11 @@ labels. `requireRealAWSEnv()` (`tests/e2e_test.go`) gates those specs on
 credential-free, selected by the `e2e-mock` job in both `e2e-smoke.yaml`
 and `e2e.yaml`.
 
+**EKS labels**: `eks` marks the eks mock suite, next to `mock`
+(`tests/eksmock/eks_mock_test.go`). `real-eks` marks the paid specs in
+`tests/eks_real_test.go`; they carry no `real-aws` label, so the real-AWS
+filters never select them. `eks-gpu` marks their GPU entry only.
+
 ### How to Add New Tests
 
 1. **Single-node real-AWS test** — add an `Entry(...)` to the
@@ -242,6 +283,9 @@ and `e2e.yaml`.
 1. **Mock test** — add a spec to `tests/e2e_mock_test.go`, driving
    `pkg/provider/aws` against `internal/aws/awsfake` (see the
    `newMockProvider` helper).
+1. **EKS mock test**: add a spec to `tests/eksmock/eks_mock_test.go`,
+   driving `pkg/provider/eks` against `internal/aws/awsfake` (see the
+   `newProvider` helper).
 1. Create the corresponding fixture file under `tests/data/`.
 1. Every real-AWS `Entry` needs `Label("real-aws", <topic labels...>)` as
    its last argument. The topic labels determine which CI tiers pick it
@@ -295,6 +339,17 @@ make -f tests/Makefile test GINKGO_ARGS="--label-filter='rpm-rocky'"
 `tests/run_cluster_e2e.sh` still works for cluster labels (`minimal`,
 `ha`, `dedicated`, `gpu`, `multinode`, `cluster`); it exports
 `E2E_SSH_KEY` itself, so `requireRealAWSEnv()` passes.
+
+Real-EKS tests create paid EKS clusters and need the explicit opt-in plus
+`AWS_ACCESS_KEY_ID` in the environment (an SSO profile alone leaves them
+skipped):
+
+```bash
+export AWS_ACCESS_KEY_ID=<your-key-id>
+export AWS_SECRET_ACCESS_KEY=<your-secret>
+HOLODECK_REAL_EKS=1 make -f tests/Makefile test \
+  GINKGO_ARGS="--label-filter='real-eks && !eks-gpu' --timeout=160m"
+```
 
 > **Important:** Always validate E2E tests locally before pushing. CI E2E
 > runs provision real GPU instances on AWS, and unnecessary runs are expensive.
