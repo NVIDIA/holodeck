@@ -72,7 +72,7 @@ func (k *killPoint) at(method string) error {
 	}
 	data, err := os.ReadFile(k.cache)
 	if err == nil {
-		err = os.WriteFile(k.snapshot, data, 0o600)
+		err = os.WriteFile(k.snapshot, data, 0o600) //nolint:gosec // G703: a path under t.TempDir()
 	}
 	k.copyErr = err
 	close(k.fired)
@@ -247,22 +247,22 @@ func TestCreateKilledAfterACreateCallLeavesACacheDeleteFinishes(t *testing.T) {
 			k.cache = cache
 
 			createErr := make(chan error, 1)
-			go func() { createErr <- p.Create() }()
+			created := make(chan struct{})
+			go func() {
+				defer close(created)
+				createErr <- p.Create()
+			}()
 			// A failed require must not leave the create blocked while
 			// t.TempDir is removed: let it go and wait for it first.
 			var once sync.Once
 			release := func() { once.Do(func() { close(k.release) }) }
-			var finished bool
 			t.Cleanup(func() {
 				release()
-				if !finished {
-					<-createErr
-				}
+				<-created
 			})
 			select {
 			case <-k.fired:
 			case err := <-createErr:
-				finished = true
 				t.Fatalf("create returned before the kill point: %v", err)
 			}
 			require.NoError(t, k.copyErr)
@@ -279,9 +279,7 @@ func TestCreateKilledAfterACreateCallLeavesACacheDeleteFinishes(t *testing.T) {
 			require.Equal(t, live, recordedIDs(snapshot.Status.EKS))
 
 			release()
-			err = <-createErr
-			finished = true
-			require.EqualError(t, err, prefix+tc.wantErr(live))
+			require.EqualError(t, <-createErr, prefix+tc.wantErr(live))
 		})
 	}
 }
