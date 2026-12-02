@@ -125,13 +125,17 @@ instances() {
 	done
 }
 
-# clusters <name>...: eks list-clusters text output, one name per line.
+# clusters <name>...: eks list-clusters text output, which the aws CLI prints
+# as one tab-separated line, like describe-vpcs (or empty).
 clusters() {
-	: >"$FIX/clusters"
-	while [[ $# -gt 0 ]]; do
-		printf '%s\n' "$1" >>"$FIX/clusters"
-		shift
-	done
+	if [[ $# -eq 0 ]]; then
+		: >"$FIX/clusters"
+	else
+		(
+			IFS=$'\t'
+			printf '%s\n' "$*"
+		) >"$FIX/clusters"
+	fi
 }
 
 # cluster <name> <vpc> <created-at>: eks describe-cluster text output.
@@ -402,6 +406,46 @@ clusters ci1-a
 cluster ci1-a vpc-0c3 None
 run_default
 check eks_unparseable_created_at 4 "" "select-stale-vpcs: cannot parse createdAt 'None' of eks cluster ci1-a"
+
+# Two clusters, listed on one line. DC_B is the describe-cluster call for
+# ci1-b, the second one listed.
+DC_B="eks describe-cluster --region us-west-2 --name ci1-b --query [cluster.resourcesVpcConfig.vpcId,cluster.createdAt] --output text"
+
+# Two clusters created 1h ago, one in each of two VPCs without instances, as
+# two creates within 6h before either has nodes: both VPCs are kept, the
+# first one too.
+new_fixtures
+vpcs vpc-0c3 vpc-0d4
+instances vpc-0c3
+instances vpc-0d4
+clusters ci1-a ci1-b
+cluster ci1-a vpc-0c3 "$T_1H"
+cluster ci1-b vpc-0d4 "$T_1H"
+run_default
+check eks_two_young_clusters_first_vpc_skipped 0 "" "skip vpc-0c3: eks cluster ci1-a created $T_1H, younger than 6h"
+check eks_two_young_clusters_second_vpc_skipped 0 "" "skip vpc-0d4: eks cluster ci1-b created $T_1H, younger than 6h"
+
+# A young cluster listed after an old one in the same VPC keeps the VPC.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a ci1-b
+cluster ci1-a vpc-0c3 "$T_7H"
+cluster ci1-b vpc-0c3 "$T_1H"
+run_default
+check eks_young_after_old_same_vpc_skipped 0 "" "skip vpc-0c3: eks cluster ci1-b created $T_1H, younger than 6h" "$DC_B"
+
+# A young cluster listed after an old one in another VPC keeps its own VPC;
+# the old one's VPC is selected.
+new_fixtures
+vpcs vpc-0c3 vpc-0d4
+instances vpc-0c3
+instances vpc-0d4
+clusters ci1-a ci1-b
+cluster ci1-a vpc-0c3 "$T_7H"
+cluster ci1-b vpc-0d4 "$T_1H"
+run_default
+check eks_young_after_old_other_vpc_skipped 0 "vpc-0c3" "skip vpc-0d4: eks cluster ci1-b created $T_1H, younger than 6h" "$DC_B"
 
 echo "passed=$pass failed=$fail"
 if [[ $fail -ne 0 ]]; then
