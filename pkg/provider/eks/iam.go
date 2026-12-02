@@ -51,7 +51,8 @@ func assumeRolePolicy(service string) string {
 // with the worker node, CNI and ECR read-only policies. Both live under
 // RolePath and carry the standard tags plus TagCluster and TagRegion, so the
 // periodic sweep can match an orphan to its cluster. A role name goes into
-// st as soon as CreateRole returns.
+// st, and st into the cache file (checkpoint), as soon as CreateRole
+// returns.
 func (p *Provider) createRoles(ctx context.Context, st *v1alpha1.EKSStatus) error {
 	roles := []eksRole{
 		{
@@ -74,16 +75,16 @@ func (p *Provider) createRoles(ctx context.Context, st *v1alpha1.EKSStatus) erro
 		},
 	}
 	for _, r := range roles {
-		if err := p.createRole(ctx, r); err != nil {
+		if err := p.createRole(ctx, st, r); err != nil {
 			return fmt.Errorf("create iam roles: %w", err)
 		}
 	}
 	return nil
 }
 
-// createRole creates r, records its name and keeps its ARN, then attaches
-// its policies.
-func (p *Provider) createRole(ctx context.Context, r eksRole) error {
+// createRole creates r, records its name in st, writes st to the cache file
+// and keeps the role's ARN, then attaches its policies.
+func (p *Provider) createRole(ctx context.Context, st *v1alpha1.EKSStatus, r eksRole) error {
 	out, err := p.iam.CreateRole(ctx, &iam.CreateRoleInput{
 		RoleName:                 aws.String(r.name),
 		Path:                     aws.String(RolePath),
@@ -95,6 +96,9 @@ func (p *Provider) createRole(ctx context.Context, r eksRole) error {
 	}
 	*r.recorded = r.name
 	*r.arn = aws.ToString(out.Role.Arn)
+	if err := p.checkpoint(st, "iam role "+r.name); err != nil {
+		return err
+	}
 	p.log.Info("Created IAM role %s", r.name)
 
 	for _, arn := range r.policies {

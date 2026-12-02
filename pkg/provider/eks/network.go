@@ -114,8 +114,8 @@ func (e *tooFewZonesError) Error() string {
 
 // createNetwork creates the VPC with DNS support and hostnames on, an
 // attached internet gateway, a route table whose default route goes to it,
-// and then the subnets in zones (createSubnets). Each ID goes into st as
-// soon as its create call returns.
+// and then the subnets in zones (createSubnets). Each ID goes into st, and
+// st into the cache file (checkpoint), as soon as its create call returns.
 func (p *Provider) createNetwork(ctx context.Context, st *v1alpha1.EKSStatus, zones []string) error {
 	vpc, err := p.ec2.CreateVpc(ctx, &ec2.CreateVpcInput{
 		CidrBlock:         aws.String(vpcCIDR),
@@ -125,6 +125,9 @@ func (p *Provider) createNetwork(ctx context.Context, st *v1alpha1.EKSStatus, zo
 		return fmt.Errorf("create network: create vpc: %w", err)
 	}
 	st.VpcID = aws.ToString(vpc.Vpc.VpcId)
+	if err := p.checkpoint(st, "vpc "+st.VpcID); err != nil {
+		return fmt.Errorf("create network: %w", err)
+	}
 	p.log.Info("Created VPC %s", st.VpcID)
 
 	if _, err := p.ec2.ModifyVpcAttribute(ctx, &ec2.ModifyVpcAttributeInput{
@@ -147,6 +150,9 @@ func (p *Provider) createNetwork(ctx context.Context, st *v1alpha1.EKSStatus, zo
 		return fmt.Errorf("create network: create internet gateway: %w", err)
 	}
 	st.InternetGatewayID = aws.ToString(igw.InternetGateway.InternetGatewayId)
+	if err := p.checkpoint(st, "internet gateway "+st.InternetGatewayID); err != nil {
+		return fmt.Errorf("create network: %w", err)
+	}
 	if _, err := p.ec2.AttachInternetGateway(ctx, &ec2.AttachInternetGatewayInput{
 		InternetGatewayId: aws.String(st.InternetGatewayID),
 		VpcId:             aws.String(st.VpcID),
@@ -162,6 +168,9 @@ func (p *Provider) createNetwork(ctx context.Context, st *v1alpha1.EKSStatus, zo
 		return fmt.Errorf("create network: create route table: %w", err)
 	}
 	st.RouteTableID = aws.ToString(rt.RouteTable.RouteTableId)
+	if err := p.checkpoint(st, "route table "+st.RouteTableID); err != nil {
+		return fmt.Errorf("create network: %w", err)
+	}
 	if _, err := p.ec2.CreateRoute(ctx, &ec2.CreateRouteInput{
 		RouteTableId:         aws.String(st.RouteTableID),
 		DestinationCidrBlock: aws.String(defaultRouteCIDR),
@@ -175,8 +184,8 @@ func (p *Provider) createNetwork(ctx context.Context, st *v1alpha1.EKSStatus, zo
 
 // createSubnets creates one public subnet per zone in st.VpcID (zone i gets
 // 10.0.<32*i>.0/19), turns MapPublicIpOnLaunch on and associates it with
-// st.RouteTableID. Each subnet ID is appended to st.SubnetIDs as soon as
-// CreateSubnet returns.
+// st.RouteTableID. Each subnet ID is appended to st.SubnetIDs, and st
+// written to the cache file (checkpoint), as soon as CreateSubnet returns.
 func (p *Provider) createSubnets(ctx context.Context, st *v1alpha1.EKSStatus, zones []string) error {
 	for i, zone := range zones {
 		cidr := fmt.Sprintf("10.0.%d.0/19", 32*i)
@@ -191,6 +200,9 @@ func (p *Provider) createSubnets(ctx context.Context, st *v1alpha1.EKSStatus, zo
 		}
 		id := aws.ToString(sn.Subnet.SubnetId)
 		st.SubnetIDs = append(st.SubnetIDs, id)
+		if err := p.checkpoint(st, "subnet "+id); err != nil {
+			return fmt.Errorf("create network: %w", err)
+		}
 		p.log.Info("Created subnet %s (%s) in %s", id, cidr, zone)
 
 		if _, err := p.ec2.ModifySubnetAttribute(ctx, &ec2.ModifySubnetAttributeInput{

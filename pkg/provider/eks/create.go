@@ -33,8 +33,8 @@ import (
 // NVIDIA AMI and spec.eks.devicePlugin.install is not false, it installs
 // the NVIDIA device plugin and waits for it to be ready; with
 // WithKubeconfigPath it writes the kubeconfig. Then it marks the cache
-// Available. The cache records every ID after each step; on a failure
-// everything it records is torn down (runSteps).
+// Available. The cache records every ID as soon as its create call returns
+// (checkpoint); on a failure everything it records is torn down (runSteps).
 func (p *Provider) Create() error {
 	ctx := context.Background()
 	if err := p.ensureClients(ctx); err != nil {

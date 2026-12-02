@@ -29,19 +29,19 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/provider/envcache"
 )
 
-// step is one stage of a create. run records in st every ID it creates as
-// soon as the create call returns.
+// step is one stage of a create. run records in st every ID it creates and
+// writes st to the cache file (checkpoint) as soon as the create call
+// returns.
 type step struct {
 	name string
 	run  func(ctx context.Context, st *v1alpha1.EKSStatus) error
 }
 
 // runSteps runs steps in order and writes st to the cache file after each
-// one, so a later delete finds what the finished steps created. When a step,
-// or the cache write after it, fails, it tears down everything st records
-// and returns "create eks environment <cluster>: <cause>". The cache then
-// says Terminated, or Degraded when the rollback fails too; that error is
-// joined as "rollback: <err>", and the cache still names what is left.
+// one too. When a step, or a cache write, fails, it tears down everything st
+// records and returns "create eks environment <cluster>: <cause>". The cache
+// then says Terminated, or Degraded when the rollback fails too; that error
+// is joined as "rollback: <err>", and the cache still names what is left.
 func (p *Provider) runSteps(ctx context.Context, st *v1alpha1.EKSStatus, steps ...step) error {
 	for _, s := range steps {
 		p.log.Info("Creating %s for EKS cluster %s", s.name, p.clusterName)
@@ -97,6 +97,19 @@ func (p *Provider) teardown(ctx context.Context, st *v1alpha1.EKSStatus) error {
 		return fmt.Errorf("build cleaner: %w", err)
 	}
 	return c.TeardownEKS(ctx, st)
+}
+
+// checkpoint writes st to the cache file, Progressing, right after a create
+// call has recorded in st what it created, which created names as
+// "<kind> <id>". A create killed before its step ends (a cancelled CI job,
+// Ctrl-C) runs no rollback, and Delete then finds by this cache everything
+// created so far. It returns "write cache after creating <created>: <err>".
+func (p *Provider) checkpoint(st *v1alpha1.EKSStatus, created string) error {
+	if err := p.writeCache(st, envcache.Conditions(v1alpha1.ConditionProgressing,
+		"v1alpha1.Creating", created+" created")); err != nil {
+		return fmt.Errorf("write cache after creating %s: %w", created, err)
+	}
+	return nil
 }
 
 // writeCache writes the environment with st as status.eks and conditions to

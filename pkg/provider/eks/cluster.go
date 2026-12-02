@@ -45,10 +45,11 @@ const (
 // until it is ACTIVE. The API endpoint is public, allowed only to the
 // caller's IP and spec.eks.endpointAccessCidrs, and private, so the nodes
 // reach it inside the VPC. When EKS refuses a zone, the subnets move once to
-// the zones it names. The cluster name and ARN go into st as soon as
-// CreateCluster returns, so a rollback never deletes a cluster of that name
-// that this create did not make; the endpoint and the resolved Kubernetes
-// version go in once it is ACTIVE.
+// the zones it names. The cluster name and ARN go into st, and st into the
+// cache file (checkpoint), as soon as CreateCluster returns, before the wait
+// for ACTIVE; recording them only then means a rollback never deletes a
+// cluster of that name that this create did not make. The endpoint and the
+// resolved Kubernetes version go in once it is ACTIVE.
 func (p *Provider) createCluster(ctx context.Context, st *v1alpha1.EKSStatus) error {
 	if err := p.createActiveCluster(ctx, st); err != nil {
 		return fmt.Errorf("create cluster: %w", err)
@@ -81,6 +82,9 @@ func (p *Provider) createActiveCluster(ctx context.Context, st *v1alpha1.EKSStat
 	}
 	st.ClusterName = p.clusterName
 	st.ClusterARN = aws.ToString(out.Cluster.Arn)
+	if err := p.checkpoint(st, "cluster "+p.clusterName); err != nil {
+		return err
+	}
 	p.log.Info("Created EKS cluster %s; waiting for it to be active", p.clusterName)
 
 	active, err := awseks.NewClusterActiveWaiter(p.eks, func(o *awseks.ClusterActiveWaiterOptions) {

@@ -33,15 +33,19 @@ import (
 
 // createNodegroups creates every node group in parallel, with the AMI type
 // amiTypes holds for it, and waits until each is ACTIVE. A node group's name
-// goes into st.NodeGroups, kept sorted, as soon as its CreateNodegroup
-// returns. The first failure cancels the other waits.
+// goes into st.NodeGroups, kept sorted, and st into the cache file
+// (checkpoint), as soon as its CreateNodegroup returns. The first failure
+// cancels the other waits.
 func (p *Provider) createNodegroups(ctx context.Context, st *v1alpha1.EKSStatus, amiTypes map[string]ekstypes.AMITypes) error {
+	// mu guards st, which the cache write reads, against the other
+	// goroutines' records.
 	var mu sync.Mutex
-	record := func(name string) {
+	record := func(name string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		st.NodeGroups = append(st.NodeGroups, name)
 		slices.Sort(st.NodeGroups)
+		return p.checkpoint(st, "node group "+name)
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -54,7 +58,9 @@ func (p *Provider) createNodegroups(ctx context.Context, st *v1alpha1.EKSStatus,
 			}); err != nil {
 				return fmt.Errorf("create node group %s: %w", ng.Name, err)
 			}
-			record(ng.Name)
+			if err := record(ng.Name); err != nil {
+				return err
+			}
 			p.log.Info("Created EKS node group %s; waiting for it to be active", ng.Name)
 
 			if err := awseks.NewNodegroupActiveWaiter(p.eks, func(o *awseks.NodegroupActiveWaiterOptions) {
