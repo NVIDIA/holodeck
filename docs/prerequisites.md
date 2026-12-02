@@ -70,6 +70,36 @@ When the SSO session has expired or was never started, the command fails
 at its first AWS call and prints the `aws sso login --profile <name>`
 command to run before you retry.
 
+### EKS Provider
+
+To use the EKS provider (`provider: eks`), you need:
+
+1. AWS credentials, found the same way as for the AWS provider (SSO
+   included).
+1. IAM permissions for every EKS, IAM, EC2, Elastic Load Balancing and Service
+   Quotas call Holodeck makes. The policy
+   [`docs/iam/holodeck-eks-ci-policy.json`](iam/holodeck-eks-ci-policy.json)
+   lists them; the [EKS guide](guides/eks.md#iam-policy-for-ci) explains its
+   conditions and how to apply it.
+1. The `aws` CLI and `kubectl` on every machine that uses the kubeconfig. The
+   kubeconfig authenticates with `aws eks get-token`, so `kubectl` runs the
+   `aws` CLI with credentials for the identity that created the cluster (any
+   other identity needs an EKS access entry, which Holodeck does not create).
+   Holodeck itself does not run the `aws` CLI for eks.
+1. For GPU node groups, room in the region's vCPU quota for the instance
+   family: `L-DB2E81BA` (Running On-Demand G and VT instances) for `g` types,
+   `L-417A185B` (Running On-Demand P instances) for `p` types. It can be 0 in
+   an account; `holodeck dryrun` reports it before anything is created.
+
+When `AWS_PROFILE` is set while `create -k` or `get kubeconfig` writes the
+kubeconfig, the kubeconfig passes it to `aws eks get-token`. `list`, `status`
+and `describe` read the cache only and need no credentials; `create`, `dryrun`,
+`get kubeconfig` and `delete` do.
+
+`holodeck cleanup` and the GitHub Action's cleanup mode list the region's EKS
+clusters (`eks:ListClusters`) and describe each one (`eks:DescribeCluster`)
+for every VPC they clean up, with or without an EKS cluster in it.
+
 ### SSH Provider
 
 To use the SSH provider, you need:
@@ -117,6 +147,8 @@ spec:
 - **IP Detection Services**: Access to public IP detection services
   (ipify.org, ifconfig.me, icanhazip.com, ident.me)
 - **Security Group Rules**: Automatically configured for your detected public IP
+- **EKS API Endpoint**: Reachable from your detected public IP (`/32`) and the
+  CIDRs in `spec.eks.endpointAccessCidrs` only
 - **VPC Configuration**: Automatically configured if using AWS provider
 
 ## GPU & Driver Requirements

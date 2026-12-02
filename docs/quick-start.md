@@ -17,6 +17,8 @@ sudo mv ./bin/holodeck /usr/local/bin/holodeck
 - Go 1.20+
 - (For AWS) Valid AWS credentials in your environment
 - (For SSH) Reachable host and valid SSH key
+- (For EKS) Valid AWS credentials with the EKS permissions, plus the `aws` CLI
+  and `kubectl` to use the cluster
 
 See [Prerequisites](prerequisites.md) for full details.
 
@@ -71,6 +73,43 @@ holodeck status <instance-id>
 ```bash
 holodeck delete <instance-id>
 ```
+
+## Your First EKS Environment
+
+With `provider: eks`, Holodeck creates an Amazon EKS cluster with managed node
+groups instead of EC2 instances. Start from
+[`examples/eks_cpu.yaml`](../examples/eks_cpu.yaml), one node group of two
+`t3.medium` nodes in `us-west-2`.
+
+1. Check the zones, instance types and quotas without creating anything:
+
+```bash
+holodeck dryrun -f examples/eks_cpu.yaml
+```
+
+1. Create the cluster and write its kubeconfig. This takes about 15 minutes
+   and prints the instance ID:
+
+```bash
+holodeck create -f examples/eks_cpu.yaml -k ./kubeconfig
+```
+
+1. Use the cluster. `kubectl` runs `aws eks get-token`, so it needs the `aws`
+   CLI and the AWS credentials you created the cluster with:
+
+```bash
+kubectl --kubeconfig ./kubeconfig get nodes
+```
+
+1. When done, delete the cluster, its node groups, IAM roles and VPC:
+
+```bash
+holodeck delete <instance-id>
+```
+
+EKS nodes take no SSH, so `holodeck ssh` and `holodeck scp` do not apply. See
+the [EKS Guide](guides/eks.md) for GPU node groups and the NVIDIA device
+plugin.
 
 ## Next Steps
 

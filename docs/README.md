@@ -26,6 +26,10 @@ get started, use, and contribute to Holodeck.
     at specific provisioning phases.
 - [Multi-Node Clusters](guides/multinode-clusters.md): Deploy Kubernetes
     clusters with HA support.
+- [EKS Environments](guides/eks.md): Amazon EKS clusters with managed CPU or
+    GPU node groups, and the IAM policy for CI.
+- [GitHub Action](guides/github-action.md): Create AWS or EKS environments
+    from a workflow, and the periodic VPC cleanup.
 - [RPM Distributions](guides/rpm-distributions.md): Rocky Linux 9 and
     Amazon Linux 2023 support.
 - [IP Detection](guides/ip-detection.md): Automatic public IP detection

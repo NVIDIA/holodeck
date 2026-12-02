@@ -13,6 +13,8 @@ holodeck cleanup [options] VPC_ID [VPC_ID...]
 
 The cleanup command performs comprehensive deletion of AWS VPC resources including:
 
+- EKS clusters in the VPC, with their node groups, load balancers, volumes and
+  IAM roles (see [EKS Clusters](#eks-clusters))
 - EC2 instances
 - Security groups (with ENI detachment)
 - Subnets
@@ -27,6 +29,7 @@ to ensure jobs are completed.
 
 - `--region, -r`: AWS region (overrides AWS_REGION environment variable)
 - `--force, -f`: Force cleanup without checking GitHub job status
+- `--timeout, -t`: Timeout per VPC cleanup operation (default: 15m)
 
 ## Environment Variables
 
@@ -60,6 +63,12 @@ holodeck cleanup --force vpc-12345678
 holodeck cleanup --region us-west-2 vpc-12345678
 ```
 
+### Clean up a VPC that holds an EKS cluster
+
+```bash
+holodeck cleanup --region us-west-2 --timeout 75m vpc-12345678
+```
+
 ## GitHub Job Status Checking
 
 If the VPC has the following tags and `GITHUB_TOKEN` is set:
@@ -69,6 +78,57 @@ If the VPC has the following tags and `GITHUB_TOKEN` is set:
 
 The command will check if all jobs in that run are completed before proceeding with
 deletion. Use `--force` to skip this check.
+
+## EKS Clusters
+
+Before anything else in a VPC, `cleanup` lists the EKS clusters in the region
+and tears down each one that runs in that VPC, with the steps of
+`holodeck delete` for an eks environment
+(see the [EKS guide](../guides/eks.md#delete-and-cleanup)):
+
+1. the load balancers in the VPC, ELBv2 and Classic;
+1. the cluster's node groups, then the cluster, each with a wait of up to 30
+   minutes;
+1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
+   `available`;
+1. the cluster's IAM roles, found from the cluster's `roleArn` and each node
+   group's `nodeRole`, and deleted only when their IAM path is `/holodeck/`;
+1. the VPC, after a wait of up to 10 minutes for its network interfaces to be
+   released;
+1. a leak check for each cluster.
+
+When the VPC held a cluster, that teardown deletes the VPC, and the steps in
+[Description](#description) do not run. An error in it stops the cleanup of
+that VPC with nothing else deleted in it, because deleting subnets under a live
+cluster fails later and leaves the cluster billing.
+
+- For every VPC it is given, also one without a cluster, `cleanup` lists the
+  region's clusters (`eks:ListClusters`) and describes each one
+  (`eks:DescribeCluster`). When either call fails, the cleanup of that VPC
+  fails.
+- It does not check a cluster's age: a VPC you name is torn down even while
+  its cluster is still being created.
+- `--timeout` bounds the whole cleanup of one VPC, waits included. The node
+  group and cluster waits allow 30 minutes each and the network interface wait
+  10, so `--timeout 75m` lets every wait run to its bound; a delete took 11 to
+  17 minutes in our runs. A cleanup cut short can be run again, but once the
+  cluster is gone a new run no longer finds the cluster's roles; the GitHub
+  Action's cleanup mode deletes such roles later (see
+  [Orphaned EKS Roles](#orphaned-eks-roles)).
+
+For an environment that is still in your cache, prefer `holodeck delete <id>`:
+it tears down by the IDs that `create` recorded.
+
+## Orphaned EKS Roles
+
+`holodeck cleanup` deletes IAM roles only as part of a cluster's teardown. The
+GitHub Action's cleanup mode also sweeps orphaned roles after its VPCs: it
+deletes a role under `/holodeck/` when its `holodeck.nvidia.com/region` tag is
+the cleanup's region, the cluster that its `holodeck.nvidia.com/cluster` tag
+names no longer exists, and the role is at least 6 hours old. The 6-hour floor
+keeps the sweep off the roles of a create that is still in progress. A role
+whose tags or cluster cannot be read is kept with a warning. See
+[Cleanup Mode](../guides/github-action.md#cleanup-mode-periodic-vpc-maintenance).
 
 ## Notes
 

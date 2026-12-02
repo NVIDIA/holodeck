@@ -15,6 +15,8 @@ holodeck create [flags]
 - `-p, --provision`        Provision the environment after creation (optional)
 - `-k, --kubeconfig <file>` Path to the kubeconfig file (optional)
 - `-c, --cachepath <dir>`  Path to the cache directory (optional)
+- `-n, --non-interactive`  Skip all prompts and use the defaults (optional;
+    also `HOLODECK_NONINTERACTIVE`)
 
 ## Examples
 
@@ -113,9 +115,11 @@ spec:
 
 For eks, `-k, --kubeconfig` writes the cluster's kubeconfig, which calls
 `aws eks get-token`, and `-p, --provision` is rejected with
-`create --provision is not supported for provider eks`. See the
-[EKS guide](../guides/eks.md) for every field, the commands that apply, and the
-device plugin Holodeck installs on NVIDIA node groups.
+`create --provision is not supported for provider eks`. The cluster and its
+IAM roles are named after the instance ID that `create` prints. Run
+[dryrun](dryrun.md#eks-environments) first: `create` does not check the vCPU
+quotas. See the [EKS guide](../guides/eks.md) for every field, the commands
+that apply, and the device plugin Holodeck installs on NVIDIA node groups.
 
 ### Availability Zone
 

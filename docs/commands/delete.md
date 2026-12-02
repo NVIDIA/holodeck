@@ -6,12 +6,13 @@ resources.
 ## Usage
 
 ```bash
-holodeck delete <instance-id> [flags]
+holodeck delete [flags] <instance-id> [<instance-id>...]
 ```
 
 ## Flags
 
-- `-c, --cachepath <dir>`  Path to the cache directory (optional)
+- `-c, --cachepath <dir>`  Path to the cache directory (default:
+    `~/.cache/holodeck`)
 
 ## Examples
 
@@ -30,6 +31,8 @@ holodeck delete 123e4567-e89b-12d3-a456-426614174000 --cachepath=/tmp/holodeck-c
 ## What Gets Deleted
 
 - Cloud instances (if using AWS provider)
+- The EKS cluster, its node groups, load balancers and IAM roles (if using the
+  EKS provider; see [below](#eks-environments))
 - Associated network resources
 - Security groups
 - IAM roles (if created)
@@ -40,6 +43,51 @@ holodeck delete 123e4567-e89b-12d3-a456-426614174000 --cachepath=/tmp/holodeck-c
 ```text
 Successfully deleted instance 123e4567-e89b-12d3-a456-426614174000 (my-env)
 ```
+
+## EKS Environments
+
+For `provider: eks`, `delete` tears the environment down by the names and IDs
+that `create` recorded in `status.eks` of the cache file, in the region the
+cache records (`AWS_REGION` does not change it):
+
+1. the load balancers in the VPC (ELBv2 and Classic) that `type: LoadBalancer`
+   Services created;
+1. the node groups, then the cluster, each with a wait of up to 30 minutes;
+1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
+   `available`;
+1. the two IAM roles, each policy detached first;
+1. the VPC, after a wait of up to 10 minutes for its network interfaces to be
+   released;
+1. a leak check, one query per resource type.
+
+It needs AWS credentials that may delete these resources; Holodeck does not
+record the profile, so with SSO run it with the `AWS_PROFILE` you used for
+`create`. A delete of an environment with one CPU node group, which took 11
+minutes, printed:
+
+```text
+Tearing down EKS cluster a1b2c3d4
+Deleting EKS node group cpu
+Deleting EKS cluster a1b2c3d4
+Deleting IAM role a1b2c3d4-eks-cluster
+Deleting IAM role a1b2c3d4-eks-node
+Tearing down VPC vpc-0123456789abcdef0
+Detaching internet gateway igw-0123456789abcdef0 from VPC vpc-0123456789abcdef0
+Deleting internet gateway igw-0123456789abcdef0
+Deleting route table rtb-0123456789abcdef0
+Deleted 2 subnets
+Deleted 0 security groups
+Successfully deleted VPC: vpc-0123456789abcdef0
+Deleted EKS environment a1b2c3d4
+Successfully deleted instance a1b2c3d4 (eks-smoke)
+```
+
+Every step treats NotFound as done. When a step fails, or the leak check finds
+a resource (`leak check failed: <kind> <id> still exists`), `delete` keeps the
+cache file and fails with
+`failed to delete instance <id>: failed to delete EKS resources: ...`; run
+`holodeck delete <id>` again to finish the teardown. See the
+[EKS guide](../guides/eks.md#delete-and-cleanup).
 
 ## Common Errors & Logs
 

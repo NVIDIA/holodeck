@@ -30,6 +30,9 @@ A tool for creating and managing GPU-ready Cloud test environments.
     phase ([guide](docs/guides/custom-templates.md))
 - **Multi-Node Clusters**: HA Kubernetes clusters with kubeadm
     ([guide](docs/guides/multinode-clusters.md))
+- **Amazon EKS**: EKS clusters with managed CPU or GPU node groups, the
+    NVIDIA device plugin on GPU nodes, and teardown with a leak check
+    ([guide](docs/guides/eks.md))
 - **Flexible Sources**: Install components from packages, git, runfiles,
     or latest branches
     ([guide](docs/guides/source-selection.md))
@@ -99,6 +102,8 @@ holodeck --help
 - Go 1.20+
 - (For AWS) Valid AWS credentials in your environment
 - (For SSH) Reachable host and valid SSH key
+- (For EKS) Valid AWS credentials with the EKS permissions, plus the `aws`
+  CLI and `kubectl` to use the cluster
 
 See [docs/prerequisites.md](docs/prerequisites.md) for details.
 
@@ -141,6 +146,17 @@ holodeck --help
 ```bash
 holodeck create -f ./examples/v1alpha1_environment.yaml
 ```
+
+### Example: Create an EKS cluster
+
+```bash
+holodeck dryrun -f ./examples/eks_cpu.yaml
+holodeck create -f ./examples/eks_cpu.yaml -k ./kubeconfig
+kubectl --kubeconfig ./kubeconfig get nodes
+```
+
+The [EKS guide](docs/guides/eks.md) lists the `spec.eks` fields and the
+commands that apply to EKS.
 
 ### Example: List environments
 
