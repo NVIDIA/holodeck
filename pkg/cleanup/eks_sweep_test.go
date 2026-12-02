@@ -559,14 +559,17 @@ func TestTeardownNeverDeletesNonHolodeckRoles(t *testing.T) {
 
 // TestSweepOrphanEKSRoles: the sweep deletes a /holodeck/ role only when its
 // region tag is the cleaner's region, its cluster tag names a cluster that
-// DescribeCluster reports NotFound, and it is at least the floor old.
+// DescribeCluster reports NotFound, and it is at least the floor old. A role
+// with no CreateDate has no known age, so it is kept.
 // Mutations: drop the region guard -> other-region is deleted -> RED; treat
 // any DescribeCluster error as gone -> denied is deleted -> RED; skip the
 // DescribeCluster check -> live is deleted -> RED; drop the age guard ->
 // young is deleted -> RED; keep a role exactly the floor old -> exactly-6h is
 // kept -> RED; drop the ListRoles PathPrefix -> root-path is deleted -> RED;
 // describe a role without a cluster tag -> the fake reports cluster "" gone ->
-// no-cluster-tag is deleted -> RED; a floor other than 6h -> RED.
+// no-cluster-tag is deleted -> RED; a floor other than 6h -> RED; X3, age-check
+// only a role that has a CreateDate (created != nil && ...) -> no-create-date
+// is deleted -> RED.
 func TestSweepOrphanEKSRoles(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, 6*time.Hour, cleanup.OrphanRoleFloor)
@@ -582,12 +585,15 @@ func TestSweepOrphanEKSRoles(t *testing.T) {
 		{name: "gone-7h", path: holodeck, cluster: "gone-cluster", region: testRegion, age: 7 * time.Hour},
 		{name: "live", path: holodeck, cluster: "live-cluster", region: testRegion, age: 7 * time.Hour},
 		{name: "no-cluster-tag", path: holodeck, region: testRegion, age: 7 * time.Hour},
+		{name: "no-create-date", path: holodeck, cluster: "nodate-cluster", region: testRegion, age: 7 * time.Hour},
 		{name: "other-region", path: holodeck, cluster: "other-cluster", region: "us-east-1", age: 7 * time.Hour},
 		{name: "root-path", path: "/", cluster: "root-cluster", region: testRegion, age: 7 * time.Hour},
 		{name: "young", path: holodeck, cluster: "young-cluster", region: testRegion, age: time.Hour},
 	} {
 		seedRole(t, f, now, r)
 	}
+	// Otherwise an orphan: right path, region and tags, cluster absent.
+	f.Store.Roles["no-create-date"].CreateDate = nil
 	// The fake lists roles sorted by name, so denied's DescribeCluster is
 	// the first one.
 	f.Store.FailNext("DescribeCluster", accessDenied())
@@ -597,7 +603,7 @@ func TestSweepOrphanEKSRoles(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"exactly-6h", "gone-7h"}, deleted)
-	assert.Equal(t, []string{"denied", "live", "no-cluster-tag", "other-region", "root-path", "young"}, roleNames(f))
+	assert.Equal(t, []string{"denied", "live", "no-cluster-tag", "no-create-date", "other-region", "root-path", "young"}, roleNames(f))
 	described := inputIDs(f, "DescribeCluster", func(in *eks.DescribeClusterInput) *string { return in.Name })
 	require.NotEmpty(t, described)
 	assert.Equal(t, "denied-cluster", described[0])
