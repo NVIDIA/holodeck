@@ -123,21 +123,69 @@ func TestDryRunPasses(t *testing.T) {
 }
 
 // TestDryRunReportsEveryFailure: every check runs, and each failure gets
-// its own line, in check order.
-// Mutation: return at the first failure -> only the zones line -> RED.
+// its own line, in check order. The zone offerings are not checked when the
+// region check failed, nor the vCPU needs when the instance types were not
+// described.
+// Mutations, each a return at the first failure: at the zone check -> the
+// first row has only the zones line -> RED; at the region check
+// (failures = append(failures, regionErr) -> return
+// p.dryRunFailed([]error{regionErr})) -> the one-zone row has only the
+// region line -> RED; at the instance types check (return
+// p.dryRunFailed(append(failures, typesErr))) -> the instance types row
+// loses its VPC line -> RED.
 func TestDryRunReportsEveryFailure(t *testing.T) {
-	f := awsfake.New()
-	f.Store.SeedServiceQuota("ec2", "L-DB2E81BA", 0)
-	createVPCs(t, f, 5)
-	f.Store.SeedInstanceTypeZones("g4dn.xlarge", "us-west-2a")
-	p, cache := newTestProvider(t, twoGroupEnv(), f)
+	injected := errors.New("injected")
+	cases := []struct {
+		name    string
+		seed    func(t *testing.T, f *awsfake.Fake)
+		wantErr string
+	}{
+		{
+			name: "zone offerings, VPCs and G and VT vCPUs",
+			seed: func(t *testing.T, f *awsfake.Fake) {
+				f.Store.SeedServiceQuota("ec2", "L-DB2E81BA", 0)
+				createVPCs(t, f, 5)
+				f.Store.SeedInstanceTypeZones("g4dn.xlarge", "us-west-2a")
+			},
+			wantErr: dryRunFailed +
+				"\n- no two availability zones in us-west-2 offer every requested instance type (t3.medium, g4dn.xlarge)" +
+				"\n- VPC quota L-F678F1CE (VPCs per Region) in us-west-2: 5 of 5 in use" +
+				"\n- vCPU quota L-DB2E81BA (Running On-Demand G and VT instances) in us-west-2 is 0; node groups gpu need 4",
+		},
+		{
+			name: "one available zone and G and VT vCPUs",
+			seed: func(_ *testing.T, f *awsfake.Fake) {
+				for _, zone := range []string{"us-west-2b", "us-west-2c", "us-west-2d"} {
+					f.Store.SeedAvailabilityZoneState(zone, ec2types.AvailabilityZoneStateUnavailable)
+				}
+				f.Store.SeedServiceQuota("ec2", "L-DB2E81BA", 0)
+			},
+			wantErr: dryRunFailed +
+				"\n- region us-west-2: EKS needs at least 2 available availability zones, found 1 (us-west-2a)" +
+				"\n- vCPU quota L-DB2E81BA (Running On-Demand G and VT instances) in us-west-2 is 0; node groups gpu need 4",
+		},
+		{
+			name: "instance types not described and VPCs",
+			seed: func(t *testing.T, f *awsfake.Fake) {
+				f.Store.FailNext("DescribeInstanceTypes", injected)
+				createVPCs(t, f, 5)
+			},
+			wantErr: dryRunFailed +
+				"\n- describe instance types: injected" +
+				"\n- VPC quota L-F678F1CE (VPCs per Region) in us-west-2: 5 of 5 in use",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			tc.seed(t, f)
+			p, cache := newTestProvider(t, twoGroupEnv(), f)
 
-	require.EqualError(t, p.DryRun(), dryRunFailed+
-		"\n- no two availability zones in us-west-2 offer every requested instance type (t3.medium, g4dn.xlarge)"+
-		"\n- VPC quota L-F678F1CE (VPCs per Region) in us-west-2: 5 of 5 in use"+
-		"\n- vCPU quota L-DB2E81BA (Running On-Demand G and VT instances) in us-west-2 is 0; node groups gpu need 4")
-	_, err := os.Stat(cache)
-	require.ErrorIs(t, err, os.ErrNotExist)
+			require.EqualError(t, p.DryRun(), tc.wantErr)
+			_, err := os.Stat(cache)
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
 }
 
 // TestDryRunRejectsAMIProblems: the AMI type rules of Create (Task 6, same
@@ -248,12 +296,15 @@ func TestDryRunQuotaBuckets(t *testing.T) {
 }
 
 // TestDryRunRegionAndQuotaErrors: a failure of any AWS call DryRun makes is
-// reported as its check's line, and the other checks still run. The
+// reported as its check's line. Each row fails one check and the others
+// pass; TestDryRunReportsEveryFailure pins that the others still run. The
 // environment needs every call: a CPU, a G and a P group, each within the
 // fake's default quotas.
 // Mutations: ignore the AZ error -> the first row passes -> RED; check the
 // zone offerings when the region check failed -> the one-zone row gains a
-// zones line -> RED; ignore any other call's error -> its row RED.
+// zones line -> RED; drop the region check's zone-type filter (count a
+// Local Zone toward the two) -> the Local Zone row gets a zones line, not
+// the region line -> RED; ignore any other call's error -> its row RED.
 func TestDryRunRegionAndQuotaErrors(t *testing.T) {
 	injected := errors.New("injected")
 	cases := []struct {
@@ -270,6 +321,25 @@ func TestDryRunRegionAndQuotaErrors(t *testing.T) {
 		{
 			name: "fewer than two available zones",
 			seed: func(f *awsfake.Fake) {
+				for _, zone := range []string{"us-west-2b", "us-west-2c", "us-west-2d"} {
+					f.Store.SeedAvailabilityZoneState(zone, ec2types.AvailabilityZoneStateUnavailable)
+				}
+			},
+			wantErr: dryRunFailed +
+				"\n- region us-west-2: EKS needs at least 2 available availability zones, found 1 (us-west-2a)",
+		},
+		{
+			// A Local Zone can be available, but selectZones considers
+			// only zone type "availability-zone", so it does not count
+			// toward the two.
+			name: "fewer than two available zones, with an available Local Zone",
+			seed: func(f *awsfake.Fake) {
+				f.Store.SeedAvailabilityZone(ec2types.AvailabilityZone{
+					ZoneName:   aws.String("us-west-2-lax-1a"),
+					ZoneType:   aws.String("local-zone"),
+					State:      ec2types.AvailabilityZoneStateAvailable,
+					RegionName: aws.String("us-west-2"),
+				})
 				for _, zone := range []string{"us-west-2b", "us-west-2c", "us-west-2d"} {
 					f.Store.SeedAvailabilityZoneState(zone, ec2types.AvailabilityZoneStateUnavailable)
 				}
@@ -371,4 +441,105 @@ func TestDryRunWithoutAWSConfig(t *testing.T) {
 		"\n- load aws config for region us-west-2: failed to get shared config profile, holodeck-missing-profile")
 	_, err = os.Stat(cache)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestDryRunReportsEveryCheck pins that each check still runs, and its failure is
+// still reported, after an earlier check failed. Mutations that turn it RED:
+// return at the first vCPU quota that is exceeded (the "G and P both over quota"
+// row) or that cannot be read (the "G quota unreadable" row); skip the zone
+// offerings when DescribeInstanceTypes fails (the "instance types not described"
+// row); drop the VPC failure when the region check failed (the "one available
+// zone and VPCs" row); drop the AMI failure when the region check failed (the
+// "one available zone and AMD GPUs" row).
+func TestDryRunReportsEveryCheck(t *testing.T) {
+	injected := errors.New("injected")
+	gp := []v1alpha1.EKSNodeGroupSpec{
+		{Name: "gpu", InstanceType: "g4dn.xlarge", Count: 1},
+		{Name: "train", InstanceType: "p4d.24xlarge", Count: 1},
+	}
+	cases := []struct {
+		name    string
+		groups  []v1alpha1.EKSNodeGroupSpec
+		seed    func(t *testing.T, f *awsfake.Fake)
+		quotas  map[string]quotaAnswer
+		wantErr string
+	}{
+		{
+			name:   "G and P both over quota",
+			groups: gp,
+			seed: func(_ *testing.T, f *awsfake.Fake) {
+				f.Store.SeedInstanceTypeGPU("p4d.24xlarge", "NVIDIA", 8, 96)
+				f.Store.SeedServiceQuota("ec2", "L-DB2E81BA", 0)
+				f.Store.SeedServiceQuota("ec2", "L-417A185B", 0)
+			},
+			wantErr: dryRunFailed +
+				"\n- vCPU quota L-DB2E81BA (Running On-Demand G and VT instances) in us-west-2 is 0; node groups gpu need 4" +
+				"\n- vCPU quota L-417A185B (Running On-Demand P instances) in us-west-2 is 0; node groups train need 96",
+		},
+		{
+			name:   "G quota unreadable and P over quota",
+			groups: gp,
+			seed: func(_ *testing.T, f *awsfake.Fake) {
+				f.Store.SeedInstanceTypeGPU("p4d.24xlarge", "NVIDIA", 8, 96)
+				f.Store.SeedServiceQuota("ec2", "L-417A185B", 0)
+			},
+			quotas: map[string]quotaAnswer{"L-DB2E81BA": {err: injected}},
+			wantErr: dryRunFailed +
+				"\n- read quota L-DB2E81BA in us-west-2: injected" +
+				"\n- vCPU quota L-417A185B (Running On-Demand P instances) in us-west-2 is 0; node groups train need 96",
+		},
+		{
+			name: "instance types not described and zone offerings",
+			seed: func(_ *testing.T, f *awsfake.Fake) {
+				f.Store.FailNext("DescribeInstanceTypes", injected)
+				f.Store.SeedInstanceTypeZones("g4dn.xlarge", "us-west-2a")
+			},
+			wantErr: dryRunFailed +
+				"\n- describe instance types: injected" +
+				"\n- no two availability zones in us-west-2 offer every requested instance type (t3.medium, g4dn.xlarge)",
+		},
+		{
+			name: "one available zone and VPCs",
+			seed: func(t *testing.T, f *awsfake.Fake) {
+				for _, zone := range []string{"us-west-2b", "us-west-2c", "us-west-2d"} {
+					f.Store.SeedAvailabilityZoneState(zone, ec2types.AvailabilityZoneStateUnavailable)
+				}
+				createVPCs(t, f, 5)
+			},
+			wantErr: dryRunFailed +
+				"\n- region us-west-2: EKS needs at least 2 available availability zones, found 1 (us-west-2a)" +
+				"\n- VPC quota L-F678F1CE (VPCs per Region) in us-west-2: 5 of 5 in use",
+		},
+		{
+			name:   "one available zone and AMD GPUs",
+			groups: []v1alpha1.EKSNodeGroupSpec{{Name: "amd", InstanceType: "g4ad.xlarge", Count: 1}},
+			seed: func(_ *testing.T, f *awsfake.Fake) {
+				for _, zone := range []string{"us-west-2b", "us-west-2c", "us-west-2d"} {
+					f.Store.SeedAvailabilityZoneState(zone, ec2types.AvailabilityZoneStateUnavailable)
+				}
+			},
+			wantErr: dryRunFailed +
+				"\n- region us-west-2: EKS needs at least 2 available availability zones, found 1 (us-west-2a)" +
+				"\n- " + amdRefused,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := twoGroupEnv()
+			if tc.groups != nil {
+				e := testutil.ValidEKSEnvironment()
+				e.Spec.EKS.NodeGroups = tc.groups
+				env = e
+			}
+			f := awsfake.New()
+			tc.seed(t, f)
+			var opts []Option
+			if tc.quotas != nil {
+				opts = append(opts, WithServiceQuotasClient(quotaOverride{FakeServiceQuotas: f.ServiceQuotas, answers: tc.quotas}))
+			}
+			p, _ := newTestProvider(t, env, f, opts...)
+
+			require.EqualError(t, p.DryRun(), tc.wantErr)
+		})
+	}
 }
