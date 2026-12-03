@@ -854,13 +854,15 @@ func TestTeardownEKSDefaultSleepHonoursContext(t *testing.T) {
 	t.Parallel()
 	f := awsfake.New()
 	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	// The cluster is gone and only the VPC is recorded, so no EKS waiter
+	// runs (and sees the cancelled context) before the drain: a VPC-only
+	// status would also tear down a cluster still in the VPC.
+	require.NoError(t, newTestCleaner(t, f).TeardownEKSCluster(t.Context(), &s))
 	f.Store.SeedDrainingENI(s.VpcID, 1)
 	c, err := cleanup.New(testLogger(), testRegion, fakeClients(f)...)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	// Only the VPC is recorded, so no EKS waiter runs (and sees the
-	// cancelled context) before the drain.
 	vpcOnly := v1alpha1.EKSStatus{Region: testRegion, VpcID: s.VpcID}
 
 	require.EqualError(t, c.TeardownEKS(ctx, &vpcOnly),

@@ -127,6 +127,10 @@ func TestNodegroupIAMRetryStopsWhenASiblingFails(t *testing.T) {
 func TestTeardownStopsWaitingWhenTheContextEnds(t *testing.T) {
 	f := awsfake.New()
 	st := f.SeedEKSEnvironment("us-west-2", "ci1-aaaa")
+	// The VPC holds no cluster any more, so the VPC-only teardown below
+	// finds none to tear down and goes straight to the drain.
+	delete(f.Store.Nodegroups, "ci1-aaaa/ng")
+	delete(f.Store.Clusters, "ci1-aaaa")
 	f.Store.SeedDrainingENI(st.VpcID, 1000)
 	p := newDefaultSleepProvider(t, testutil.ValidEKSEnvironment(), f)
 	ctx, cancel := context.WithCancel(t.Context())
