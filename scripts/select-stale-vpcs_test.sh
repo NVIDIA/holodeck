@@ -174,7 +174,20 @@ run_default() {
 #   want-call, when given, is an aws call (its arguments) that must appear as
 #   an exact line in $FIX/calls.
 check() {
-	local name=$1 want_rc=$2 want_out=$3 want_err=${4:-} want_call=${5:-} ok=1
+	check_stderr_as line "$@"
+}
+
+# check_only_stderr <name> <want-rc> <want-stdout> <want-stderr> [<want-call>]
+#   as check, but stderr must be exactly <want-stderr> plus one newline: a
+#   second line, such as a repeated warning or the aws CLI's own error, fails.
+check_only_stderr() {
+	check_stderr_as exact "$@"
+}
+
+# check_stderr_as <line|exact> <check arguments>...: check's body; line
+# finds want-stderr-line among the stderr lines, exact compares all of stderr.
+check_stderr_as() {
+	local mode=$1 name=$2 want_rc=$3 want_out=$4 want_err=${5:-} want_call=${6:-} ok=1
 	if [[ $rc -ne $want_rc ]]; then
 		ok=0
 	fi
@@ -185,6 +198,8 @@ check() {
 	fi
 	if [[ -z $want_err ]]; then
 		if [[ -s "$WORK/err" ]]; then ok=0; fi
+	elif [[ $mode == exact ]]; then
+		if ! cmp -s "$WORK/err" <(printf '%s\n' "$want_err"); then ok=0; fi
 	else
 		if ! grep -qxF -- "$want_err" "$WORK/err"; then ok=0; fi
 	fi
@@ -379,15 +394,27 @@ run_default
 check eks_list_clusters_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
 
 # eks list-clusters is denied, as for a principal with only the EC2
-# permissions the selector needed before EKS support: one warning, and the
-# VPCs are selected by their instances alone, as before.
+# permissions the selector needed before EKS support: the one warning is all
+# of stderr (not the CLI's error, not twice), and the VPCs are selected by
+# their instances alone, as before.
 new_fixtures
 vpcs vpc-0c3
 instances vpc-0c3
 fail_call clusters 254 \
 	"An error occurred (AccessDeniedException) when calling the ListClusters operation: User: arn:aws:iam::123456789012:user/ci is not authorized to perform: eks:ListClusters on resource: arn:aws:eks:us-west-2:123456789012:cluster/*"
 run_default
-check eks_list_clusters_denied_selected 0 "vpc-0c3" "select-stale-vpcs: eks:ListClusters is denied in us-west-2; selecting without the EKS cluster-age check"
+check_only_stderr eks_list_clusters_denied_selected 0 "vpc-0c3" "select-stale-vpcs: eks:ListClusters is denied in us-west-2; selecting without the EKS cluster-age check"
+
+# eks list-clusters fails with another AWS error code whose message says
+# AccessDenied: only the CLI's (AccessDeniedException) code is a denial, so
+# this exits 3, as before.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254 \
+	"An error occurred (ThrottlingException) when calling the ListClusters operation: AccessDenied lookalike"
+run_default
+check eks_list_clusters_lookalike_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
 
 # eks list-clusters fails with another AWS error code: exit 3, as before.
 new_fixtures
