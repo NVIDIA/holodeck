@@ -20,7 +20,9 @@
 package envcache
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -64,8 +66,12 @@ func Conditions(trueType, reason, message string) []metav1.Condition {
 	return conditions
 }
 
-// Write stores env as YAML at path, creating the parent directory. The file
-// is left at mode 0600 even when it already existed with wider permissions.
+// Write stores env as YAML at path, creating the parent directory. It
+// replaces the file atomically (replaceFile), so a reader, or a process
+// killed during the write, finds the previous content or the new one and
+// never an empty or partial file; a failed write leaves the previous file
+// as it was. The file is left at mode 0600, whatever the mode of the file
+// it replaces and the umask.
 func Write(env *v1alpha1.Environment, path string) error {
 	data, err := yaml.Marshal(env)
 	if err != nil {
@@ -77,14 +83,57 @@ func Write(env *v1alpha1.Environment, path string) error {
 		return fmt.Errorf("create env cache directory: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		return fmt.Errorf("write env cache: %w", err)
-	}
-	// Enforce permissions even if the file already existed with broader perms
-	if err := os.Chmod(path, 0600); err != nil {
-		return fmt.Errorf("set env cache permissions: %w", err)
+	if err := replaceFile(path, data); err != nil {
+		return fmt.Errorf("write env cache %s: %w", path, err)
 	}
 	return nil
+}
+
+// replaceFile writes data to a new temp file in path's directory, syncs and
+// closes it, sets its mode to 0600 and renames it over path. On any error
+// it removes the temp file. Its errors leave out the temp file's name, which
+// is random and no longer exists.
+func replaceFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", osCause(err))
+	}
+	tmp := f.Name()
+	fail := func(op string, err error) error {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return fmt.Errorf("%s: %w", op, osCause(err))
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail("write temp file", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail("sync temp file", err)
+	}
+	if err := f.Close(); err != nil {
+		return fail("close temp file", err)
+	}
+	if err := os.Chmod(tmp, 0600); err != nil {
+		return fail("set temp file permissions", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fail("rename temp file", err)
+	}
+	return nil
+}
+
+// osCause returns the error inside err's *fs.PathError or *os.LinkError, or
+// err itself.
+func osCause(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return pathErr.Err
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return linkErr.Err
+	}
+	return err
 }
 
 // Read loads the environment stored at path.
