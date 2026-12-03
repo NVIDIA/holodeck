@@ -371,12 +371,16 @@ func TestTeardownEKSPartialStatus(t *testing.T) {
 // cluster (CreateCluster made the cluster, but its caller saw an error or was
 // killed before the name was written) still loses the cluster in that VPC,
 // with its node group and roles; a second environment in another VPC is
-// left alone. A status that records its cluster makes no ListClusters call.
-// A failed discovery deletes nothing.
+// left alone. The found cluster goes before the recorded roles, and the leak
+// check covers it. A status that records its cluster makes no ListClusters
+// call. A failed discovery deletes nothing.
 // Mutations: skip the discovery of clusters in the recorded VPC -> the
 // cluster and its node group are left -> the "not recorded" row RED; discover
 // even when the cluster is recorded -> ListClusters 1 -> the "recorded" row
-// RED; ignore the discovery error -> nil -> the "list clusters fails" row RED.
+// RED; ignore the discovery error -> nil -> the "list clusters fails" row RED;
+// tear the found cluster down after the recorded status -> DeleteRole before
+// DeleteCluster -> the "not recorded" row RED; skip the found cluster's leak
+// check -> nil -> the "leak check" row RED.
 func TestTeardownEKSUnrecordedCluster(t *testing.T) {
 	t.Parallel()
 	unrecorded := func(s v1alpha1.EKSStatus) v1alpha1.EKSStatus {
@@ -386,18 +390,44 @@ func TestTeardownEKSUnrecordedCluster(t *testing.T) {
 	tests := []struct {
 		name   string
 		status func(s v1alpha1.EKSStatus) v1alpha1.EKSStatus
-		fail   func(f *awsfake.Fake)
-		// wantErr is the teardown's error, or "" for none.
+		// prepare, when set, runs after the seeds.
+		prepare func(f *awsfake.Fake)
+		fail    func(f *awsfake.Fake)
+		// wantErr is the teardown's error, or nil for none.
 		wantErr func(s v1alpha1.EKSStatus) string
 		// left is what is left: one environment, or both.
 		left map[string]int
 		// listClusters is how often ListClusters is called.
 		listClusters int
+		// check, when set, asserts on the call log.
+		check func(t *testing.T, log []string)
 	}{
 		{
 			name:         "cluster not recorded",
 			status:       unrecorded,
 			left:         seededEnvironment,
+			listClusters: 1,
+			check: func(t *testing.T, log []string) {
+				t.Helper()
+				assertCalledBefore(t, log, "DeleteCluster", "DeleteRole")
+			},
+		},
+		{
+			// A volume the found cluster owns that is still in use is kept
+			// by the teardown and named by the found cluster's leak check.
+			name:   "leak check",
+			status: unrecorded,
+			prepare: func(f *awsfake.Fake) {
+				f.Store.SeedVolume(ec2types.Volume{
+					VolumeId: aws.String("vol-inuse"), State: ec2types.VolumeStateInUse,
+					Tags: []ec2types.Tag{{Key: aws.String("kubernetes.io/cluster/" + testCluster), Value: aws.String("owned")}},
+				})
+			},
+			wantErr: func(v1alpha1.EKSStatus) string { return "leak check failed: volume vol-inuse still exists" },
+			left: map[string]int{
+				"vpcs": 1, "subnets": 2, "internetgateways": 1, "routetables": 1, "clusters": 1, "nodegroups": 1, "roles": 2,
+				"volumes": 1,
+			},
 			listClusters: 1,
 		},
 		{
@@ -425,6 +455,9 @@ func TestTeardownEKSUnrecordedCluster(t *testing.T) {
 			f.Store.StrictDependencies()
 			s := tc.status(f.SeedEKSEnvironment(testRegion, testCluster))
 			other := f.SeedEKSEnvironment(testRegion, otherCluster)
+			if tc.prepare != nil {
+				tc.prepare(f)
+			}
 			if tc.fail != nil {
 				tc.fail(f)
 			}
@@ -440,6 +473,9 @@ func TestTeardownEKSUnrecordedCluster(t *testing.T) {
 			assert.Contains(t, f.Store.Clusters, otherCluster)
 			assert.Contains(t, f.Store.Vpcs, other.VpcID)
 			assert.Equal(t, tc.listClusters, f.Store.CallsTo("ListClusters"), "ListClusters")
+			if tc.check != nil {
+				tc.check(t, f.Store.CallLog())
+			}
 		})
 	}
 }
