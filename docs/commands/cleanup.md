@@ -141,11 +141,13 @@ whose tags or cluster cannot be read is kept with a warning. See
 
 ## Permissions
 
-The steps in [Description](#description) need the same EC2 and ELB
-permissions as before EKS support. The EKS and IAM read actions below are
-optional: without them the cleanup warns and cleans as before; with them it
-also tears down the EKS clusters in each VPC, and the GitHub Action sweeps
-orphaned roles.
+The steps in [Description](#description) need the EC2 and ELB permissions
+they needed before EKS support, and also `ec2:DeleteNetworkInterface` for the
+network interfaces in state `available`. When that one is denied, the cleanup
+warns and goes on with the remaining steps. The EKS and IAM read actions
+below are optional: without them the cleanup warns and cleans as before; with
+them it also tears down the EKS clusters in each VPC, and the GitHub Action
+sweeps orphaned roles.
 
 - `eks:ListClusters`, for every VPC, also one that holds no cluster. When it
   is denied, the cleanup of that VPC warns, naming the VPC and the

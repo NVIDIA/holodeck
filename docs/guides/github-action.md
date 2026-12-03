@@ -232,10 +232,12 @@ under `/holodeck/`, tagged for the cleanup's region, whose EKS cluster no
 longer exists and that are at least 6 hours old. `vpc_ids` may be empty; the
 action then only sweeps those roles.
 
-Cleanup mode needs the same EC2 and ELB permissions as before EKS support.
-The EKS and IAM read actions below are optional: without them it warns and
-cleans as before; with them it also tears down the EKS clusters in each VPC
-and sweeps the orphaned roles.
+Cleanup mode needs the EC2 and ELB permissions it needed before EKS support,
+and also `ec2:DeleteNetworkInterface` for the network interfaces in state
+`available`. When that one is denied, it warns and goes on with the remaining
+steps. The EKS and IAM read actions below are optional: without them it warns
+and cleans as before; with them it also tears down the EKS clusters in each
+VPC and sweeps the orphaned roles.
 
 - `eks:ListClusters`, for every VPC, even when no VPC holds a cluster. When
   it is denied, the cleanup of that VPC warns and takes the steps it took
