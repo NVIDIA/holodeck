@@ -43,6 +43,7 @@ type DescribeOutput struct {
 	Instance     InstanceInfo      `json:"instance" yaml:"instance"`
 	Provider     ProviderInfo      `json:"provider" yaml:"provider"`
 	Cluster      *ClusterInfo      `json:"cluster,omitempty" yaml:"cluster,omitempty"`
+	EKS          *EKSInfo          `json:"eks,omitempty" yaml:"eks,omitempty"`
 	Components   ComponentsInfo    `json:"components" yaml:"components"`
 	Status       StatusInfo        `json:"status" yaml:"status"`
 	AWSResources *AWSResourcesInfo `json:"awsResources,omitempty" yaml:"awsResources,omitempty"`
@@ -79,6 +80,16 @@ type ClusterInfo struct {
 	Endpoint         string           `json:"endpoint,omitempty" yaml:"endpoint,omitempty"`
 	LoadBalancerDNS  string           `json:"loadBalancerDNS,omitempty" yaml:"loadBalancerDNS,omitempty"`
 	Nodes            []NodeInfo       `json:"nodes,omitempty" yaml:"nodes,omitempty"`
+}
+
+// EKSInfo contains what the cache's status.eks records about an eks
+// environment's cluster.
+type EKSInfo struct {
+	ClusterName       string   `json:"clusterName,omitempty" yaml:"clusterName,omitempty"`
+	Region            string   `json:"region,omitempty" yaml:"region,omitempty"`
+	Endpoint          string   `json:"endpoint,omitempty" yaml:"endpoint,omitempty"`
+	KubernetesVersion string   `json:"kubernetesVersion,omitempty" yaml:"kubernetesVersion,omitempty"`
+	NodeGroups        []string `json:"nodeGroups,omitempty" yaml:"nodeGroups,omitempty"`
 }
 
 // ControlPlaneInfo contains control plane configuration
@@ -362,6 +373,17 @@ func (m command) buildDescribeOutput(instance *instances.Instance, env *v1alpha1
 		}
 	}
 
+	// EKS cluster, from the cache only
+	if st := env.Status.EKS; st != nil {
+		output.EKS = &EKSInfo{
+			ClusterName:       st.ClusterName,
+			Region:            st.Region,
+			Endpoint:          st.Endpoint,
+			KubernetesVersion: st.KubernetesVersion,
+			NodeGroups:        st.NodeGroups,
+		}
+	}
+
 	// Components
 	if env.Spec.Kernel.Version != "" {
 		output.Components.Kernel = &KernelInfo{
@@ -613,6 +635,16 @@ func (m command) printTableFormat(d *DescribeOutput) error {
 				fmt.Printf("    Phase:       %s\n", node.Phase)
 			}
 		}
+	}
+
+	// EKS cluster
+	if d.EKS != nil {
+		fmt.Println("\n=== EKS ===")
+		fmt.Printf("Cluster:             %s\n", d.EKS.ClusterName)
+		fmt.Printf("Region:              %s\n", d.EKS.Region)
+		fmt.Printf("Endpoint:            %s\n", d.EKS.Endpoint)
+		fmt.Printf("Kubernetes Version:  %s\n", d.EKS.KubernetesVersion)
+		fmt.Printf("Node Groups:         %s\n", strings.Join(d.EKS.NodeGroups, ", "))
 	}
 
 	// Components

@@ -1,0 +1,17 @@
+# EKS cluster with one CPU managed node group.
+# See docs/guides/eks.md for every field and its default.
+apiVersion: holodeck.nvidia.com/v1alpha1
+kind: Environment
+metadata:
+  name: eks-cpu
+spec:
+  provider: eks
+  eks:
+    region: us-west-2
+    # kubernetesVersion: "1.37"   # optional; unset means the EKS default
+    # endpointAccessCidrs:        # optional; your public IP /32 is always added
+    #   - "198.51.100.0/24"
+    nodeGroups:
+      - name: cpu
+        instanceType: t3.medium
+        count: 2

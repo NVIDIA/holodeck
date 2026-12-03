@@ -35,6 +35,8 @@ import (
 	"github.com/NVIDIA/holodeck/cmd/cli/update"
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
+	pkgcleanup "github.com/NVIDIA/holodeck/pkg/cleanup"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 
 	cli "github.com/urfave/cli/v3"
 )
@@ -54,16 +56,42 @@ type config struct {
 	Quiet   bool
 }
 
+// appOptions holds what the AppOptions pass down to the commands.
+type appOptions struct {
+	eksOpts     []eks.Option
+	cleanerOpts []pkgcleanup.CleanerOption
+}
+
+// AppOption configures the commands NewApp builds.
+type AppOption func(*appOptions)
+
+// WithEKSOptions passes opts to every eks provider that create, delete,
+// dryrun and get kubeconfig build, after the options the commands set
+// themselves; tests inject fake clients with it.
+func WithEKSOptions(opts ...eks.Option) AppOption {
+	return func(o *appOptions) { o.eksOpts = append(o.eksOpts, opts...) }
+}
+
+// WithCleanerOptions passes opts to the cleaner the cleanup command builds;
+// tests inject fake clients with it.
+func WithCleanerOptions(opts ...pkgcleanup.CleanerOption) AppOption {
+	return func(o *appOptions) { o.cleanerOpts = append(o.cleanerOpts, opts...) }
+}
+
 // NewApp creates and configures the CLI application.
-func NewApp(log *logger.FunLogger) *cli.Command {
+func NewApp(log *logger.FunLogger, opts ...AppOption) *cli.Command {
 	cfg := config{}
+	o := appOptions{}
+	for _, opt := range opts {
+		opt(&o)
+	}
 
 	c := &cli.Command{}
 	c.Name = ProgramName
 	c.Usage = "Create and manage test environments"
 	c.Description = `
 Holodeck is a tool for creating and managing test environments.
-It supports multiple providers (AWS, SSH) and can provision environments with
+It supports multiple providers (AWS, EKS, SSH) and can provision environments with
 various container runtimes and Kubernetes distributions.
 
 Examples:
@@ -142,12 +170,12 @@ Examples:
 
 	// Define the subcommands
 	c.Commands = []*cli.Command{
-		cleanup.NewCommand(log),
-		create.NewCommand(log),
-		delete.NewCommand(log),
+		cleanup.NewCommand(log, o.cleanerOpts...),
+		create.NewCommand(log, o.eksOpts...),
+		delete.NewCommand(log, o.eksOpts...),
 		describe.NewCommand(log),
-		dryrun.NewCommand(log),
-		get.NewCommand(log),
+		dryrun.NewCommand(log, o.eksOpts...),
+		get.NewCommand(log, o.eksOpts...),
 		list.NewCommand(log),
 		oscmd.NewCommand(log),
 		scp.NewCommand(log),

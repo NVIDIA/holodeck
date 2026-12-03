@@ -18,6 +18,7 @@ package update
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -202,6 +203,11 @@ func (m *command) run(cmd *cli.Command, instanceID string) error {
 	instance, err := manager.GetInstance(instanceID)
 	if err != nil {
 		return fmt.Errorf("failed to get instance: %w", err)
+	}
+	// update provisions over SSH and retags EC2 instances, neither of
+	// which an eks environment has; reject it before changing anything.
+	if instance.Provider == v1alpha1.ProviderEKS {
+		return errors.New("update is not supported for provider eks")
 	}
 
 	// Load environment

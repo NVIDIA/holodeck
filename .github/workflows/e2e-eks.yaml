@@ -1,0 +1,144 @@
+# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Paid EKS e2e in the CI account. Nothing runs until the repository variable
+# HOLODECK_REAL_EKS is set to enabled, which happens only after
+# docs/iam/holodeck-eks-ci-policy.json is applied to the CI principal. On a
+# push to pull-request/<N> (through ci.yaml) the PR must carry the real-eks
+# label; schedule and workflow_dispatch skip the label check.
+
+name: E2E Real EKS
+
+on:
+  workflow_call:
+    secrets:
+      AWS_ACCESS_KEY_ID:
+        required: true
+      AWS_SECRET_ACCESS_KEY:
+        required: true
+  schedule:
+    - cron: '0 7 * * 1' # weekly GPU variant
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Node group variant to run'
+        required: true
+        default: cpu
+        type: choice
+        options:
+          - cpu
+          - gpu
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    if: vars.HOLODECK_REAL_EKS == 'enabled'
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Decide whether real-eks runs
+      id: gate
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        case "$EVENT_NAME" in
+        schedule | workflow_dispatch) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+        *) bash scripts/real-eks-gate.sh >> "$GITHUB_OUTPUT" ;;
+        esac
+
+  real-eks:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: linux-amd64-cpu4
+    name: E2E Real EKS
+    # ginkgo --timeout=160m plus 15m for checkout, setup-go, kubectl,
+    # build and the report upload.
+    timeout-minutes: 175
+    # One paid run at a time. Never cancel a running one: cancelling
+    # mid-create leaks the cluster, its VPC and its IAM roles.
+    concurrency:
+      group: holodeck-real-eks
+      cancel-in-progress: false
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Install Go
+      uses: actions/setup-go@v7
+      with:
+        go-version: 'stable'
+        check-latest: true
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y make
+
+    - name: Install kubectl
+      shell: bash
+      env:
+        # https://dl.k8s.io/release/stable-1.37.txt and
+        # https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl.sha256
+        KUBECTL_VERSION: v1.37.3
+        KUBECTL_SHA256: 9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
+      run: |
+        bin="$RUNNER_TEMP/kubectl-bin"
+        mkdir -p "$bin"
+        curl -fsSLo "$bin/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+        echo "${KUBECTL_SHA256}  $bin/kubectl" | sha256sum --check --strict
+        chmod 0755 "$bin/kubectl"
+        echo "$bin" >> "$GITHUB_PATH"
+        "$bin/kubectl" version --client
+
+    # kubectl authenticates through the kubeconfig's `aws eks get-token`
+    # exec stanza, so it needs the runner's aws CLI (periodic.yaml already
+    # runs aws on this runner label). Fail here, not mid-run.
+    - name: Verify the aws CLI is available
+      run: aws --version
+
+    - name: Run real-eks e2e test
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        HOLODECK_REAL_EKS: "1"
+        LOG_ARTIFACT_DIR: e2e_logs
+        EVENT_NAME: ${{ github.event_name }}
+        VARIANT: ${{ inputs.variant }}
+      run: |
+        if [[ "$EVENT_NAME" == schedule || "$VARIANT" == gpu ]]; then
+          filter='real-eks && eks-gpu'
+        else
+          filter='real-eks && !eks-gpu'
+        fi
+        make -f tests/Makefile test GINKGO_ARGS="--label-filter='$filter' --json-report ginkgo.json --timeout=160m"
+
+    - name: Archive Ginkgo logs
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ginkgo-real-eks-logs
+        path: ginkgo.json
+        retention-days: 15

@@ -128,6 +128,24 @@ func TestGetHostURL_SSH(t *testing.T) {
 	}
 }
 
+// TestGetHostURL_EKS checks that an eks environment has no SSH host, even
+// when its cache carries an aws host property. Mutation: drop GetHostURL's
+// eks case -> "unable to determine host URL".
+func TestGetHostURL_EKS(t *testing.T) {
+	env := &v1alpha1.Environment{
+		Spec: v1alpha1.EnvironmentSpec{
+			Provider: v1alpha1.ProviderEKS,
+		},
+		Status: v1alpha1.EnvironmentStatus{
+			Properties: []v1alpha1.Properties{{Name: aws.PublicDnsName, Value: "ec2-1-2-3-4.compute.amazonaws.com"}},
+		},
+	}
+
+	url, err := GetHostURL(env, "", false)
+	require.EqualError(t, err, "provider eks has no SSH host")
+	require.Empty(t, url)
+}
+
 func TestGetHostURL_NoProperties(t *testing.T) {
 	env := &v1alpha1.Environment{
 		Spec: v1alpha1.EnvironmentSpec{

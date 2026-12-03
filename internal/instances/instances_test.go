@@ -216,6 +216,39 @@ spec:
 	assert.Error(t, err)
 }
 
+func TestEKSClusterName(t *testing.T) {
+	tests := []struct {
+		name string
+		st   *v1alpha1.EKSStatus
+		want string
+	}{
+		{
+			// Mutation: always return the instance ID -> "1a2b3c4d".
+			name: "status.eks records the cluster",
+			st:   &v1alpha1.EKSStatus{Region: "us-west-2", ClusterName: "ci1-0123abcd-89abcdef"},
+			want: "ci1-0123abcd-89abcdef",
+		},
+		{
+			// Mutation: drop the nil check -> panic.
+			name: "no status.eks",
+			want: "1a2b3c4d",
+		},
+		{
+			// create failed after the network step and before the cluster
+			// step. Mutation: return status.eks.clusterName whenever
+			// status.eks is set -> "".
+			name: "status.eks without a cluster",
+			st:   &v1alpha1.EKSStatus{Region: "us-west-2", VpcID: "vpc-0abc"},
+			want: "1a2b3c4d",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, EKSClusterName(tt.st, "1a2b3c4d"))
+		})
+	}
+}
+
 func TestGetInstanceByFilename(t *testing.T) {
 	// Create a temporary directory for testing
 	tempDir, err := os.MkdirTemp("", "holodeck-test-*")

@@ -15,6 +15,8 @@ holodeck create [flags]
 - `-p, --provision`        Provision the environment after creation (optional)
 - `-k, --kubeconfig <file>` Path to the kubeconfig file (optional)
 - `-c, --cachepath <dir>`  Path to the cache directory (optional)
+- `-n, --non-interactive`  Skip all prompts and use the defaults (optional;
+    also `HOLODECK_NONINTERACTIVE`)
 
 ## Examples
 
@@ -90,6 +92,34 @@ spec:
 
 See the [Multinode Clusters Guide](../guides/multinode-clusters.md) for detailed
 configuration options and examples.
+
+### EKS Cluster
+
+With `provider: eks`, Holodeck creates an Amazon EKS control plane and managed
+node groups from a `spec.eks` block instead of EC2 instances:
+
+```yaml
+apiVersion: holodeck.nvidia.com/v1alpha1
+kind: Environment
+metadata:
+  name: eks-cpu
+spec:
+  provider: eks
+  eks:
+    region: us-west-2
+    nodeGroups:
+      - name: cpu
+        instanceType: t3.medium
+        count: 2
+```
+
+For eks, `-k, --kubeconfig` writes the cluster's kubeconfig, which calls
+`aws eks get-token`, and `-p, --provision` is rejected with
+`create --provision is not supported for provider eks`. The cluster and its
+IAM roles are named after the instance ID that `create` prints. Run
+[dryrun](dryrun.md#eks-environments) first: `create` does not check the vCPU
+quotas. See the [EKS guide](../guides/eks.md) for every field, the commands
+that apply, and the device plugin Holodeck installs on NVIDIA node groups.
 
 ### Availability Zone
 

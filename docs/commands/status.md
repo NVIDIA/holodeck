@@ -13,6 +13,8 @@ holodeck status <instance-id> [flags]
 
 - `-c, --cachepath <dir>`  Path to the cache directory (optional)
 - `-l, --live`             Perform live health check via SSH (cluster only)
+- `-o, --output <format>`  Output format: `table`, `json` or `yaml` (default:
+    `table`)
 
 ## Examples
 
@@ -84,6 +86,27 @@ Node Details:
   ip-10-0-0-11   Ready    worker          v1.33.3   2h
   ip-10-0-0-12   Ready    worker          v1.33.3   2h
 ```
+
+## Sample Output (EKS Environment)
+
+For `provider: eks`, `status` reads the cache file only and needs no AWS
+credentials:
+
+```text
+Instance ID: a1b2c3d4
+Name: eks-smoke
+Provider: eks
+Status: running
+Created: 2026-12-02 16:40:57 (7s ago)
+Cache File: /home/user/.cache/holodeck/a1b2c3d4.yaml
+```
+
+`--live` queries the cluster over SSH, which an EKS node does not take, so
+`holodeck status <id> --live` fails with
+`status --live is not supported for provider eks`. Use `kubectl` with the
+kubeconfig from `holodeck get kubeconfig <id>` instead, and
+`holodeck describe <id>` for the cluster's endpoint, Kubernetes version and
+node groups.
 
 ## Common Errors & Logs
 

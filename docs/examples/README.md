@@ -198,6 +198,41 @@ holodeck create -f examples/aicr-demo/environment.yaml --provision
 
 ---
 
+## EKS Examples
+
+These use `provider: eks`: Holodeck creates an Amazon EKS cluster with managed
+node groups, and `-k` writes its kubeconfig. Do not pass `--provision`; it is
+rejected for eks. See the [EKS guide](../guides/eks.md) for every field.
+
+### 21. EKS CPU Cluster
+
+**File:** [`examples/eks_cpu.yaml`](../../examples/eks_cpu.yaml)
+
+An EKS cluster in `us-west-2` with one node group of two `t3.medium` nodes.
+
+```bash
+holodeck dryrun -f examples/eks_cpu.yaml
+holodeck create -f examples/eks_cpu.yaml -k ./kubeconfig
+```
+
+### 22. EKS GPU Cluster
+
+**File:** [`examples/eks_gpu.yaml`](../../examples/eks_gpu.yaml)
+
+An EKS cluster in `us-east-1` with a CPU node group of two `t3.medium` nodes
+and a GPU node group of one `g4dn.xlarge` node on the `AL2023_x86_64_NVIDIA`
+AMI with a 100 GiB disk. Holodeck installs the NVIDIA device plugin on the GPU
+node; set `spec.eks.devicePlugin.install: false` to test your own device
+plugin, GPU Operator or DRA driver instead. Run `dryrun` first: it checks the
+account's G and VT vCPU quota in the region.
+
+```bash
+holodeck dryrun -f examples/eks_gpu.yaml
+holodeck create -f examples/eks_gpu.yaml -k ./kubeconfig
+```
+
+---
+
 ## Updated AWS Examples
 
 The example configurations now show that `ingressIpRanges` is optional:

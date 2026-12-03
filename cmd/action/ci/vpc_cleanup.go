@@ -18,6 +18,7 @@ package ci
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -26,27 +27,31 @@ import (
 	cleanuppkg "github.com/NVIDIA/holodeck/pkg/cleanup"
 )
 
-// RunCleanup performs standalone VPC cleanup based on INPUT_VPC_IDS.
-// This mode is used for periodic cleanup workflows.
+// RunCleanup performs standalone VPC cleanup based on INPUT_VPC_IDS, then
+// sweeps the orphaned eks IAM roles. This mode is used for periodic cleanup
+// workflows.
 func RunCleanup(log *logger.FunLogger) error {
-	log.Info("Running VPC Cleanup action")
+	return newRunner(log).runCleanup()
+}
+
+// runCleanup is RunCleanup on the runner: its cleaner gets the runner's
+// cleaner options. It cleans up each VPC in INPUT_VPC_IDS (which may be
+// empty), then deletes the IAM roles of eks clusters that are gone
+// (SweepOrphanEKSRoles with OrphanRoleFloor), also when a VPC failed. A
+// sweep whose iam:ListRoles is denied is skipped with a warning and does not
+// fail the run.
+func (r *runner) runCleanup() error {
+	r.log.Info("Running VPC Cleanup action")
 
 	// Read AWS credentials from inputs
 	if err := readInputs(); err != nil {
 		return err
 	}
 
-	// Get VPC IDs from input
-	vpcIDsStr := os.Getenv("INPUT_VPC_IDS")
-	if vpcIDsStr == "" {
-		return fmt.Errorf("INPUT_VPC_IDS is required for cleanup action")
-	}
-
 	// Parse space-separated VPC IDs
-	vpcIDs := strings.Fields(vpcIDsStr)
+	vpcIDs := strings.Fields(os.Getenv("INPUT_VPC_IDS"))
 	if len(vpcIDs) == 0 {
-		log.Info("No VPC IDs provided, nothing to clean up")
-		return nil
+		r.log.Info("No VPC IDs provided, sweeping orphaned EKS roles only")
 	}
 
 	// Determine AWS region
@@ -67,7 +72,7 @@ func RunCleanup(log *logger.FunLogger) error {
 	forceCleanup := os.Getenv("INPUT_FORCE_CLEANUP") == "true"
 
 	// Create the cleaner
-	cleaner, err := cleanuppkg.New(log, region)
+	cleaner, err := cleanuppkg.New(r.log, region, r.cleanerOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to create cleaner: %w", err)
 	}
@@ -82,7 +87,7 @@ func RunCleanup(log *logger.FunLogger) error {
 			continue
 		}
 
-		log.Info("Processing VPC: %s", vpcID)
+		r.log.Info("Processing VPC: %s", vpcID)
 
 		var cleanupErr error
 		if forceCleanup {
@@ -94,20 +99,32 @@ func RunCleanup(log *logger.FunLogger) error {
 		}
 
 		if cleanupErr != nil {
-			log.Error(fmt.Errorf("failed to cleanup VPC %s: %w", vpcID, cleanupErr))
+			r.log.Error(fmt.Errorf("failed to cleanup VPC %s: %w", vpcID, cleanupErr))
 			failCount++
 		} else {
-			log.Info("Successfully cleaned up VPC %s", vpcID)
+			r.log.Info("Successfully cleaned up VPC %s", vpcID)
 			successCount++
 		}
 	}
 
+	var errs []error
 	if failCount > 0 {
-		return fmt.Errorf(
+		errs = append(errs, fmt.Errorf(
 			"cleanup completed with errors: %d succeeded, %d failed",
-			successCount, failCount)
+			successCount, failCount))
 	}
 
-	log.Info("Cleanup completed successfully: %d VPCs cleaned up", successCount)
+	deleted, err := cleaner.SweepOrphanEKSRoles(context.Background(), cleanuppkg.OrphanRoleFloor)
+	if len(deleted) > 0 {
+		r.log.Info("Deleted %d orphaned EKS role(s): %s", len(deleted), strings.Join(deleted, ", "))
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("sweep orphan eks roles: %w", err))
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+
+	r.log.Info("Cleanup completed successfully: %d VPCs cleaned up", successCount)
 	return nil
 }

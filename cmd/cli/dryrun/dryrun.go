@@ -26,6 +26,7 @@ import (
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
 	"github.com/NVIDIA/holodeck/pkg/sshutil"
 
@@ -40,12 +41,17 @@ type options struct {
 
 type command struct {
 	log *logger.FunLogger
+	// eksOpts are passed to the eks provider that checks an eks
+	// environment; tests inject fake clients.
+	eksOpts []eks.Option
 }
 
-// NewCommand constructs the DryRun command with the specified logger
-func NewCommand(log *logger.FunLogger) *cli.Command {
+// NewCommand constructs the DryRun command with the specified logger.
+// eksOpts are passed to the eks provider that checks an eks environment.
+func NewCommand(log *logger.FunLogger, eksOpts ...eks.Option) *cli.Command {
 	c := command{
-		log: log,
+		log:     log,
+		eksOpts: eksOpts,
 	}
 	return c.build()
 }
@@ -71,6 +77,11 @@ func (m command) build() *cli.Command {
 			opts.cfg, err = jyaml.UnmarshalFromFile[v1alpha1.Environment](opts.envFile)
 			if err != nil {
 				return ctx, fmt.Errorf("failed to read config file %s: %w", opts.envFile, err)
+			}
+
+			// Reject an invalid environment before any cloud or SSH call.
+			if err := opts.cfg.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid environment in %s: %w", opts.envFile, err)
 			}
 
 			// Reject a malformed sshConfig up front, before any SSH action.
@@ -114,13 +125,20 @@ func (m command) run(opts *options) error {
 		if err := connectOrDie(opts.cfg.Spec.PrivateKey, opts.cfg.Spec.Username, opts.cfg.Spec.HostUrl); err != nil {
 			return err
 		}
+	case v1alpha1.ProviderEKS:
+		if err := validateEKS(m.log, opts, m.eksOpts); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unknown provider %s", opts.cfg.Spec.Provider)
 	}
 
-	// Check Provisioner
-	if err := provisioner.Dryrun(m.log, opts.cfg); err != nil {
-		return err
+	// Check Provisioner. Nothing is provisioned over SSH in an eks
+	// environment, so its checks do not apply there.
+	if opts.cfg.Spec.Provider != v1alpha1.ProviderEKS {
+		if err := provisioner.Dryrun(m.log, opts.cfg); err != nil {
+			return err
+		}
 	}
 
 	m.log.Info("Dryrun succeeded \U0001F389")
@@ -139,6 +157,22 @@ func validateAWS(log *logger.FunLogger, opts *options) error {
 	}
 
 	return nil
+}
+
+// dryrunClusterName names the cluster an eks dryrun checks. create names the
+// cluster after the instance ID it draws, which has 8 characters, so the eks
+// provider checks IAM role names of the length create will use; the default,
+// metadata.name, can be longer than any name create uses.
+const dryrunClusterName = "<new-id>"
+
+// validateEKS runs the eks provider's read-only checks (zones, AMI types and
+// quotas) on the environment. It writes no cache file.
+func validateEKS(log *logger.FunLogger, opts *options, eksOpts []eks.Option) error {
+	p, err := eks.New(log, opts.cfg, "", append([]eks.Option{eks.WithClusterName(dryrunClusterName)}, eksOpts...)...)
+	if err != nil {
+		return err
+	}
+	return p.DryRun()
 }
 
 // dryrunDialer builds the sshutil.Dialer used by connectOrDie. Extracted so

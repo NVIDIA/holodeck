@@ -22,6 +22,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -140,6 +141,13 @@ func (f *FakeEC2) DeleteSubnet(ctx context.Context, params *ec2.DeleteSubnetInpu
 		return nil, notFound("InvalidSubnetID.NotFound", id)
 	}
 	delete(f.store.Subnets, id)
+	// A deleted subnet takes its route-table associations with it, so a
+	// route table associated only with deleted subnets can be deleted.
+	for _, rt := range f.store.RouteTables {
+		rt.Associations = slices.DeleteFunc(rt.Associations, func(a ec2types.RouteTableAssociation) bool {
+			return aws.ToString(a.SubnetId) == id
+		})
+	}
 	return &ec2.DeleteSubnetOutput{}, nil
 }
 
@@ -261,8 +269,14 @@ func (f *FakeEC2) DescribeInternetGateways(ctx context.Context, params *ec2.Desc
 			out = append(out, *igw)
 		}
 	} else {
+		// Honour only the "attachment.vpc-id" filter.
+		vpcID := filterValue(params.Filters, "attachment.vpc-id")
 		for _, igw := range f.store.InternetGateways {
-			out = append(out, *igw)
+			if vpcID == "" || slices.ContainsFunc(igw.Attachments, func(a ec2types.InternetGatewayAttachment) bool {
+				return aws.ToString(a.VpcId) == vpcID
+			}) {
+				out = append(out, *igw)
+			}
 		}
 	}
 	return &ec2.DescribeInternetGatewaysOutput{InternetGateways: out}, nil
@@ -324,11 +338,38 @@ func (f *FakeEC2) DeleteRouteTable(ctx context.Context, params *ec2.DeleteRouteT
 		return nil, err
 	}
 	id := aws.ToString(params.RouteTableId)
-	if _, ok := f.store.RouteTables[id]; !ok {
+	rt, ok := f.store.RouteTables[id]
+	if !ok {
 		return nil, notFound("InvalidRouteTableID.NotFound", id)
+	}
+	if f.store.strictDependencies && slices.ContainsFunc(rt.Associations, func(a ec2types.RouteTableAssociation) bool {
+		return !aws.ToBool(a.Main)
+	}) {
+		return nil, fmt.Errorf("DependencyViolation: route table %s has associations", id)
 	}
 	delete(f.store.RouteTables, id)
 	return &ec2.DeleteRouteTableOutput{}, nil
+}
+
+// DisassociateRouteTable removes the association from its route table.
+func (f *FakeEC2) DisassociateRouteTable(ctx context.Context, params *ec2.DisassociateRouteTableInput, optFns ...func(*ec2.Options)) (*ec2.DisassociateRouteTableOutput, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.record("DisassociateRouteTable", params)
+	if err := f.store.failure("DisassociateRouteTable"); err != nil {
+		return nil, err
+	}
+	id := aws.ToString(params.AssociationId)
+	for _, rt := range f.store.RouteTables {
+		i := slices.IndexFunc(rt.Associations, func(a ec2types.RouteTableAssociation) bool {
+			return aws.ToString(a.RouteTableAssociationId) == id
+		})
+		if i >= 0 {
+			rt.Associations = slices.Delete(rt.Associations, i, i+1)
+			return &ec2.DisassociateRouteTableOutput{}, nil
+		}
+	}
+	return nil, notFound("InvalidAssociationID.NotFound", id)
 }
 
 func (f *FakeEC2) DescribeRouteTables(ctx context.Context, params *ec2.DescribeRouteTablesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeRouteTablesOutput, error) {
@@ -348,8 +389,12 @@ func (f *FakeEC2) DescribeRouteTables(ctx context.Context, params *ec2.DescribeR
 			out = append(out, *rt)
 		}
 	} else {
+		// Honour only the "vpc-id" filter.
+		vpcID := filterValue(params.Filters, "vpc-id")
 		for _, rt := range f.store.RouteTables {
-			out = append(out, *rt)
+			if vpcID == "" || aws.ToString(rt.VpcId) == vpcID {
+				out = append(out, *rt)
+			}
 		}
 	}
 	return &ec2.DescribeRouteTablesOutput{RouteTables: out}, nil
@@ -606,19 +651,16 @@ func (f *FakeEC2) DescribeInstanceTypes(ctx context.Context, params *ec2.Describ
 			if f.store.absentInstanceTypes[name] {
 				continue
 			}
+			info := f.store.instanceTypeInfo(name)
 			if archs, ok := f.store.instanceTypeArchs[name]; ok {
-				infos = append(infos, ec2types.InstanceTypeInfo{
-					InstanceType:  ec2types.InstanceType(name),
-					ProcessorInfo: &ec2types.ProcessorInfo{SupportedArchitectures: archs},
-				})
-				continue
+				info.ProcessorInfo = &ec2types.ProcessorInfo{SupportedArchitectures: archs}
 			}
-			infos = append(infos, instanceTypeInfo(name))
+			infos = append(infos, info)
 		}
 	} else {
 		// Full catalog (checkInstanceTypes lists all types with no filter).
 		for name := range f.store.InstanceTypes {
-			infos = append(infos, instanceTypeInfo(name))
+			infos = append(infos, f.store.instanceTypeInfo(name))
 		}
 	}
 	return &ec2.DescribeInstanceTypesOutput{InstanceTypes: infos, NextToken: nil}, nil
@@ -693,11 +735,47 @@ func (f *FakeEC2) DescribeAvailabilityZones(_ context.Context, params *ec2.Descr
 	return &ec2.DescribeAvailabilityZonesOutput{AvailabilityZones: zones}, nil
 }
 
-func instanceTypeInfo(name string) ec2types.InstanceTypeInfo {
-	return ec2types.InstanceTypeInfo{
+// gpuSeed is the GPU and vCPU data DescribeInstanceTypes reports for a type.
+type gpuSeed struct {
+	manufacturer string
+	gpus         int32
+	vcpus        int32
+}
+
+// defaultVCPUs is what DescribeInstanceTypes reports for a type without a
+// gpuSeed.
+const defaultVCPUs = 2
+
+// instanceTypeInfo describes a type: architectures from the prefix heuristic,
+// and the seeded vCPU and GPU data (2 vCPUs and no GPU when unseeded).
+// Callers must hold mu.
+func (s *Store) instanceTypeInfo(name string) ec2types.InstanceTypeInfo {
+	info := ec2types.InstanceTypeInfo{
 		InstanceType:  ec2types.InstanceType(name),
 		ProcessorInfo: &ec2types.ProcessorInfo{SupportedArchitectures: archsFor(name)},
+		VCpuInfo:      &ec2types.VCpuInfo{DefaultVCpus: aws.Int32(defaultVCPUs)},
 	}
+	seed, ok := s.instanceTypeGPUs[name]
+	if !ok {
+		return info
+	}
+	info.VCpuInfo = &ec2types.VCpuInfo{DefaultVCpus: aws.Int32(seed.vcpus)}
+	if seed.gpus > 0 {
+		info.GpuInfo = &ec2types.GpuInfo{Gpus: []ec2types.GpuDeviceInfo{{
+			Manufacturer: aws.String(seed.manufacturer),
+			Count:        aws.Int32(seed.gpus),
+		}}}
+	}
+	return info
+}
+
+// SeedInstanceTypeGPU sets the GPU and vCPU data DescribeInstanceTypes
+// reports for an instance type. gpus == 0 reports no GpuInfo. It does not add
+// the type to the no-filter catalog; SeedInstanceType does that.
+func (s *Store) SeedInstanceTypeGPU(name, manufacturer string, gpus, vcpus int32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.instanceTypeGPUs[name] = gpuSeed{manufacturer: manufacturer, gpus: gpus, vcpus: vcpus}
 }
 
 // ---- Images ----
@@ -785,6 +863,125 @@ func (f *FakeEC2) ModifyNetworkInterfaceAttribute(ctx context.Context, params *e
 		return nil, err
 	}
 	return &ec2.ModifyNetworkInterfaceAttributeOutput{}, nil
+}
+
+func (f *FakeEC2) DeleteNetworkInterface(ctx context.Context, params *ec2.DeleteNetworkInterfaceInput, optFns ...func(*ec2.Options)) (*ec2.DeleteNetworkInterfaceOutput, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.record("DeleteNetworkInterface", params)
+	if err := f.store.failure("DeleteNetworkInterface"); err != nil {
+		return nil, err
+	}
+	id := aws.ToString(params.NetworkInterfaceId)
+	if _, ok := f.store.NetworkInterfaces[id]; !ok {
+		return nil, notFound("InvalidNetworkInterfaceID.NotFound", id)
+	}
+	delete(f.store.NetworkInterfaces, id)
+	delete(f.store.eniDraining, id)
+	return &ec2.DeleteNetworkInterfaceOutput{}, nil
+}
+
+// SeedNetworkInterface adds a network interface in vpcID with the given
+// status, e.g. an "available" interface the VPC CNI leaked, and returns its id.
+func (s *Store) SeedNetworkInterface(vpcID string, status ec2types.NetworkInterfaceStatus) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.nextID("eni")
+	s.NetworkInterfaces[id] = &ec2types.NetworkInterface{
+		NetworkInterfaceId: aws.String(id),
+		VpcId:              aws.String(vpcID),
+		Status:             status,
+	}
+	return id
+}
+
+// ---- Volumes ----
+
+// DescribeVolumes honours VolumeIds and the "status" and "tag:<key>" filters.
+// Any other filter is an error rather than ignored, so a teardown never
+// deletes volumes on a filter the fake did not apply.
+func (f *FakeEC2) DescribeVolumes(ctx context.Context, params *ec2.DescribeVolumesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeVolumesOutput, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.record("DescribeVolumes", params)
+	if err := f.store.failure("DescribeVolumes"); err != nil {
+		return nil, err
+	}
+	for _, filter := range params.Filters {
+		name := aws.ToString(filter.Name)
+		if name != "status" && !strings.HasPrefix(name, "tag:") {
+			return nil, fmt.Errorf("awsfake: DescribeVolumes filter %q is not modelled", name)
+		}
+	}
+	var out []ec2types.Volume
+	if len(params.VolumeIds) > 0 {
+		for _, id := range params.VolumeIds {
+			v, ok := f.store.Volumes[id]
+			if !ok {
+				return nil, notFound("InvalidVolume.NotFound", id)
+			}
+			out = append(out, *v)
+		}
+		return &ec2.DescribeVolumesOutput{Volumes: out}, nil
+	}
+	for _, id := range slices.Sorted(maps.Keys(f.store.Volumes)) {
+		v := f.store.Volumes[id]
+		if volumeMatches(v, params.Filters) {
+			out = append(out, *v)
+		}
+	}
+	return &ec2.DescribeVolumesOutput{Volumes: out}, nil
+}
+
+// volumeMatches reports whether v matches every filter (values within one
+// filter are alternatives).
+func volumeMatches(v *ec2types.Volume, filters []ec2types.Filter) bool {
+	for _, filter := range filters {
+		name := aws.ToString(filter.Name)
+		var got string
+		if name == "status" {
+			got = string(v.State)
+		} else {
+			key := strings.TrimPrefix(name, "tag:")
+			i := slices.IndexFunc(v.Tags, func(t ec2types.Tag) bool { return aws.ToString(t.Key) == key })
+			if i < 0 {
+				return false
+			}
+			got = aws.ToString(v.Tags[i].Value)
+		}
+		if !slices.Contains(filter.Values, got) {
+			return false
+		}
+	}
+	return true
+}
+
+func (f *FakeEC2) DeleteVolume(ctx context.Context, params *ec2.DeleteVolumeInput, optFns ...func(*ec2.Options)) (*ec2.DeleteVolumeOutput, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.record("DeleteVolume", params)
+	if err := f.store.failure("DeleteVolume"); err != nil {
+		return nil, err
+	}
+	id := aws.ToString(params.VolumeId)
+	if _, ok := f.store.Volumes[id]; !ok {
+		return nil, notFound("InvalidVolume.NotFound", id)
+	}
+	delete(f.store.Volumes, id)
+	return &ec2.DeleteVolumeOutput{}, nil
+}
+
+// SeedVolume stores a copy of v, assigning a VolumeId when v has none, and
+// returns the id.
+func (s *Store) SeedVolume(v ec2types.Volume) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if aws.ToString(v.VolumeId) == "" {
+		v.VolumeId = aws.String(s.nextID("vol"))
+	}
+	id := aws.ToString(v.VolumeId)
+	s.Volumes[id] = &v
+	return id
 }
 
 // ---- Tags ----

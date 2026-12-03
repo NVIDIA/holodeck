@@ -18,6 +18,7 @@ package common
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -67,6 +68,10 @@ func GetHostURL(env *v1alpha1.Environment, nodeName string, preferControlPlane b
 		}
 	case v1alpha1.ProviderSSH:
 		return env.Spec.HostUrl, nil
+	case v1alpha1.ProviderEKS:
+		// The nodes of an eks environment are managed node groups that
+		// take no SSH; the commands that need a host reject eks first.
+		return "", errors.New("provider eks has no SSH host")
 	}
 
 	return "", fmt.Errorf("unable to determine host URL")

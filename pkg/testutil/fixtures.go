@@ -64,6 +64,25 @@ func ValidSSHEnvironment() *v1alpha1.Environment {
 	}
 }
 
+// ValidEKSEnvironment returns a minimal valid EKS environment configuration
+// for testing purposes: one CPU node group in us-west-2.
+func ValidEKSEnvironment() *v1alpha1.Environment {
+	return &v1alpha1.Environment{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-eks",
+		},
+		Spec: v1alpha1.EnvironmentSpec{
+			Provider: v1alpha1.ProviderEKS,
+			EKS: &v1alpha1.EKSSpec{
+				Region: "us-west-2",
+				NodeGroups: []v1alpha1.EKSNodeGroupSpec{
+					{Name: "cpu", InstanceType: "t3.medium", Count: 1},
+				},
+			},
+		},
+	}
+}
+
 // ValidEnvironmentWithKubernetes returns an environment with Kubernetes
 // configuration for testing.
 func ValidEnvironmentWithKubernetes() *v1alpha1.Environment {

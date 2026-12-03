@@ -18,6 +18,7 @@ package scp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -153,6 +154,11 @@ func (m command) run(src, dst string) error {
 	instance, err := manager.GetInstance(instanceID)
 	if err != nil {
 		return fmt.Errorf("failed to get instance: %w", err)
+	}
+	// An eks environment has no node to copy files to or from; reject it
+	// before any host lookup or dial.
+	if instance.Provider == v1alpha1.ProviderEKS {
+		return errors.New("scp is not supported for provider eks")
 	}
 
 	// Load environment for SSH details

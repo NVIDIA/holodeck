@@ -18,34 +18,88 @@ package ci
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
+	cleanuppkg "github.com/NVIDIA/holodeck/pkg/cleanup"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 )
 
-const (
-	cachedir           = "/github/workspace/.cache"
-	cacheFile          = "/github/workspace/.cache/holodeck.yaml"
-	kubeconfig         = "/github/workspace/kubeconfig"
-	sshKeyFile         = "/github/workspace/.cache/key"
-	holodeckSSHKeyFile = "/github/workspace/holodeck_ssh_key"
-)
+// workspace is the directory GitHub Actions mounts into the Action
+// container.
+const workspace = "/github/workspace"
 
+// runner runs the Action in a workspace. Its eks provider and cleaner
+// options are passed to every eks provider and cleaner it builds; the
+// Action passes none, tests pass fake clients.
+type runner struct {
+	log         *logger.FunLogger
+	workspace   string
+	eksOpts     []eks.Option
+	cleanerOpts []cleanuppkg.CleanerOption
+	// chown changes a file's owner and group: os.Chown, unless a test
+	// replaces it.
+	chown func(name string, uid, gid int) error
+}
+
+// newRunner returns a runner on the GitHub Actions workspace.
+func newRunner(log *logger.FunLogger) *runner {
+	return &runner{log: log, workspace: workspace, chown: os.Chown}
+}
+
+// cacheDir holds the cache file and the SSH key. The main step creates it,
+// so the post step, finding it, cleans up instead of creating again.
+func (r *runner) cacheDir() string { return filepath.Join(r.workspace, ".cache") }
+
+// cacheFile is the provider's cache file.
+func (r *runner) cacheFile() string { return filepath.Join(r.cacheDir(), "holodeck.yaml") }
+
+// kubeconfig is where the Action writes the environment's kubeconfig.
+func (r *runner) kubeconfig() string { return filepath.Join(r.workspace, "kubeconfig") }
+
+// sshKeyFile is the SSH private key the provisioner uses.
+func (r *runner) sshKeyFile() string { return filepath.Join(r.cacheDir(), "key") }
+
+// holodeckSSHKeyFile is the SSH private key a workflow may place in the
+// workspace instead of setting AWS_SSH_KEY.
+func (r *runner) holodeckSSHKeyFile() string { return filepath.Join(r.workspace, "holodeck_ssh_key") }
+
+// configPath returns the path of the environment file INPUT_HOLODECK_CONFIG
+// names in the workspace.
+func (r *runner) configPath() (string, error) {
+	name := os.Getenv("INPUT_HOLODECK_CONFIG")
+	if name == "" {
+		return "", errors.New("config file not provided")
+	}
+	return filepath.Join(r.workspace, name), nil
+}
+
+// Run runs the Action's create mode: the main step creates the environment,
+// and the post step deletes it.
 func Run(log *logger.FunLogger) error {
+	return newRunner(log).run()
+}
+
+// run creates the environment when the cache directory does not exist (the
+// main step), cleaning up after a failed create; otherwise (the post step)
+// it deletes the environment unless the cache says it is Terminated.
+func (r *runner) run() error {
 	// Get GitHub Actions INPUT_* vars
 	err := readInputs()
 	if err != nil {
 		return err
 	}
 
-	_, err = os.Stat(cachedir)
+	_, err = os.Stat(r.cacheDir())
 	if os.IsNotExist(err) {
-		if err := entrypoint(log); err != nil {
-			log.Error(err)
-			if err := cleanup(log); err != nil {
+		if err := r.entrypoint(); err != nil {
+			r.log.Error(err)
+			if err := r.cleanup(); err != nil {
 				return err
 			}
 			return err
@@ -54,13 +108,13 @@ func Run(log *logger.FunLogger) error {
 	}
 
 	// Check if cache condition is Terminated
-	if ok, err := isTerminated(log); ok {
-		log.Info("Environment condition is Terminated no need to run Holodeck")
+	if ok, err := r.isTerminated(); ok {
+		r.log.Info("Environment condition is Terminated no need to run Holodeck")
 		return nil
 	} else if err != nil {
-		log.Warning("%s", err.Error())
+		r.log.Warning("%s", err.Error())
 	}
-	if err := cleanup(log); err != nil {
+	if err := r.cleanup(); err != nil {
 		return err
 	}
 

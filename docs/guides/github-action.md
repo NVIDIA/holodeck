@@ -110,6 +110,75 @@ spec:
 The path in `holodeck_config` is relative to the repository root
 (`$GITHUB_WORKSPACE`). The action prepends the workspace path automatically.
 
+## EKS Environments
+
+Set `provider: eks` in the `holodeck_config` file to create an Amazon EKS
+cluster with managed node groups instead of EC2 instances. The
+[EKS guide](eks.md) describes the `spec.eks` fields, what Holodeck creates, and
+the IAM policy the CI principal needs.
+
+```yaml
+jobs:
+  eks-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # For the kubectl steps, which run on the runner host.
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Holodeck EKS environment
+        uses: NVIDIA/holodeck@main
+        with:
+          aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          holodeck_config: "tests/data/eks.yml"
+
+      - name: Run tests
+        run: kubectl --kubeconfig "$GITHUB_WORKSPACE/kubeconfig" get nodes
+```
+
+For `provider: eks`:
+
+- `aws_ssh_key` is not needed. Holodeck does not SSH into EKS nodes.
+- The action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig` whatever
+  `kubernetes.install` says. The cluster name is `ci<attempt>-<sha8>-<uid8>`.
+  The file has mode `0600` and belongs to the owner of the workspace, the
+  user the later steps run as, so they can read it although the action's
+  container runs as root.
+- The kubeconfig authenticates with `aws eks get-token`. Steps that run
+  `kubectl` run on the runner host, not in the action's container, so the
+  runner host needs the `aws` CLI and AWS credentials in the step's
+  environment. The `aws_access_key_id` and `aws_secret_access_key` inputs reach
+  only the action's container: pass the same credentials to the later steps,
+  as job-level `env` (above) or with `aws-actions/configure-aws-credentials`.
+  The identity that created the cluster is its admin; any other identity needs
+  an EKS access entry, which Holodeck does not create. The action image does
+  not include the `aws` CLI, and Holodeck does not need it there.
+- Allow about 35 minutes of job time per create-and-delete cycle in the
+  typical case, plus the time your tests take, and set `timeout-minutes` to
+  match. Holodeck's waits are bounded: 30 minutes each for the cluster and the
+  node groups to become ACTIVE and to be deleted, 10 minutes for the device
+  plugin and 10 for network interfaces to be released. A cycle in which every
+  wait runs to its bound takes about 2.5 hours.
+- The post-entrypoint deletes the environment by the names recorded at create
+  time, including the load balancers (Classic or NLB) that the workload's
+  `type: LoadBalancer` Services created. A delete took 11 minutes in a run
+  with one CPU node and 13 to 17 minutes in the design spike, so a cancelled
+  job may not finish its cleanup.
+- Holodeck's periodic workflow sweeps its CI account every 12 hours and tears
+  down EKS clusters older than 6 hours in stale VPCs, plus orphaned
+  `/holodeck/` roles, once the release its `uses:` line pins has EKS support
+  (see the [EKS guide](eks.md#delete-and-cleanup)). The worst-case leak window
+  after a killed job is about 18 hours, roughly $10 at g4dn.xlarge. If your
+  jobs use another AWS account, schedule the cleanup mode below there.
+- CI that tests its own device plugin, GPU Operator or DRA driver must set
+  `spec.eks.devicePlugin.install: false`, or the job tests Holodeck's upstream
+  v0.19.3 device plugin instead of the build under test.
+
 ## Cleanup Mode: Periodic VPC Maintenance
 
 Use `action: cleanup` in a scheduled workflow to remove stale VPCs that were
@@ -150,6 +219,48 @@ When `force_cleanup` is `false` (the default), Holodeck checks the GitHub
 job status associated with each VPC before deleting it. Set `force_cleanup`
 to `true` to skip that check and delete resources unconditionally.
 
+For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
+(load balancers, node groups, the cluster, its owned volumes and its
+`/holodeck/` roles), then the VPC, and runs the leak check; an error there
+leaves the rest of that VPC in place. It does not check the cluster's age, so
+pass only VPCs you mean to delete: Holodeck's periodic workflow selects them
+with `scripts/select-stale-vpcs.sh`, which skips a VPC whose cluster is younger
+than the hours it is given.
+
+After the VPCs, and also when one failed, the action deletes the IAM roles
+under `/holodeck/`, tagged for the cleanup's region, whose EKS cluster no
+longer exists and that are at least 6 hours old. `vpc_ids` may be empty; the
+action then only sweeps those roles.
+
+Cleanup mode needs the EC2 and ELB permissions it needed before EKS support,
+and also `ec2:DeleteNetworkInterface` for the network interfaces in state
+`available`. When that one is denied, it warns and goes on with the remaining
+steps. The EKS and IAM read actions below are optional: without them it warns
+and cleans as before; with them it also tears down the EKS clusters in each
+VPC and sweeps the orphaned roles.
+
+- `eks:ListClusters`, for every VPC, even when no VPC holds a cluster. When
+  it is denied, the cleanup of that VPC warns and takes the steps it took
+  before EKS support.
+- `eks:DescribeCluster`, `eks:ListNodegroups` and `eks:DescribeNodegroup`,
+  for each cluster that `eks:ListClusters` returns. When one of them is
+  denied, the cleanup of that VPC fails with nothing in it deleted.
+  `iam:GetRole` is needed for the leak check of a torn-down cluster's roles.
+- `iam:ListRoles` and `iam:GetRole`, and `eks:DescribeCluster` for the
+  cluster each role names, for the role sweep. When `iam:ListRoles` is
+  denied, the sweep is skipped with a warning and the run does not fail; a
+  role whose `iam:GetRole` or `eks:DescribeCluster` is denied is kept with a
+  warning.
+
+The [IAM policy for CI](eks.md#iam-policy-for-ci)
+(`docs/iam/holodeck-eks-ci-policy.json`) grants these and the deletes they
+lead to; [cleanup](../commands/cleanup.md#permissions) lists every action.
+The stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
+`aws eks list-clusters` and `aws eks describe-cluster` too. When
+`eks:ListClusters` is denied, it warns and selects VPCs by their instances
+alone, as before EKS support; any other failure of either call exits 3 and
+selects no VPC.
+
 ## Tips
 
 ### Store credentials as repository secrets
@@ -175,9 +286,9 @@ variables), you can omit those inputs entirely.
 
 ### Kubeconfig output location
 
-When `kubernetes.install` is `true` in your config, the action writes the
-kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent steps can reference
-it directly:
+When `kubernetes.install` is `true` in your config, or the provider is `eks`,
+the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent
+steps can reference it directly:
 
 ```yaml
 - name: Run kubectl

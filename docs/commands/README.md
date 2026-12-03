@@ -11,6 +11,15 @@ commands.
 - [list](list.md) - List all environments
 - [status](status.md) - Check the status of an environment
 - [dryrun](dryrun.md) - Perform a dry run of environment creation
+- [get](get.md) - Write a kubeconfig or print an SSH config entry
+
+### EKS Environments
+
+For `provider: eks`, the `create`, `dryrun`, `list`, `status`, `describe`,
+`get kubeconfig`, `delete` and `cleanup` commands apply. `create --provision`,
+`ssh`, `scp`, `update`, `status --live` and `get ssh-config` fail with
+`<command> is not supported for provider eks`, before any AWS call or SSH
+dial. See the [EKS guide](../guides/eks.md#commands).
 
 ### OS Commands
 

@@ -30,9 +30,18 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/testutil/mocks"
 )
+
+// emptyEKSFakes returns opts plus the EKS, IAM and Classic ELB clients of a
+// new, empty awsfake, so a cleaner built from them finds no EKS cluster in a
+// VPC and makes no EKS, IAM or Classic ELB call outside the process.
+func emptyEKSFakes(opts ...CleanerOption) []CleanerOption {
+	f := awsfake.New()
+	return append(opts, WithEKSClient(f.EKS), WithIAMClient(f.IAM), WithELBClient(f.ELB))
+}
 
 var _ = Describe("Cleanup Package", func() {
 
@@ -147,7 +156,7 @@ var _ = Describe("Cleanup Package", func() {
 
 		Context("input validation", func() {
 			It("should reject invalid repository format", func() {
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC2))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC2))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				_, err = cleaner.CheckGitHubJobsCompleted(context.Background(), "invalid", "12345", "token")
@@ -156,7 +165,7 @@ var _ = Describe("Cleanup Package", func() {
 			})
 
 			It("should reject invalid runID format", func() {
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC2))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC2))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				_, err = cleaner.CheckGitHubJobsCompleted(context.Background(), "org/repo", "abc", "token")
@@ -247,7 +256,7 @@ var _ = Describe("Cleanup Package", func() {
 
 		Describe("New with WithEC2Client", func() {
 			It("should create cleaner with injected EC2 client", func() {
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(cleaner).NotTo(BeNil())
 			})
@@ -268,7 +277,7 @@ var _ = Describe("Cleanup Package", func() {
 					}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				value, err := cleaner.GetTagValue(context.Background(), "vpc-12345", "GitHubRepository")
@@ -285,7 +294,7 @@ var _ = Describe("Cleanup Package", func() {
 					}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				value, err := cleaner.GetTagValue(context.Background(), "vpc-12345", "NonExistent")
@@ -300,7 +309,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("AWS error")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				_, err = cleaner.GetTagValue(context.Background(), "vpc-12345", "SomeKey")
@@ -355,7 +364,7 @@ var _ = Describe("Cleanup Package", func() {
 			})
 
 			It("should successfully delete empty VPC", func() {
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -369,7 +378,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("instance lookup failed")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -384,7 +393,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("security group lookup failed")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -399,7 +408,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("subnet lookup failed")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -414,7 +423,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("route table lookup failed")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -429,7 +438,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("gateway lookup failed")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -456,7 +465,7 @@ var _ = Describe("Cleanup Package", func() {
 					return &ec2.DeleteSubnetOutput{}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -489,7 +498,7 @@ var _ = Describe("Cleanup Package", func() {
 					return &ec2.DeleteInternetGatewayOutput{}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -522,7 +531,7 @@ var _ = Describe("Cleanup Package", func() {
 					return &ec2.DeleteSecurityGroupOutput{}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -604,7 +613,7 @@ var _ = Describe("Cleanup Package", func() {
 					return &ec2.DeleteSecurityGroupOutput{}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -622,7 +631,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, fmt.Errorf("operation error EC2: DeleteVpc, https response error StatusCode: 400, api error InvalidVpcID.NotFound: The vpc ID '%s' does not exist", *params.VpcId)
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-already-gone")
@@ -638,7 +647,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("VPC has dependencies")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Use a context that won't timeout during retries for this test
@@ -691,7 +700,7 @@ var _ = Describe("Cleanup Package", func() {
 			})
 
 			It("should succeed when no GitHub tags exist", func() {
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.CleanupVPC(context.Background(), "vpc-12345")
@@ -705,7 +714,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("failed to describe tags")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.CleanupVPC(context.Background(), "vpc-12345")
@@ -748,7 +757,7 @@ var _ = Describe("Cleanup Package", func() {
 					return &ec2.DescribeTagsOutput{}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				// When GITHUB_TOKEN is not set, cleanup should still proceed
@@ -774,7 +783,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, errors.New("failed to describe tags")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.CleanupVPC(context.Background(), "vpc-12345")
@@ -838,7 +847,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, fmt.Errorf("InvalidInternetGatewayID.NotFound: igw-gone does not exist")
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -903,7 +912,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, fmt.Errorf("InvalidGroup.NotFound: The security group '%s' does not exist", *params.GroupId)
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -960,7 +969,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, fmt.Errorf("InvalidSubnetID.NotFound: The subnet ID '%s' does not exist", *params.SubnetId)
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -1034,7 +1043,7 @@ var _ = Describe("Cleanup Package", func() {
 					return nil, fmt.Errorf("InvalidRouteTableID.NotFound: The routeTable ID '%s' does not exist", *params.RouteTableId)
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
@@ -1110,7 +1119,7 @@ var _ = Describe("Cleanup Package", func() {
 					return &ec2.DeleteRouteTableOutput{}, nil
 				}
 
-				cleaner, err := New(log, "us-west-2", WithEC2Client(mockEC))
+				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
 				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")

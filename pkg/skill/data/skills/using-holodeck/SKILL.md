@@ -1,12 +1,12 @@
 ---
 name: using-holodeck
-description: Use when the user wants to provision, manage, or destroy GPU-enabled test environments via the holodeck CLI. Covers env.yaml config, create/dryrun/list/status/ssh/scp/delete/cleanup/get/os workflows, and common pitfalls.
+description: Use when the user wants to provision, manage, or destroy GPU-enabled test environments (AWS EC2 instances, Amazon EKS clusters, SSH hosts) via the holodeck CLI. Covers env.yaml config, provider eks, create/dryrun/list/status/describe/ssh/scp/delete/cleanup/get/os workflows, and common pitfalls.
 ---
 
 # Using the holodeck CLI
 
-Holodeck provisions ephemeral GPU-enabled environments (AWS EC2 or
-existing SSH targets) for end-to-end testing of NVIDIA Kubernetes
+Holodeck provisions ephemeral GPU-enabled environments (AWS EC2, Amazon
+EKS, or existing SSH targets) for end-to-end testing of NVIDIA Kubernetes
 components: GPU Operator, device-plugin, container toolkit, and DRA
 drivers. It handles K8s install, NVIDIA stack install, and teardown.
 
@@ -58,6 +58,100 @@ For multi-node clusters, replace `instance:` with `cluster:` (see
 `examples/aws_cluster_ha.yaml`). For pre-existing SSH targets, set
 `provider: ssh` and configure `auth.privateKey` / instance host.
 
+### EKS clusters (provider: eks)
+
+For an Amazon EKS cluster (managed control plane plus EKS managed node
+groups, built by AWS, no SSH), set `provider: eks` and describe it
+under `spec.eks` (see `examples/eks_cpu.yaml` and
+`examples/eks_gpu.yaml`):
+
+```yaml
+apiVersion: holodeck.nvidia.com/v1alpha1
+kind: Environment
+metadata:
+  name: eks-gpu
+spec:
+  provider: eks
+  eks:
+    region: us-east-1
+    nodeGroups:
+      - name: gpu
+        instanceType: g4dn.xlarge
+        count: 1               # min = max = desired
+        # amiType: AL2023_x86_64_NVIDIA   # default chosen from the type
+```
+
+EKS workflow:
+
+```bash
+holodeck dryrun -f env.yaml                   # zones, AMI types, VPC and GPU vCPU quotas
+holodeck create -f env.yaml -k ./kubeconfig   # ~15 min; prints the instance ID
+kubectl --kubeconfig ./kubeconfig get nodes
+holodeck get kubeconfig <id> -o ./kubeconfig  # write it again later
+holodeck describe <id>                        # cluster, region, endpoint, node groups
+holodeck delete <id>                          # ~11-17 min, ends with a leak check
+```
+
+EKS specifics:
+
+- The region is `spec.eks.region`; `AWS_REGION` is ignored. Each node
+  group needs `name`, `instanceType` and `count` (min = max =
+  desired); `amiType`, `diskSizeGB` and `labels` are optional.
+- Run `dryrun` before any GPU node group: `create` does not read the
+  vCPU quotas, and an account's G and VT quota (`L-DB2E81BA`) can be 0
+  in a region. `dryrun` then fails before anything is created, one
+  line per failure, for example:
+
+  ```text
+  vCPU quota L-DB2E81BA (Running On-Demand G and VT instances) in us-west-2 is 0; node groups gpu need 4
+  ```
+
+- `create -k <path>` or `get kubeconfig <id>` (default path
+  `~/.kube/config-<id>`, `-o` for another) writes a kubeconfig that
+  runs `aws eks get-token`, so `kubectl` needs the aws CLI and
+  credentials for the identity that created the cluster; any other
+  identity needs an EKS access entry, which Holodeck does not create.
+  An `AWS_PROFILE` set while it is written is embedded. `get kubeconfig`
+  calls the EKS API, so it needs AWS credentials; `--node` does not
+  apply to eks.
+- `ssh`, `scp`, `update`, `status --live`, `get ssh-config` and
+  `create --provision` fail with
+  `<command> is not supported for provider eks`, before any AWS call;
+  use `kubectl` instead. `list`, `status` and `describe` read the cache
+  and need no credentials. `list` shows TYPE `single` and NODES `1` for
+  every eks environment; `describe` names the node groups.
+- `spec.instance`, `spec.cluster`, `spec.loadBalancer`,
+  `spec.customTemplates`, `spec.kernel`, `spec.auth` and `install: true`
+  on the driver, runtime, toolkit or kubernetes blocks are rejected
+  before anything is created.
+- An instance type with GPUs but no NVIDIA GPU is refused, whatever
+  `amiType` says, and an explicit `amiType` must match the type's
+  architecture.
+- Node groups on NVIDIA types get the NVIDIA AMI by default, and
+  Holodeck installs the upstream NVIDIA device plugin v0.19.3 on
+  them. When testing your own device plugin, GPU Operator or DRA
+  driver, set
+  `spec.eks.devicePlugin.install: false`.
+- `holodeck delete <id>` tears down by the IDs the cache records: load
+  balancers, node groups, cluster, owned EBS volumes, the two IAM
+  roles and the VPC, then a leak check. Every step treats NotFound as
+  done. On any failure, `leak check failed: <kind> <id> still exists`
+  included, the cache file stays and `list` still shows the
+  environment: run `holodeck delete <id>` again. Use the same
+  `AWS_PROFILE` as for `create`.
+- A failed `create` rolls back what it made and keeps the cache file:
+  `list` shows `terminated`, or `degraded (v1alpha1.RollbackFailed)`
+  when the rollback failed too. `holodeck delete <id>` removes what is
+  left.
+- `holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears
+  the cluster down too, with no age check. Its default `--timeout` of
+  75m lets every EKS wait run to its bound; do not pass a shorter one.
+  Prefer `holodeck delete <id>` while the environment is in the cache.
+  The EKS and IAM read permissions are optional for `cleanup`: without
+  `eks:ListClusters` it warns and cleans the VPC as before EKS support,
+  without looking for clusters; with it, it also tears them down.
+- Full reference: `docs/guides/eks.md`.
+
 Run `holodeck os list` to discover supported OS identifiers. Today
 that includes `ubuntu-20.04/22.04/24.04/26.04`, `rocky-9`,
 `fedora-42`, and `amazon-linux-2023` (some are containerd-only —
@@ -79,7 +173,8 @@ money.
 holodeck create -f env.yaml --provision
 ```
 Drop `--provision` to create the instance without installing the
-Kubernetes/NVIDIA stack.
+Kubernetes/NVIDIA stack. For `provider: eks`, never pass `--provision`
+(it is refused); pass `-k ./kubeconfig` instead.
 
 **List active environments:**
 ```bash
@@ -113,6 +208,9 @@ holodeck get kubeconfig <instance-id> -o ./my.kubeconfig # -o is an output PATH 
 holodeck get ssh-config <instance-id>                    # prints SSH config snippet to stdout
 ```
 
+For eks, `get kubeconfig` writes the kubeconfig from the EKS API
+instead of downloading it, and `get ssh-config` is refused.
+
 **Update an existing environment** — bare `update <id>` is a no-op
 ("No changes to apply"):
 ```bash
@@ -127,6 +225,9 @@ holodeck update <id> --label team=gpu-infra     # repeatable
 ```bash
 holodeck delete <instance-id>
 ```
+
+For eks, `delete` ends with a leak check; when it fails, run it again
+(see the EKS specifics above).
 
 **Clean up orphaned AWS VPC resources (when a provision failed
 mid-flight)** — region is required either via `--region` or the
@@ -191,6 +292,13 @@ Read commands (`list`, `status`, `describe`) accept
   cached envs.
 - **VPC leak** — failed provisions sometimes leave VPCs orphaned. Use
   `holodeck cleanup vpc-<id>` to remove them.
+- **EKS leak**: an eks environment bills while it exists (the control
+  plane alone about $0.10 per hour). While it is in the cache, run
+  `holodeck delete <id>` again rather than `cleanup`; it finds every
+  resource by the IDs `create` recorded.
+- **EKS GPU quota**: a GPU node group needs room in the region's G and
+  VT (`L-DB2E81BA`) or P (`L-417A185B`) vCPU quota; only `dryrun`
+  checks it.
 
 ## Anti-patterns
 

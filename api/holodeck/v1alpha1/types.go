@@ -29,7 +29,7 @@ var (
 
 // EnvironmentSpec defines the desired state of infra provider
 type EnvironmentSpec struct {
-	// +kubebuilder:validation:Enum=aws;ssh
+	// +kubebuilder:validation:Enum=aws;ssh;eks
 	Provider Provider `json:"provider"`
 
 	Auth `json:"auth"`
@@ -74,6 +74,11 @@ type EnvironmentSpec struct {
 	// CustomTemplates defines user-provided scripts to execute during provisioning.
 	// +optional
 	CustomTemplates []CustomTemplate `json:"customTemplates,omitempty"`
+
+	// EKS defines an EKS cluster. Required for provider eks, rejected for
+	// every other provider.
+	// +optional
+	EKS *EKSSpec `json:"eks,omitempty"`
 }
 
 type Provider string
@@ -84,6 +89,9 @@ const (
 	// ProviderSSH means the user already has a running instance
 	// and wants to use it as the infra provider via SSH
 	ProviderSSH Provider = "ssh"
+	// ProviderEKS means the infra provider is an EKS cluster with managed
+	// node groups
+	ProviderEKS Provider = "eks"
 
 	// Possible values for the Conditions field
 	ConditionProgressing string = "Progressing"
@@ -476,6 +484,10 @@ type EnvironmentStatus struct {
 	// +optional
 
 	Components *ComponentsStatus `json:"components,omitempty"`
+
+	// EKS records the resources created for provider eks.
+	// +optional
+	EKS *EKSStatus `json:"eks,omitempty"`
 }
 
 //+kubebuilder:object:root=true

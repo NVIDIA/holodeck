@@ -24,6 +24,7 @@ import (
 
 	"github.com/NVIDIA/holodeck/internal/instances"
 	"github.com/NVIDIA/holodeck/internal/logger"
+	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 
 	cli "github.com/urfave/cli/v3"
 )
@@ -31,12 +32,17 @@ import (
 type command struct {
 	log       *logger.FunLogger
 	cachePath string
+	// eksOpts are passed to the eks provider that deletes an eks
+	// environment; tests inject fake clients.
+	eksOpts []eks.Option
 }
 
-// NewCommand constructs the delete command with the specified logger
-func NewCommand(log *logger.FunLogger) *cli.Command {
+// NewCommand constructs the delete command with the specified logger.
+// eksOpts are passed to the eks provider that deletes an eks environment.
+func NewCommand(log *logger.FunLogger, eksOpts ...eks.Option) *cli.Command {
 	c := command{
-		log: log,
+		log:     log,
+		eksOpts: eksOpts,
 	}
 	return c.build()
 }
@@ -67,7 +73,7 @@ func (m command) build() *cli.Command {
 }
 
 func (m command) run(cmd *cli.Command) error {
-	manager := instances.NewManager(m.log, m.cachePath)
+	manager := instances.NewManager(m.log, m.cachePath, instances.WithEKSOptions(m.eksOpts...))
 
 	// Process each instance ID provided as an argument
 	for _, instanceID := range cmd.Args().Slice() {

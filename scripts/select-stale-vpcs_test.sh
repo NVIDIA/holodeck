@@ -14,7 +14,8 @@
 # limitations under the License.
 
 # Tests for select-stale-vpcs.sh. A PATH-shim `aws` stub serves canned
-# describe-vpcs and describe-instances text; no AWS call is ever made.
+# describe-vpcs, describe-instances, eks list-clusters and eks
+# describe-cluster text, and logs every call; no AWS call is ever made.
 #
 # Needs GNU date (as on the Linux CI runners). On macOS, put a `date` shim
 # that execs gdate first on PATH.
@@ -38,11 +39,14 @@ NOW=1795694400
 mkdir -p "$WORK/bin"
 cat >"$WORK/bin/aws" <<'STUB'
 #!/usr/bin/env bash
-# Fake aws. Serves $FIXTURES/vpcs and $FIXTURES/instances-<vpc>; a sibling
-# <file>.rc makes that call fail with the rc it holds. Any call whose shape
+# Fake aws. Appends each call's arguments to $FIXTURES/calls and serves
+# $FIXTURES/vpcs, $FIXTURES/instances-<vpc>, $FIXTURES/clusters and
+# $FIXTURES/describe-<cluster>; a sibling <file>.rc makes that call fail with
+# the rc it holds, printing <file>.stderr when it exists. Any call whose shape
 # differs from the production call is rejected with rc 97.
 set -euo pipefail
 args="$*"
+printf '%s\n' "$args" >>"$FIXTURES/calls"
 case "$args" in
 "ec2 describe-vpcs --region us-west-2 --filters Name=tag:Project,Values=holodeck Name=tag:Environment,Values=cicd --query Vpcs[].VpcId --output text")
 	f="$FIXTURES/vpcs"
@@ -52,13 +56,25 @@ case "$args" in
 	vpc=${vpc%% *}
 	f="$FIXTURES/instances-$vpc"
 	;;
+"eks list-clusters --region us-west-2 --query clusters --output text")
+	f="$FIXTURES/clusters"
+	;;
+"eks describe-cluster --region us-west-2 --name "*" --query [cluster.resourcesVpcConfig.vpcId,cluster.createdAt] --output text")
+	name=${args#*--name }
+	name=${name%% *}
+	f="$FIXTURES/describe-$name"
+	;;
 *)
 	echo "aws stub: unexpected call: $args" >&2
 	exit 97
 	;;
 esac
 if [[ -f "$f.rc" ]]; then
-	echo "aws stub: simulated failure" >&2
+	if [[ -f "$f.stderr" ]]; then
+		cat "$f.stderr" >&2
+	else
+		echo "aws stub: simulated failure" >&2
+	fi
 	exit "$(cat "$f.rc")"
 fi
 if [[ ! -f "$f" ]]; then
@@ -79,8 +95,11 @@ fail=0
 rc=0
 FIX=""
 
+# new_fixtures: a new fixture directory whose eks list-clusters lists no
+# cluster.
 new_fixtures() {
 	FIX=$(mktemp -d "$WORK/fix.XXXXXX")
+	: >"$FIX/clusters"
 }
 
 # vpcs <id>...: describe-vpcs text output (one tab-separated line, or empty).
@@ -106,9 +125,31 @@ instances() {
 	done
 }
 
-# fail_call <fixture> <rc>: that aws call exits <rc>.
+# clusters <name>...: eks list-clusters text output, which the aws CLI prints
+# as one tab-separated line, like describe-vpcs (or empty).
+clusters() {
+	if [[ $# -eq 0 ]]; then
+		: >"$FIX/clusters"
+	else
+		(
+			IFS=$'\t'
+			printf '%s\n' "$*"
+		) >"$FIX/clusters"
+	fi
+}
+
+# cluster <name> <vpc> <created-at>: eks describe-cluster text output.
+cluster() {
+	printf '%s\t%s\n' "$2" "$3" >"$FIX/describe-$1"
+}
+
+# fail_call <fixture> <rc> [<stderr>]: that aws call exits <rc>, printing
+# <stderr> when given.
 fail_call() {
 	echo "$2" >"$FIX/$1.rc"
+	if [[ $# -gt 2 ]]; then
+		printf '%s\n' "$3" >"$FIX/$1.stderr"
+	fi
 }
 
 # run <command>...: runs with the stub first on PATH and no usable AWS credentials.
@@ -125,13 +166,28 @@ run_default() {
 	run env AWS_REGION=us-west-2 HOLODECK_NOW_EPOCH="$NOW" bash "$SUBJECT" 6
 }
 
-# check <name> <want-rc> <want-stdout> [<want-stderr-line>]
+# check <name> <want-rc> <want-stdout> [<want-stderr-line> [<want-call>]]
 #   want-stdout "" means stdout must be zero bytes; otherwise stdout must be
 #   exactly that text plus one newline.
 #   want-stderr-line "" means stderr must be empty; otherwise that exact line
 #   must appear on stderr.
+#   want-call, when given, is an aws call (its arguments) that must appear as
+#   an exact line in $FIX/calls.
 check() {
-	local name=$1 want_rc=$2 want_out=$3 want_err=${4:-} ok=1
+	check_stderr_as line "$@"
+}
+
+# check_only_stderr <name> <want-rc> <want-stdout> <want-stderr> [<want-call>]
+#   as check, but stderr must be exactly <want-stderr> plus one newline: a
+#   second line, such as a repeated warning or the aws CLI's own error, fails.
+check_only_stderr() {
+	check_stderr_as exact "$@"
+}
+
+# check_stderr_as <line|exact> <check arguments>...: check's body; line
+# finds want-stderr-line among the stderr lines, exact compares all of stderr.
+check_stderr_as() {
+	local mode=$1 name=$2 want_rc=$3 want_out=$4 want_err=${5:-} want_call=${6:-} ok=1
 	if [[ $rc -ne $want_rc ]]; then
 		ok=0
 	fi
@@ -142,8 +198,13 @@ check() {
 	fi
 	if [[ -z $want_err ]]; then
 		if [[ -s "$WORK/err" ]]; then ok=0; fi
+	elif [[ $mode == exact ]]; then
+		if ! cmp -s "$WORK/err" <(printf '%s\n' "$want_err"); then ok=0; fi
 	else
 		if ! grep -qxF -- "$want_err" "$WORK/err"; then ok=0; fi
+	fi
+	if [[ -n $want_call ]] && ! grep -qxF -- "$want_call" "$FIX/calls" 2>/dev/null; then
+		ok=0
 	fi
 	if [[ $ok -eq 1 ]]; then
 		echo "PASS $name (rc=$rc)"
@@ -151,6 +212,10 @@ check() {
 	else
 		echo "FAIL $name: rc=$rc want $want_rc; stdout='$(cat "$WORK/out")' want '$want_out'"
 		sed 's/^/    stderr: /' "$WORK/err"
+		if [[ -n $want_call ]]; then
+			echo "    want call: $want_call"
+			sed 's/^/    call: /' "$FIX/calls" 2>/dev/null || true
+		fi
 		fail=$((fail + 1))
 	fi
 }
@@ -214,9 +279,11 @@ instances vpc-0e5 i-0e5 None
 run_default
 check unparseable_launch_time 4 "" "select-stale-vpcs: cannot parse LaunchTime 'None' of instance i-0e5 in vpc-0e5"
 
-# No VPCs at all: exit 0, nothing on stdout.
+# No VPCs at all: exit 0, nothing on stdout. eks list-clusters is not
+# called (it would fail here): without VPCs there is nothing to check.
 new_fixtures
 vpcs
+fail_call clusters 254
 run_default
 check no_vpcs 0 "" ""
 
@@ -268,6 +335,164 @@ check usage_no_region 2 "" "select-stale-vpcs: AWS_REGION is not set"
 
 run env AWS_REGION=us-west-2 HOLODECK_NOW_EPOCH=yesterday bash "$SUBJECT" 6
 check usage_bad_now 2 "" "select-stale-vpcs: HOLODECK_NOW_EPOCH is not an epoch: 'yesterday'"
+
+# The eks cases: vpc-0c3 has no live instance, so only an eks cluster in it
+# can keep it from being selected. DC is the describe-cluster call for ci1-a.
+DC="eks describe-cluster --region us-west-2 --name ci1-a --query [cluster.resourcesVpcConfig.vpcId,cluster.createdAt] --output text"
+
+# An eks cluster created 1h ago keeps its VPC.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+cluster ci1-a vpc-0c3 "$T_1H"
+run_default
+check eks_young_cluster_skipped 0 "" "skip vpc-0c3: eks cluster ci1-a created $T_1H, younger than 6h"
+
+# An eks cluster created 7h ago does not.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+cluster ci1-a vpc-0c3 "$T_7H"
+run_default
+check eks_old_cluster_selected 0 "vpc-0c3" "" "$DC"
+
+# A cluster exactly the floor old is not younger than the floor.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+cluster ci1-a vpc-0c3 "$T_6H"
+run_default
+check eks_exactly_6h_selected 0 "vpc-0c3" "" "$DC"
+
+# A young cluster in a VPC that describe-vpcs did not return keeps nothing.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+cluster ci1-a vpc-0zz "$T_1H"
+run_default
+check eks_other_vpc_ignored 0 "vpc-0c3" "" "$DC"
+
+# The aws CLI v1 prints createdAt as the wire value, a decimal epoch (T-8h).
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+cluster ci1-a vpc-0c3 1795665600.123
+run_default
+check eks_epoch_created_at 0 "vpc-0c3" "" "$DC"
+
+# eks list-clusters fails: exit 3, nothing on stdout.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254
+run_default
+check eks_list_clusters_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
+
+# eks list-clusters is denied, as for a principal with only the EC2
+# permissions the selector needed before EKS support: the one warning is all
+# of stderr (not the CLI's error, not twice), and the VPCs are selected by
+# their instances alone, as before.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254 \
+	"An error occurred (AccessDeniedException) when calling the ListClusters operation: User: arn:aws:iam::123456789012:user/ci is not authorized to perform: eks:ListClusters on resource: arn:aws:eks:us-west-2:123456789012:cluster/*"
+run_default
+check_only_stderr eks_list_clusters_denied_selected 0 "vpc-0c3" "select-stale-vpcs: eks:ListClusters is denied in us-west-2; selecting without the EKS cluster-age check"
+
+# eks list-clusters fails with another AWS error code whose message says
+# AccessDenied: only the CLI's (AccessDeniedException) code is a denial, so
+# this exits 3, as before.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254 \
+	"An error occurred (ThrottlingException) when calling the ListClusters operation: AccessDenied lookalike"
+run_default
+check eks_list_clusters_lookalike_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
+
+# eks list-clusters fails with another AWS error code: exit 3, as before.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254 \
+	"An error occurred (ExpiredTokenException) when calling the ListClusters operation: The security token included in the request is expired"
+run_default
+check eks_list_clusters_other_error_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
+
+# eks describe-cluster fails for another reason than a missing cluster:
+# exit 3, nothing on stdout.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+fail_call describe-ci1-a 254
+run_default
+check eks_describe_cluster_fails 3 "" "select-stale-vpcs: aws eks describe-cluster failed for ci1-a in us-west-2"
+
+# A cluster deleted between list-clusters and describe-cluster is skipped.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+fail_call describe-ci1-a 254 \
+	"An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: ci1-a."
+run_default
+check eks_cluster_vanished 0 "vpc-0c3" "skip eks cluster ci1-a: deleted during the sweep"
+
+# An unparseable createdAt (aws text output prints None for null): exit 4.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a
+cluster ci1-a vpc-0c3 None
+run_default
+check eks_unparseable_created_at 4 "" "select-stale-vpcs: cannot parse createdAt 'None' of eks cluster ci1-a"
+
+# Two clusters, listed on one line. DC_B is the describe-cluster call for
+# ci1-b, the second one listed.
+DC_B="eks describe-cluster --region us-west-2 --name ci1-b --query [cluster.resourcesVpcConfig.vpcId,cluster.createdAt] --output text"
+
+# Two clusters created 1h ago, one in each of two VPCs without instances, as
+# two creates within 6h before either has nodes: both VPCs are kept, the
+# first one too.
+new_fixtures
+vpcs vpc-0c3 vpc-0d4
+instances vpc-0c3
+instances vpc-0d4
+clusters ci1-a ci1-b
+cluster ci1-a vpc-0c3 "$T_1H"
+cluster ci1-b vpc-0d4 "$T_1H"
+run_default
+check eks_two_young_clusters_first_vpc_skipped 0 "" "skip vpc-0c3: eks cluster ci1-a created $T_1H, younger than 6h"
+check eks_two_young_clusters_second_vpc_skipped 0 "" "skip vpc-0d4: eks cluster ci1-b created $T_1H, younger than 6h"
+
+# A young cluster listed after an old one in the same VPC keeps the VPC.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+clusters ci1-a ci1-b
+cluster ci1-a vpc-0c3 "$T_7H"
+cluster ci1-b vpc-0c3 "$T_1H"
+run_default
+check eks_young_after_old_same_vpc_skipped 0 "" "skip vpc-0c3: eks cluster ci1-b created $T_1H, younger than 6h" "$DC_B"
+
+# A young cluster listed after an old one in another VPC keeps its own VPC;
+# the old one's VPC is selected.
+new_fixtures
+vpcs vpc-0c3 vpc-0d4
+instances vpc-0c3
+instances vpc-0d4
+clusters ci1-a ci1-b
+cluster ci1-a vpc-0c3 "$T_7H"
+cluster ci1-b vpc-0d4 "$T_1H"
+run_default
+check eks_young_after_old_other_vpc_skipped 0 "vpc-0c3" "skip vpc-0d4: eks cluster ci1-b created $T_1H, younger than 6h" "$DC_B"
 
 echo "passed=$pass failed=$fail"
 if [[ $fail -ne 0 ]]; then

@@ -29,6 +29,7 @@ import (
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
+	"github.com/NVIDIA/holodeck/pkg/testutil"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -678,4 +679,23 @@ func TestCreateBeforeHook_ClusterModeSSHConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunSingleNodeProvisionRejectsEKS checks that runSingleNodeProvision
+// refuses an eks environment before it builds an SSH provisioner. The CLI
+// never gets here (create's Before rejects --provision for eks), so the
+// function is called directly. Mutation: drop the eks branch from
+// runSingleNodeProvision -> provisioner.New fails to connect to an empty
+// host instead -> RED.
+func TestRunSingleNodeProvisionRejectsEKS(t *testing.T) {
+	var buf bytes.Buffer
+	log := logger.NewLogger()
+	log.Out = &buf
+	opts := &options{
+		cfg:       *testutil.ValidEKSEnvironment(),
+		cacheFile: filepath.Join(t.TempDir(), "cache.yaml"),
+	}
+
+	err := runSingleNodeProvision(log, opts)
+	require.EqualError(t, err, "provisioning is not supported for provider eks")
 }

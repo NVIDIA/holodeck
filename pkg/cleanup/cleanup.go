@@ -29,7 +29,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
+	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
@@ -63,7 +66,22 @@ func safeString(s *string) string {
 type Cleaner struct {
 	ec2   internalaws.EC2Client
 	elbv2 internalaws.ELBv2Client
+	eks   internalaws.EKSClient
+	iam   internalaws.IAMClient
+	elb   internalaws.ELBClient
 	log   *logger.FunLogger
+
+	// region is the region the clients act in.
+	region string
+	// sleep waits between polls and retries and returns the context's error
+	// if it ends first.
+	sleep func(ctx context.Context, d time.Duration) error
+	// waiterDelay, when positive, is the fixed delay between the polls of
+	// the EKS deleted-waiters; zero keeps the SDK defaults.
+	waiterDelay time.Duration
+	// now is the clock that bounds the ENI drain and ages the roles the
+	// orphan-role sweep finds.
+	now func() time.Time
 }
 
 // CleanerOption is a functional option for configuring the Cleaner.
@@ -85,13 +103,77 @@ func WithELBv2Client(client internalaws.ELBv2Client) CleanerOption {
 	}
 }
 
+// WithEKSClient sets a custom EKS client for the Cleaner.
+// This is primarily used for testing to inject fake clients.
+func WithEKSClient(client internalaws.EKSClient) CleanerOption {
+	return func(c *Cleaner) {
+		c.eks = client
+	}
+}
+
+// WithIAMClient sets a custom IAM client for the Cleaner.
+// This is primarily used for testing to inject fake clients.
+func WithIAMClient(client internalaws.IAMClient) CleanerOption {
+	return func(c *Cleaner) {
+		c.iam = client
+	}
+}
+
+// WithELBClient sets a custom Classic Load Balancer client for the Cleaner.
+// This is primarily used for testing to inject fake clients.
+func WithELBClient(client internalaws.ELBClient) CleanerOption {
+	return func(c *Cleaner) {
+		c.elb = client
+	}
+}
+
+// WithSleep replaces the wait between polls and retries. The default is a
+// timer that returns the context's error if the context ends first. Tests
+// use it to eliminate real wall-clock delays.
+func WithSleep(fn func(ctx context.Context, d time.Duration) error) CleanerOption {
+	return func(c *Cleaner) {
+		c.sleep = fn
+	}
+}
+
+// WithEKSWaiterDelay sets both the minimum and the maximum delay between the
+// polls of the EKS node group and cluster deleted-waiters.
+func WithEKSWaiterDelay(d time.Duration) CleanerOption {
+	return func(c *Cleaner) {
+		c.waiterDelay = d
+	}
+}
+
+// WithClock replaces the clock that bounds the ENI drain and ages the roles
+// SweepOrphanEKSRoles finds; the default is time.Now.
+func WithClock(now func() time.Time) CleanerOption {
+	return func(c *Cleaner) {
+		c.now = now
+	}
+}
+
+// sleepContext waits for d, or returns the context's error if it ends first.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // New creates a new AWS resource cleaner.
 // Optional functional options can be provided to customize the cleaner,
 // such as injecting a mock EC2 client for testing.
 func New(log *logger.FunLogger, region string,
 	opts ...CleanerOption) (*Cleaner, error) {
 	c := &Cleaner{
-		log: log,
+		log:    log,
+		region: region,
+		sleep:  sleepContext,
+		now:    time.Now,
 	}
 
 	// Apply functional options
@@ -99,8 +181,9 @@ func New(log *logger.FunLogger, region string,
 		opt(c)
 	}
 
-	// If no clients were injected, create real ones from shared config
-	if c.ec2 == nil || c.elbv2 == nil {
+	// If any client was not injected, create the missing ones from shared
+	// config
+	if c.ec2 == nil || c.elbv2 == nil || c.eks == nil || c.iam == nil || c.elb == nil {
 		// Use Background here because New is a top-level initializer
 		// without caller-provided context.
 		cfg, err := internalaws.LoadConfig(context.Background(), log, region)
@@ -112,6 +195,15 @@ func New(log *logger.FunLogger, region string,
 		}
 		if c.elbv2 == nil {
 			c.elbv2 = elasticloadbalancingv2.NewFromConfig(cfg)
+		}
+		if c.eks == nil {
+			c.eks = eks.NewFromConfig(cfg)
+		}
+		if c.iam == nil {
+			c.iam = iam.NewFromConfig(cfg)
+		}
+		if c.elb == nil {
+			c.elb = elasticloadbalancing.NewFromConfig(cfg)
 		}
 	}
 
@@ -246,12 +338,30 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // DeleteVPCResources deletes all resources associated with a VPC.
 // The provided context controls cancellation and timeout for all operations.
 // If the context is cancelled, cleanup will stop and return an error.
+//
+// It first tears down the EKS clusters in the VPC (TeardownEKSClustersInVPC).
+// An error there is returned and nothing else is deleted: deleting subnets
+// under a live cluster only fails later and leaves the cluster billing. When
+// the VPC held a cluster, that teardown also deleted the VPC and the steps
+// below do not run. A caller whose eks:ListClusters is denied gets a
+// warning and the steps below, as before EKS support. Those steps delete
+// the VPC's available network interfaces after its instances, so a VPC
+// whose cluster is already gone does not keep the ones the VPC CNI leaked.
 func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
 	c.log.Info("Starting cleanup of resources in VPC: %s", vpcID)
 
 	// Check for context cancellation before each step
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("cleanup cancelled: %w", err)
+	}
+
+	hadCluster, err := c.TeardownEKSClustersInVPC(ctx, vpcID)
+	if err != nil {
+		return fmt.Errorf("find and tear down eks clusters in %s: %w", vpcID, err)
+	}
+	if hadCluster {
+		c.log.Info("Successfully deleted the EKS clusters in VPC %s and the VPC", vpcID)
+		return nil
 	}
 
 	// Delete load balancers (NLBs/ALBs) — must happen before subnets/IGW/VPC
@@ -270,6 +380,18 @@ func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
 
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("cleanup cancelled after instance deletion: %w", err)
+	}
+
+	// Delete the network interfaces left in state available, which block the
+	// subnets and the VPC: the VPC CNI leaks some, and an EKS teardown that
+	// stopped after its cluster was gone but before its own drain leaves them
+	// in a VPC that no longer holds a cluster.
+	if _, err := c.deleteAvailableNetworkInterfaces(ctx, vpcID); err != nil {
+		c.log.Warning("Failed to delete available network interfaces: %v", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("cleanup cancelled after network interface deletion: %w", err)
 	}
 
 	// Delete security groups
@@ -678,12 +800,9 @@ func (c *Cleaner) deleteVPC(ctx context.Context, vpcID string) error {
 			c.log.Warning("Failed to delete VPC %s (attempt %d/%d): %v. Retrying in %v...",
 				vpcID, attempts, maxAttempts, err, DefaultVPCDeleteRetryDelay)
 
-			// Use a timer that respects context cancellation
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("VPC deletion cancelled during retry wait: %w", ctx.Err())
-			case <-time.After(DefaultVPCDeleteRetryDelay):
-				// Continue to next attempt
+			// Wait, respecting context cancellation, then try again
+			if err := c.sleep(ctx, DefaultVPCDeleteRetryDelay); err != nil {
+				return fmt.Errorf("VPC deletion cancelled during retry wait: %w", err)
 			}
 		}
 	}
@@ -734,10 +853,8 @@ func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 		c.log.Info("Deleted %d load balancer(s), waiting for ENIs to detach", count)
 		// NLBs take time to fully decommission and release ENIs.
 		// Wait briefly to allow ENI cleanup before subnet deletion.
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("cancelled waiting for LB decommission: %w", ctx.Err())
-		case <-time.After(30 * time.Second):
+		if err := c.sleep(ctx, 30*time.Second); err != nil {
+			return fmt.Errorf("cancelled waiting for LB decommission: %w", err)
 		}
 	}
 

@@ -1,0 +1,27 @@
+# EKS cluster with a CPU and an NVIDIA GPU managed node group.
+# Holodeck installs the NVIDIA device plugin on the gpu group. CI that tests
+# its own device plugin, GPU Operator or DRA driver must set
+# devicePlugin.install: false (see docs/guides/eks.md).
+apiVersion: holodeck.nvidia.com/v1alpha1
+kind: Environment
+metadata:
+  name: eks-gpu
+spec:
+  provider: eks
+  eks:
+    region: us-east-1
+    kubernetesVersion: "1.37"   # optional; unset means the EKS default
+    endpointAccessCidrs: []     # optional; your public IP /32 is always added
+    # devicePlugin:
+    #   install: false          # bring your own device plugin
+    nodeGroups:
+      - name: cpu
+        instanceType: t3.medium
+        count: 2
+      - name: gpu
+        instanceType: g4dn.xlarge
+        count: 1
+        amiType: AL2023_x86_64_NVIDIA   # optional; chosen from the type
+        diskSizeGB: 100                 # optional; unset means the EKS default
+        labels:
+          nvidia.com/gpu.present: "true"
