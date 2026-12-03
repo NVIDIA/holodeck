@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Features
+
+- **GitHub Action: `aws_session_token` input for IAM role credentials**: The action now takes the temporary credentials of an assumed IAM role, for example from `aws-actions/configure-aws-credentials` with `role-to-assume` and `output-credentials: true`. When `aws_access_key_id` is set, `AWS_SESSION_TOKEN` is set from the new input, or removed when it is empty, so a token left in the environment by an earlier step is never paired with keys from the inputs. `aws_session_token` without `aws_access_key_id` is an error. See "Authenticate with an IAM role" in `docs/guides/github-action.md`.
+
 ## [v0.7.0] - 2026-12-03
 
 ### Features

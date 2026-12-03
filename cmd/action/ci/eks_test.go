@@ -86,6 +86,7 @@ func newActionRun(t *testing.T, env *v1alpha1.Environment) *actionRun {
 	// getSSHKeyFile treats an empty AWS_SSH_KEY as unset.
 	for _, k := range []string{
 		"INPUT_AWS_SSH_KEY", "AWS_SSH_KEY", "INPUT_AWS_ACCESS_KEY_ID", "INPUT_AWS_SECRET_ACCESS_KEY",
+		"INPUT_AWS_SESSION_TOKEN",
 		"INPUT_VSPHERE_SSH_KEY", "INPUT_VSPHERE_USERNAME", "INPUT_VSPHERE_PASSWORD",
 	} {
 		t.Setenv(k, "")

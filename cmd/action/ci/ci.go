@@ -133,21 +133,8 @@ func readInputs() error {
 			return fmt.Errorf("failed to set AWS_SSH_KEY: %w", err)
 		}
 	}
-	// Map INPUT_AWS_ACCESS_KEY_ID and INPUT_AWS_SECRET_ACCESS_KEY
-	// to AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY
-	accessKeyID := os.Getenv("INPUT_AWS_ACCESS_KEY_ID")
-	if accessKeyID != "" {
-		err := os.Setenv("AWS_ACCESS_KEY_ID", accessKeyID)
-		if err != nil {
-			return fmt.Errorf("failed to set AWS_ACCESS_KEY_ID: %w", err)
-		}
-	}
-	secretAccessKey := os.Getenv("INPUT_AWS_SECRET_ACCESS_KEY")
-	if secretAccessKey != "" {
-		err := os.Setenv("AWS_SECRET_ACCESS_KEY", secretAccessKey)
-		if err != nil {
-			return fmt.Errorf("failed to set AWS_SECRET_ACCESS_KEY: %w", err)
-		}
+	if err := readAWSCredentialInputs(); err != nil {
+		return err
 	}
 
 	// For vSphere
@@ -175,6 +162,40 @@ func readInputs() error {
 		}
 	}
 
+	return nil
+}
+
+// readAWSCredentialInputs maps INPUT_AWS_ACCESS_KEY_ID,
+// INPUT_AWS_SECRET_ACCESS_KEY and INPUT_AWS_SESSION_TOKEN to the
+// environment variables the AWS SDK default chain reads. The session token
+// carries the temporary credentials of an assumed IAM role, for example from
+// aws-actions/configure-aws-credentials with role-to-assume and
+// output-credentials.
+func readAWSCredentialInputs() error {
+	accessKeyID := os.Getenv("INPUT_AWS_ACCESS_KEY_ID")
+	secretAccessKey := os.Getenv("INPUT_AWS_SECRET_ACCESS_KEY")
+	sessionToken := os.Getenv("INPUT_AWS_SESSION_TOKEN")
+
+	if sessionToken != "" && (accessKeyID == "" || secretAccessKey == "") {
+		return fmt.Errorf("input aws_session_token requires aws_access_key_id and aws_secret_access_key")
+	}
+	if accessKeyID != "" {
+		if err := os.Setenv("AWS_ACCESS_KEY_ID", accessKeyID); err != nil {
+			return fmt.Errorf("failed to set AWS_ACCESS_KEY_ID: %w", err)
+		}
+		if sessionToken != "" {
+			if err := os.Setenv("AWS_SESSION_TOKEN", sessionToken); err != nil {
+				return fmt.Errorf("failed to set AWS_SESSION_TOKEN: %w", err)
+			}
+		} else if err := os.Unsetenv("AWS_SESSION_TOKEN"); err != nil {
+			return fmt.Errorf("failed to unset AWS_SESSION_TOKEN: %w", err)
+		}
+	}
+	if secretAccessKey != "" {
+		if err := os.Setenv("AWS_SECRET_ACCESS_KEY", secretAccessKey); err != nil {
+			return fmt.Errorf("failed to set AWS_SECRET_ACCESS_KEY: %w", err)
+		}
+	}
 	return nil
 }
 
