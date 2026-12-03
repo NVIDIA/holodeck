@@ -48,8 +48,11 @@ const (
 // the zones it names. The cluster name and ARN go into st, and st into the
 // cache file (checkpoint), as soon as CreateCluster returns, before the wait
 // for ACTIVE; recording them only then means a rollback never deletes a
-// cluster of that name that this create did not make. The endpoint and the
-// resolved Kubernetes version go in once it is ACTIVE.
+// cluster of that name that this create did not make. A cluster that
+// CreateCluster made although it returned an error, or made while the
+// process was killed, is not recorded: teardown finds it in st's VPC
+// (cleanup's TeardownEKS). The endpoint and the resolved Kubernetes version
+// go in once it is ACTIVE.
 func (p *Provider) createCluster(ctx context.Context, st *v1alpha1.EKSStatus) error {
 	if err := p.createActiveCluster(ctx, st); err != nil {
 		return fmt.Errorf("create cluster: %w", err)

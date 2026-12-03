@@ -60,6 +60,11 @@ cache records (`AWS_REGION` does not change it):
    released;
 1. a leak check, one query per resource type.
 
+When the cache records a VPC but no cluster (a `create` whose `CreateCluster`
+call failed or was killed after AWS made the cluster), `delete` first tears
+down every cluster in that VPC with the same steps, found with
+`eks:ListClusters` and `eks:DescribeCluster`.
+
 It needs AWS credentials that may delete these resources; Holodeck does not
 record the profile, so with SSO run it with the `AWS_PROFILE` you used for
 `create`. A delete of an environment with one CPU node group, which took 11

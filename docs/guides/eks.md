@@ -354,6 +354,13 @@ name:
    the route table, the subnets, the non-default security groups and the VPC;
 1. a leak check, one query per resource type.
 
+When the cache records a VPC but no cluster, `delete` and the rollback of a
+failed `create` first tear down, with the same steps, every cluster in that
+VPC (found with `eks:ListClusters` and `eks:DescribeCluster`): a
+`CreateCluster` call that failed on the client after AWS made the cluster, or
+a `create` killed during that call, leaves a cluster whose name the cache
+never got, and a cluster in the environment's own VPC is the environment's.
+
 Every step treats NotFound as done, so running `delete` again after a partial
 failure finishes the teardown. AccessDenied is never treated as NotFound. A
 resource that is still there after the teardown fails the leak check with

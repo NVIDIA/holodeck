@@ -60,12 +60,38 @@ const (
 // Each step describes before it deletes and treats NotFound as done, so a
 // second run is a no-op and a re-run after a failure continues where the
 // first one stopped. It stops at the first error.
+//
+// When s records a VPC but no cluster, the clusters in that VPC are torn
+// down first, found as TeardownEKSClustersInVPC finds them, and each is
+// leak-checked with the rest: CreateCluster can make a cluster while its
+// caller sees an error, or the caller can be killed during the call, and the
+// name is then never recorded. A cluster in the environment's own VPC is the
+// environment's. A failed discovery deletes nothing and reads
+// "find eks clusters in vpc <vpc>: <cause>".
 func (c *Cleaner) TeardownEKS(ctx context.Context, s *v1alpha1.EKSStatus) error {
+	var unrecorded []eksCluster
+	if s.VpcID != "" && s.ClusterName == "" {
+		found, err := c.eksClustersInVPC(ctx, s.VpcID)
+		if err != nil {
+			return fmt.Errorf("find eks clusters in vpc %s: %w", s.VpcID, err)
+		}
+		unrecorded = found
+	}
+	for i := range unrecorded {
+		if err := c.teardownDiscoveredEKSCluster(ctx, &unrecorded[i]); err != nil {
+			return err
+		}
+	}
 	if err := c.TeardownEKSCluster(ctx, s); err != nil {
 		return err
 	}
 	if err := c.teardownEKSVPC(ctx, s); err != nil {
 		return err
+	}
+	for i := range unrecorded {
+		if err := c.VerifyEKSTeardown(ctx, &unrecorded[i].status); err != nil {
+			return err
+		}
 	}
 	return c.VerifyEKSTeardown(ctx, s)
 }

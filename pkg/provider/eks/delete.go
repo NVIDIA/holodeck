@@ -27,10 +27,11 @@ import (
 // Delete tears down the environment the cache file records. Names, IDs and
 // the region come from the cache's status.eks, never from the environment
 // the provider was built with: the Action's post step draws a new name for
-// it (setCfgName), and AWS_REGION may name another region. Every teardown
-// step treats NotFound as done, so a Delete after a partial failure finishes
-// the teardown. On success the cache keeps status.eks and says Terminated;
-// on failure it is left as it was.
+// it (setCfgName), and AWS_REGION may name another region. When the cache
+// records a VPC but no cluster, the clusters in that VPC are torn down too
+// (cleanup's TeardownEKS). Every teardown step treats NotFound as done, so a
+// Delete after a partial failure finishes the teardown. On success the cache
+// keeps status.eks and says Terminated; on failure it is left as it was.
 func (p *Provider) Delete() error {
 	ctx := context.Background()
 	env, err := envcache.Read(p.cacheFile)

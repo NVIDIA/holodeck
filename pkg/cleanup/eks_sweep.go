@@ -68,14 +68,8 @@ func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (b
 		return false, nil
 	}
 	for i := range clusters {
-		s := &clusters[i].status
-		if err := c.TeardownEKSCluster(ctx, s); err != nil {
+		if err := c.teardownDiscoveredEKSCluster(ctx, &clusters[i]); err != nil {
 			return true, err
-		}
-		for _, role := range clusters[i].extraRoles {
-			if err := c.deleteEKSRole(ctx, role); err != nil {
-				return true, fmt.Errorf("teardown eks cluster %s: %w", s.ClusterName, err)
-			}
 		}
 	}
 	if err := c.teardownEKSVPC(ctx, &v1alpha1.EKSStatus{VpcID: vpcID}); err != nil {
@@ -87,6 +81,22 @@ func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (b
 		}
 	}
 	return true, nil
+}
+
+// teardownDiscoveredEKSCluster runs TeardownEKSCluster on the status that
+// discovery built for cl, then deletes cl's node roles beyond the one that
+// status holds.
+func (c *Cleaner) teardownDiscoveredEKSCluster(ctx context.Context, cl *eksCluster) error {
+	s := &cl.status
+	if err := c.TeardownEKSCluster(ctx, s); err != nil {
+		return err
+	}
+	for _, role := range cl.extraRoles {
+		if err := c.deleteEKSRole(ctx, role); err != nil {
+			return fmt.Errorf("teardown eks cluster %s: %w", s.ClusterName, err)
+		}
+	}
+	return nil
 }
 
 // eksClustersInVPC lists the clusters in the cleaner's region and returns
