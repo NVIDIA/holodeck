@@ -285,6 +285,27 @@ func TestDeleteVPCResourcesFailsClosedOnEKSError(t *testing.T) {
 	}
 }
 
+// TestDeleteVPCResourcesNodegroupGoneDuringDiscovery: a node group that is
+// listed and then reported NotFound by its describe was deleted during the
+// sweep; discovery skips it, as it skips a cluster that is gone, and the VPC
+// is still cleaned. The cluster's teardown lists and deletes the node group
+// itself. Only the node role is left: discovery learns a node role from the
+// node group's describe, and the orphan-role sweep is what deletes it later.
+// Mutation: return the NotFound as an error, as before -> DeleteVPCResources
+// fails with "describe node group ng" and nothing is deleted -> RED.
+func TestDeleteVPCResourcesNodegroupGoneDuringDiscovery(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	f.Store.FailNext("DescribeNodegroup", &ekstypes.ResourceNotFoundException{Message: aws.String("gone")})
+
+	require.NoError(t, newTestCleaner(t, f).DeleteVPCResources(t.Context(), s.VpcID))
+
+	assert.Equal(t, counts(map[string]int{"roles": 1}), f.Store.ResourceCounts())
+	assert.Equal(t, []string{s.NodeRoleName}, roleNames(f))
+	assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+}
+
 // addNodegroup adds to s's cluster an ACTIVE node group name whose node role
 // is nodeRoleARN.
 func addNodegroup(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus, name, nodeRoleARN string) {
