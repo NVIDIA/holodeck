@@ -344,9 +344,9 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // under a live cluster only fails later and leaves the cluster billing. When
 // the VPC held a cluster, that teardown also deleted the VPC and the steps
 // below do not run. A caller whose eks:ListClusters is denied gets a
-// warning and the steps below, as before EKS support. Those steps delete the VPC's available network
-// interfaces after its instances, so a VPC whose cluster is already gone
-// does not keep the ones the VPC CNI leaked.
+// warning and the steps below, as before EKS support. Those steps delete
+// the VPC's available network interfaces after its instances, so a VPC
+// whose cluster is already gone does not keep the ones the VPC CNI leaked.
 func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
 	c.log.Info("Starting cleanup of resources in VPC: %s", vpcID)
 
