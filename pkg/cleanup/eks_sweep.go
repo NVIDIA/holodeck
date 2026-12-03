@@ -90,8 +90,9 @@ func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (b
 }
 
 // eksClustersInVPC lists the clusters in the cleaner's region and returns
-// those in vpcID. A cluster that is gone by the time it is described was
-// deleted during the sweep and is skipped. Every other error is returned.
+// those in vpcID. A cluster or a node group that is gone by the time it is
+// described was deleted during the sweep and is skipped; a skipped node
+// group's node role is not found. Every other error is returned.
 func (c *Cleaner) eksClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
 	var names []string
 	p := eks.NewListClustersPaginator(c.eks, &eks.ListClustersInput{})
@@ -149,7 +150,12 @@ func (c *Cleaner) discoverEKSCluster(ctx context.Context, name, vpcID string) (e
 		out, err := c.eks.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{
 			ClusterName: aws.String(name), NodegroupName: aws.String(ng),
 		})
-		if err != nil {
+		switch {
+		case isEKSNotFound(err):
+			// Deleted during the sweep: its node role is not learned here.
+			c.log.Info("EKS node group %s of cluster %s was deleted during the sweep", ng, name)
+			continue
+		case err != nil:
 			return eksCluster{}, false, fmt.Errorf("describe node group %s: %w", ng, err)
 		}
 		if out.Nodegroup == nil {

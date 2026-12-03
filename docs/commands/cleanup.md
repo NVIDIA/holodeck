@@ -93,7 +93,10 @@ and tears down each one that runs in that VPC, with the steps of
 1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
    `available`;
 1. the cluster's IAM roles, found from the cluster's `roleArn` and each node
-   group's `nodeRole`, and deleted only when their IAM path is `/holodeck/`;
+   group's `nodeRole`, and deleted only when their IAM path is `/holodeck/`. A
+   node group deleted while the cleanup runs is skipped, so its node role is
+   not found and is left to the
+   [orphaned-role sweep](#orphaned-eks-roles);
 1. the VPC, after a wait of up to 10 minutes for its network interfaces to be
    released;
 1. a leak check for each cluster.
