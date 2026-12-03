@@ -283,3 +283,79 @@ func TestCreateKilledAfterACreateCallLeavesACacheDeleteFinishes(t *testing.T) {
 		})
 	}
 }
+
+// killAfterCreateClusterEKS is the fake EKS client with a killPoint at the
+// end of CreateCluster: the fake creates the cluster, then the process is
+// killed before the response reaches the provider, so the cluster's name is
+// never written to the cache.
+type killAfterCreateClusterEKS struct {
+	*awsfake.FakeEKS
+	k *killPoint
+}
+
+func (c killAfterCreateClusterEKS) CreateCluster(ctx context.Context, in *awseks.CreateClusterInput,
+	optFns ...func(*awseks.Options)) (*awseks.CreateClusterOutput, error) {
+	out, err := c.FakeEKS.CreateCluster(ctx, in, optFns...)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.k.at("CreateCluster"); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// TestCreateKilledInCreateClusterDeleteFindsTheCluster (blind review of
+// #961, finding 2): a create killed after AWS made the cluster but before
+// CreateCluster returned leaves a cache that records the VPC and the roles
+// and no cluster. Delete from that cache, as the Action's post step runs it,
+// finds the cluster in the recorded VPC and leaves nothing.
+// Mutation: skip the discovery of clusters in the recorded VPC -> the
+// cluster is left -> RED.
+func TestCreateKilledInCreateClusterDeleteFindsTheCluster(t *testing.T) {
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	k := &killPoint{
+		method:   "CreateCluster",
+		nth:      1,
+		snapshot: filepath.Join(t.TempDir(), "snapshot.yaml"),
+		fired:    make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	p, cache := newTestProvider(t, testutil.ValidEKSEnvironment(), f, WithEKSClient(killAfterCreateClusterEKS{f.EKS, k}))
+	k.cache = cache
+
+	createErr := make(chan error, 1)
+	created := make(chan struct{})
+	go func() {
+		defer close(created)
+		createErr <- p.Create()
+	}()
+	// A failed require must not leave the create blocked while t.TempDir is
+	// removed: let it go and wait for it first.
+	var once sync.Once
+	release := func() { once.Do(func() { close(k.release) }) }
+	t.Cleanup(func() {
+		release()
+		<-created
+	})
+	select {
+	case <-k.fired:
+	case err := <-createErr:
+		t.Fatalf("create returned before the kill point: %v", err)
+	}
+	require.NoError(t, k.copyErr)
+
+	require.Contains(t, f.Store.Clusters, "test-eks")
+	snapshot := readCache(t, k.snapshot)
+	require.NotNil(t, snapshot.Status.EKS)
+	require.Empty(t, snapshot.Status.EKS.ClusterName)
+	require.Equal(t, keyOrEmpty(t, f.Store.Vpcs), snapshot.Status.EKS.VpcID)
+	postStep, err := New(testLogger(), *renamedEnv(), k.snapshot, testOptions(f)...)
+	require.NoError(t, err)
+	require.NoError(t, postStep.Delete())
+	require.True(t, f.Store.Empty(), "left after delete: %v", f.Store.ResourceCounts())
+
+	release()
+	require.EqualError(t, <-createErr, "create eks environment test-eks: create cluster: killed")
+}

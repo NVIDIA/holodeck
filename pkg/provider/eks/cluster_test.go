@@ -29,6 +29,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	awseks "github.com/aws/aws-sdk-go-v2/service/eks"
 	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
@@ -495,4 +496,42 @@ func TestCreateClusterNameTakenKeepsTheOtherCluster(t *testing.T) {
 		require.Zero(t, n, "%s left after the rollback", kind)
 	}
 	require.Empty(t, readCache(t, cache).Status.EKS.ClusterName)
+}
+
+// lostResponseEKS stands in for a CreateCluster that AWS completed but whose
+// every response was lost: the fake creates the cluster, and the call then
+// reports "connection reset".
+type lostResponseEKS struct {
+	*awsfake.FakeEKS
+}
+
+func (c lostResponseEKS) CreateCluster(ctx context.Context, in *awseks.CreateClusterInput,
+	optFns ...func(*awseks.Options)) (*awseks.CreateClusterOutput, error) {
+	if _, err := c.FakeEKS.CreateCluster(ctx, in, optFns...); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("connection reset")
+}
+
+// TestCreateClusterLostResponseIsRolledBack (blind review of #961, finding
+// 2): the cluster that a CreateCluster reported as failed made anyway is not
+// in the cache, but it is in the VPC the cache records, so the rollback tears
+// it down with everything else; Delete on the cache that is left finds
+// nothing more.
+// Mutation: skip the discovery of clusters in the recorded VPC -> the
+// cluster is left after Create and after Delete -> RED.
+func TestCreateClusterLostResponseIsRolledBack(t *testing.T) {
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	p, cache := newTestProvider(t, testutil.ValidEKSEnvironment(), f, WithEKSClient(lostResponseEKS{f.EKS}))
+
+	require.EqualError(t, p.Create(), "create eks environment test-eks: create cluster: connection reset")
+	assert.Empty(t, sortedKeys(f.Store.Clusters), "clusters left after the rollback")
+	assert.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
+	env := readCache(t, cache)
+	require.Empty(t, env.Status.EKS.ClusterName)
+	require.Equal(t, terminatedStates, conditionStates(env.Status.Conditions))
+
+	require.NoError(t, p.Delete())
+	require.True(t, f.Store.Empty(), "left after delete: %v", f.Store.ResourceCounts())
 }
