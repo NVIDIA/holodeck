@@ -98,7 +98,9 @@ and `describe` read the cache only and need no credentials; `create`, `dryrun`,
 
 `holodeck cleanup` and the GitHub Action's cleanup mode list the region's EKS
 clusters (`eks:ListClusters`) and describe each one (`eks:DescribeCluster`)
-for every VPC they clean up, with or without an EKS cluster in it.
+for every VPC they clean up, with or without an EKS cluster in it. These EKS
+permissions are optional for cleanup: without `eks:ListClusters` it warns and
+cleans the VPC as before EKS support.
 
 ### SSH Provider
 

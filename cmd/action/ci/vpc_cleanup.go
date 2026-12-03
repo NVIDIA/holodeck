@@ -37,7 +37,9 @@ func RunCleanup(log *logger.FunLogger) error {
 // runCleanup is RunCleanup on the runner: its cleaner gets the runner's
 // cleaner options. It cleans up each VPC in INPUT_VPC_IDS (which may be
 // empty), then deletes the IAM roles of eks clusters that are gone
-// (SweepOrphanEKSRoles with OrphanRoleFloor), also when a VPC failed.
+// (SweepOrphanEKSRoles with OrphanRoleFloor), also when a VPC failed. A
+// sweep whose iam:ListRoles is denied is skipped with a warning and does not
+// fail the run.
 func (r *runner) runCleanup() error {
 	r.log.Info("Running VPC Cleanup action")
 

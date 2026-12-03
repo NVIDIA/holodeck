@@ -232,27 +232,30 @@ under `/holodeck/`, tagged for the cleanup's region, whose EKS cluster no
 longer exists and that are at least 6 hours old. `vpc_ids` may be empty; the
 action then only sweeps those roles.
 
-Cleanup mode needs these read actions, and fails closed without them:
+Cleanup mode needs the same EC2 and ELB permissions as before EKS support.
+The EKS and IAM read actions below are optional: without them it warns and
+cleans as before; with them it also tears down the EKS clusters in each VPC
+and sweeps the orphaned roles.
 
-- `eks:ListClusters` and `eks:DescribeCluster`, for every VPC, even when no
-  VPC holds a cluster. When either is denied, the cleanup of that VPC fails
-  with nothing in it deleted.
-- `eks:ListNodegroups` and `eks:DescribeNodegroup`, for a VPC that holds a
-  cluster, and `iam:GetRole` for the leak check of that cluster's roles.
+- `eks:ListClusters`, for every VPC, even when no VPC holds a cluster. When
+  it is denied, the cleanup of that VPC warns and takes the steps it took
+  before EKS support.
+- `eks:DescribeCluster`, `eks:ListNodegroups` and `eks:DescribeNodegroup`,
+  for each cluster that `eks:ListClusters` returns. When one of them is
+  denied, the cleanup of that VPC fails with nothing in it deleted.
+  `iam:GetRole` is needed for the leak check of a torn-down cluster's roles.
 - `iam:ListRoles` and `iam:GetRole`, and `eks:DescribeCluster` for the
-  cluster each role names, for the role sweep. A denied `iam:ListRoles` fails
-  the run after the VPCs; a role whose `iam:GetRole` or `eks:DescribeCluster`
-  is denied is kept with a warning.
+  cluster each role names, for the role sweep. When `iam:ListRoles` is
+  denied, the sweep is skipped with a warning and the run does not fail; a
+  role whose `iam:GetRole` or `eks:DescribeCluster` is denied is kept with a
+  warning.
 
 The [IAM policy for CI](eks.md#iam-policy-for-ci)
 (`docs/iam/holodeck-eks-ci-policy.json`) grants these and the deletes they
 lead to; [cleanup](../commands/cleanup.md#permissions) lists every action.
-Apply it to the CI principal before you move the `uses:` line to a release
-with EKS support: with only the EC2 and ELB permissions that earlier releases
-needed, cleanup mode deletes nothing. The stale-VPC selector
-(`scripts/select-stale-vpcs.sh`) runs `aws eks list-clusters` and
-`aws eks describe-cluster` too, and exits 3 and selects no VPC when either
-call fails.
+The stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
+`aws eks list-clusters` and `aws eks describe-cluster` too, and exits 3 and
+selects no VPC when either call fails.
 
 ## Tips
 

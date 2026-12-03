@@ -478,5 +478,7 @@ selector (`scripts/select-stale-vpcs.sh`) runs `aws eks list-clusters` and
 `aws eks describe-cluster`, and without `eks:ListClusters` and
 `eks:DescribeCluster` it fails closed, so the periodic sweep deletes nothing.
 The cleanup action and `holodeck cleanup` call `eks:ListClusters` for every VPC
-too. The label-gated `real-eks` workflow stays disabled until the repository
-variable `HOLODECK_REAL_EKS` is `enabled`.
+too; without it they warn and clean each VPC as before EKS support, without
+looking for its clusters, and without `iam:ListRoles` the action skips its
+orphaned-role sweep with a warning. The label-gated `real-eks` workflow stays
+disabled until the repository variable `HOLODECK_REAL_EKS` is `enabled`.

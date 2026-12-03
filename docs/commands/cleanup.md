@@ -111,8 +111,10 @@ takes those steps, which delete the network interfaces the cluster left
 
 - For every VPC it is given, also one without a cluster, `cleanup` lists the
   region's clusters (`eks:ListClusters`) and describes each one
-  (`eks:DescribeCluster`). When either call fails, the cleanup of that VPC
-  fails. See [Permissions](#permissions) for every action it needs.
+  (`eks:DescribeCluster`). When `eks:ListClusters` is denied, it warns and
+  takes the steps in [Description](#description), as before EKS support. Any
+  other failure of either call fails the cleanup of that VPC. See
+  [Permissions](#permissions).
 - It does not check a cluster's age: a VPC you name is torn down even while
   its cluster is still being created.
 - `--timeout` bounds the whole cleanup of one VPC, waits included. The node
@@ -139,33 +141,37 @@ whose tags or cluster cannot be read is kept with a warning. See
 
 ## Permissions
 
-Besides the EC2 and ELB permissions of the steps in
-[Description](#description), the cleanup needs these read actions, and fails
-closed without them:
+The steps in [Description](#description) need the same EC2 and ELB
+permissions as before EKS support. The EKS and IAM read actions below are
+optional: without them the cleanup warns and cleans as before; with them it
+also tears down the EKS clusters in each VPC, and the GitHub Action sweeps
+orphaned roles.
 
-- `eks:ListClusters` and `eks:DescribeCluster`, for every VPC, also one that
-  holds no cluster. When either is denied, the cleanup of that VPC fails with
-  nothing in it deleted.
-- `eks:ListNodegroups` and `eks:DescribeNodegroup`, for a VPC that holds a
-  cluster, to find the cluster's node groups and node roles. When either is
-  denied, the cleanup of that VPC fails with nothing in it deleted.
+- `eks:ListClusters`, for every VPC, also one that holds no cluster. When it
+  is denied, the cleanup of that VPC warns, naming the VPC and the
+  permission, and takes the steps in [Description](#description). That
+  cannot delete a cluster it does not see: deleting the subnets of a VPC that
+  still holds a live EKS cluster fails with `DependencyViolation`.
+- `eks:DescribeCluster`, `eks:ListNodegroups` and `eks:DescribeNodegroup`,
+  for each cluster that `eks:ListClusters` returns, to find the clusters in
+  the VPC and their node groups and node roles. When one of them is denied,
+  the cleanup of that VPC fails with nothing in it deleted: the cluster is
+  visible, so its VPC is not deleted blindly.
 - `iam:GetRole`, for the leak check of the roles of a cluster it tore down.
   When it is denied, the leak check fails the cleanup of that VPC.
 - `iam:ListRoles` and `iam:GetRole`, and `eks:DescribeCluster` for the
   cluster that each role names, for the GitHub Action's
-  [orphaned-role sweep](#orphaned-eks-roles). A denied `iam:ListRoles` fails
-  the run, after its VPCs are cleaned up; a role whose `iam:GetRole` or
-  `eks:DescribeCluster` is denied is kept with a warning.
+  [orphaned-role sweep](#orphaned-eks-roles). When `iam:ListRoles` is denied,
+  the sweep is skipped with a warning and the run does not fail; a role whose
+  `iam:GetRole` or `eks:DescribeCluster` is denied is kept with a warning.
 
 Tearing down a cluster and its roles also takes `eks:DeleteNodegroup`,
 `eks:DeleteCluster`, `iam:ListAttachedRolePolicies`, `iam:DetachRolePolicy`
 and `iam:DeleteRole`. The [CI policy](../guides/eks.md#iam-policy-for-ci)
-(`docs/iam/holodeck-eks-ci-policy.json`) grants every action above. Apply it
-to the principal before you upgrade to a Holodeck release with EKS support:
-with only the EC2 and ELB permissions that earlier releases needed, the
-cleanup deletes nothing, and the stale-VPC selector
-(`scripts/select-stale-vpcs.sh`), which runs `aws eks list-clusters` and
-`aws eks describe-cluster`, exits 3 and selects no VPC when either call fails.
+(`docs/iam/holodeck-eks-ci-policy.json`) grants every action above. The
+stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
+`aws eks list-clusters` and `aws eks describe-cluster`, and exits 3 and
+selects no VPC when either call fails.
 
 ## Notes
 

@@ -59,8 +59,27 @@ type eksCluster struct {
 // path is /holodeck/. Then the VPC goes through the EKS VPC teardown, and
 // VerifyEKSTeardown checks each cluster's status. With no cluster in the
 // VPC, nothing is deleted. It stops at the first error.
+//
+// A caller whose eks:ListClusters is denied cannot see EKS: holodeck is open
+// source and each user runs it with their own AWS identity, which may hold
+// only the EC2 and ELB permissions of the cleanup before EKS support. It
+// gets a warning and reports no cluster, so DeleteVPCResources cleans the
+// VPC as that code did. That cannot delete a cluster it does not see:
+// deleting the subnets of a VPC that still holds a live EKS cluster fails
+// with DependencyViolation, so it is no worse than the code before EKS
+// support. Any other ListClusters error is returned. So is an AccessDenied
+// from describing a listed cluster or its node groups: the cluster is
+// visible, and its VPC must not be deleted blindly.
 func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (bool, error) {
-	clusters, err := c.eksClustersInVPC(ctx, vpcID)
+	names, err := c.eksClusterNames(ctx)
+	if isAccessDenied(err) {
+		c.log.Warning("VPC %s: eks:ListClusters is denied, so it is cleaned without looking for EKS clusters: %v", vpcID, err)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	clusters, err := c.discoverEKSClusters(ctx, names, vpcID)
 	if err != nil {
 		return false, err
 	}
@@ -100,10 +119,19 @@ func (c *Cleaner) teardownDiscoveredEKSCluster(ctx context.Context, cl *eksClust
 }
 
 // eksClustersInVPC lists the clusters in the cleaner's region and returns
-// those in vpcID. A cluster or a node group that is gone by the time it is
-// described was deleted during the sweep and is skipped; a skipped node
-// group's node role is not found. Every other error is returned.
+// those in vpcID (eksClusterNames, then discoverEKSClusters). Every error,
+// an AccessDenied included, is returned.
 func (c *Cleaner) eksClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
+	names, err := c.eksClusterNames(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.discoverEKSClusters(ctx, names, vpcID)
+}
+
+// eksClusterNames returns the names of the clusters in the cleaner's region.
+// Errors read "list clusters: <cause>".
+func (c *Cleaner) eksClusterNames(ctx context.Context) ([]string, error) {
 	var names []string
 	p := eks.NewListClustersPaginator(c.eks, &eks.ListClustersInput{})
 	for p.HasMorePages() {
@@ -113,6 +141,14 @@ func (c *Cleaner) eksClustersInVPC(ctx context.Context, vpcID string) ([]eksClus
 		}
 		names = append(names, page.Clusters...)
 	}
+	return names, nil
+}
+
+// discoverEKSClusters describes the clusters names and returns those in
+// vpcID. A cluster or a node group that is gone by the time it is described
+// was deleted during the sweep and is skipped; a skipped node group's node
+// role is not found. Every other error is returned.
+func (c *Cleaner) discoverEKSClusters(ctx context.Context, names []string, vpcID string) ([]eksCluster, error) {
 	var found []eksCluster
 	for _, name := range names {
 		cl, ok, err := c.discoverEKSCluster(ctx, name, vpcID)
@@ -204,11 +240,20 @@ func holodeckRoleName(roleARN string) (string, bool) {
 // NotFound, and it was created at least floor ago. A role whose tags or
 // cluster cannot be read is kept with a warning. A failed delete keeps that
 // role; the sweep goes on and returns the errors joined.
+//
+// A caller whose iam:ListRoles is denied cannot see the roles, as a
+// principal with only the EC2 and ELB permissions of the cleanup before EKS
+// support: the sweep is skipped with a warning, deletes nothing and returns
+// no error. Any other ListRoles error is returned before any delete.
 func (c *Cleaner) SweepOrphanEKSRoles(ctx context.Context, floor time.Duration) ([]string, error) {
 	var names []string
 	p := iam.NewListRolesPaginator(c.iam, &iam.ListRolesInput{PathPrefix: aws.String(eksRolePath)})
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
+		if isAccessDenied(err) {
+			c.log.Warning("Skipping the orphaned EKS role sweep in %s: iam:ListRoles is denied: %v", c.region, err)
+			return nil, nil
+		}
 		if err != nil {
 			return nil, fmt.Errorf("list roles: %w", err)
 		}

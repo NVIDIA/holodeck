@@ -33,6 +33,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 )
@@ -67,7 +68,10 @@ const (
 // caller sees an error, or the caller can be killed during the call, and the
 // name is then never recorded. A cluster in the environment's own VPC is the
 // environment's. A failed discovery deletes nothing and reads
-// "find eks clusters in vpc <vpc>: <cause>".
+// "find eks clusters in vpc <vpc>: <cause>". An eks:ListClusters
+// AccessDenied fails it too, unlike in TeardownEKSClustersInVPC: the caller
+// created an eks environment, so it must be able to see EKS, and a cluster
+// that this discovery missed would keep billing.
 func (c *Cleaner) TeardownEKS(ctx context.Context, s *v1alpha1.EKSStatus) error {
 	var unrecorded []eksCluster
 	if s.VpcID != "" && s.ClusterName == "" {
@@ -757,6 +761,22 @@ func (c *Cleaner) leakedVPC(ctx context.Context, s *v1alpha1.EKSStatus) ([]strin
 func isEKSNotFound(err error) bool {
 	var notFound *ekstypes.ResourceNotFoundException
 	return errors.As(err, &notFound)
+}
+
+// isAccessDenied reports whether err is an AWS API error whose code says the
+// caller may not make the call: AccessDeniedException, as EKS returns it, or
+// AccessDenied, as IAM does. It compares the exact error code, never the
+// message.
+func isAccessDenied(err error) bool {
+	var apiErr smithy.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.ErrorCode() {
+	case "AccessDeniedException", "AccessDenied":
+		return true
+	}
+	return false
 }
 
 // isIAMNotFound reports whether err is the IAM NoSuchEntityException.
