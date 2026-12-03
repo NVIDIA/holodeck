@@ -213,7 +213,7 @@ func TestWriteFailureKeepsPreviousCache(t *testing.T) {
 				}
 				path := filepath.Join(dir, "env.yaml")
 				require.NoError(t, os.WriteFile(path, []byte("metadata:\n  name: env1\n"), 0o600))
-				require.NoError(t, os.Chmod(dir, 0o500))
+				require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // G302: a test dir that takes no new file
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restores a test dir for t.TempDir removal
 				return path
 			},
