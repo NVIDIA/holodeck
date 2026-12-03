@@ -170,8 +170,10 @@ Tearing down a cluster and its roles also takes `eks:DeleteNodegroup`,
 and `iam:DeleteRole`. The [CI policy](../guides/eks.md#iam-policy-for-ci)
 (`docs/iam/holodeck-eks-ci-policy.json`) grants every action above. The
 stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
-`aws eks list-clusters` and `aws eks describe-cluster`, and exits 3 and
-selects no VPC when either call fails.
+`aws eks list-clusters` and `aws eks describe-cluster`. When
+`eks:ListClusters` is denied, it warns on stderr and selects VPCs by their
+instances alone, as before EKS support; any other failure of either call
+exits 3 and selects no VPC.
 
 ## Notes
 

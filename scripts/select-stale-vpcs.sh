@@ -21,8 +21,10 @@
 # VPC with neither is a leak and is selected. Skipped VPCs are logged on
 # stderr. The EKS clusters are listed only when there is a VPC to check; a
 # cluster deleted between list-clusters and describe-cluster is skipped.
+# When list-clusters fails with AccessDeniedException, one warning is
+# printed on stderr and the VPCs are selected by their instances alone.
 #
-# Fails closed: on any error nothing is printed on stdout.
+# Fails closed: on any other error nothing is printed on stdout.
 #
 # Exit codes:
 #   0  success (stdout is empty when nothing is selected)
@@ -92,11 +94,22 @@ fi
 # per EKS cluster created less than <min-age-hours> ago.
 young_clusters=""
 if [[ -n $vpc_ids ]]; then
-	if ! clusters=$(aws eks list-clusters --region "$AWS_REGION" --query clusters --output text); then
-		die 3 "aws eks list-clusters failed in $AWS_REGION"
-	fi
 	errfile=$(mktemp)
 	trap 'rm -f "$errfile"' EXIT
+	# A principal without eks:ListClusters cannot see EKS: holodeck is open
+	# source and each user runs it with their own AWS identity. Select by
+	# instances alone, as before EKS support. That cannot delete a cluster
+	# this does not see: deleting the subnets of a VPC that still holds a
+	# live EKS cluster fails with DependencyViolation. Any other failure
+	# still exits 3.
+	if ! clusters=$(aws eks list-clusters --region "$AWS_REGION" --query clusters --output text 2>"$errfile"); then
+		if ! grep -qF '(AccessDeniedException)' "$errfile"; then
+			cat "$errfile" >&2
+			die 3 "aws eks list-clusters failed in $AWS_REGION"
+		fi
+		echo "select-stale-vpcs: eks:ListClusters is denied in $AWS_REGION; selecting without the EKS cluster-age check" >&2
+		clusters=""
+	fi
 	for name in $clusters; do
 		if ! described=$(aws eks describe-cluster --region "$AWS_REGION" --name "$name" \
 			--query '[cluster.resourcesVpcConfig.vpcId,cluster.createdAt]' --output text 2>"$errfile"); then

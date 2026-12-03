@@ -473,10 +473,12 @@ What the conditions protect, and what they do not:
   account, to create `AWSServiceRoleForAmazonEKS` and
   `AWSServiceRoleForAmazonEKSNodegroup`.
 
-Holodeck's own CI needs this policy even with no EKS job: the stale-VPC
-selector (`scripts/select-stale-vpcs.sh`) runs `aws eks list-clusters` and
-`aws eks describe-cluster`, and without `eks:ListClusters` and
-`eks:DescribeCluster` it fails closed, so the periodic sweep deletes nothing.
+The EKS and IAM read actions are optional for the periodic cleanup: without
+them it cleans as before EKS support, and with them it also sweeps EKS
+clusters and orphaned roles. The stale-VPC selector
+(`scripts/select-stale-vpcs.sh`) runs `aws eks list-clusters` and
+`aws eks describe-cluster`; without `eks:ListClusters` it warns and selects
+VPCs by their instances alone, without the cluster-age check.
 The cleanup action and `holodeck cleanup` call `eks:ListClusters` for every VPC
 too; without it they warn and clean each VPC as before EKS support, without
 looking for its clusters, and without `iam:ListRoles` the action skips its

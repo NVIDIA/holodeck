@@ -254,8 +254,10 @@ The [IAM policy for CI](eks.md#iam-policy-for-ci)
 (`docs/iam/holodeck-eks-ci-policy.json`) grants these and the deletes they
 lead to; [cleanup](../commands/cleanup.md#permissions) lists every action.
 The stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
-`aws eks list-clusters` and `aws eks describe-cluster` too, and exits 3 and
-selects no VPC when either call fails.
+`aws eks list-clusters` and `aws eks describe-cluster` too. When
+`eks:ListClusters` is denied, it warns and selects VPCs by their instances
+alone, as before EKS support; any other failure of either call exits 3 and
+selects no VPC.
 
 ## Tips
 
