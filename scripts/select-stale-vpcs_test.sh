@@ -378,6 +378,26 @@ fail_call clusters 254
 run_default
 check eks_list_clusters_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
 
+# eks list-clusters is denied, as for a principal with only the EC2
+# permissions the selector needed before EKS support: one warning, and the
+# VPCs are selected by their instances alone, as before.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254 \
+	"An error occurred (AccessDeniedException) when calling the ListClusters operation: User: arn:aws:iam::123456789012:user/ci is not authorized to perform: eks:ListClusters on resource: arn:aws:eks:us-west-2:123456789012:cluster/*"
+run_default
+check eks_list_clusters_denied_selected 0 "vpc-0c3" "select-stale-vpcs: eks:ListClusters is denied in us-west-2; selecting without the EKS cluster-age check"
+
+# eks list-clusters fails with another AWS error code: exit 3, as before.
+new_fixtures
+vpcs vpc-0c3
+instances vpc-0c3
+fail_call clusters 254 \
+	"An error occurred (ExpiredTokenException) when calling the ListClusters operation: The security token included in the request is expired"
+run_default
+check eks_list_clusters_other_error_fails 3 "" "select-stale-vpcs: aws eks list-clusters failed in us-west-2"
+
 # eks describe-cluster fails for another reason than a missing cluster:
 # exit 3, nothing on stdout.
 new_fixtures
