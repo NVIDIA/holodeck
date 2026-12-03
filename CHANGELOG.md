@@ -2,10 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [v0.7.0] - 2026-11-30
+## [v0.7.0] - 2026-12-03
+
+### Features
+
+- **Provider `eks`: Amazon EKS clusters with managed node groups (#961, @ArangoGutierrez)**: `provider: eks` with a `spec.eks` block (region, Kubernetes version, endpoint allowlist, node groups with instance type, count, AMI type, disk size and labels) creates an EKS control plane, managed node groups, a dedicated VPC and two IAM roles under `/holodeck/`. `holodeck create -k <path>` and `holodeck get kubeconfig` write a kubeconfig that authenticates with `aws eks get-token`, so the machine running `kubectl` needs the aws CLI and credentials. `dryrun` checks zones, AMI types and the VPC and GPU vCPU quotas before anything is created. `status`, `list` and `describe` work without credentials; `ssh`, `scp`, `update`, `get ssh-config` and `status --live` refuse eks environments. Every created ID is written to the cache as soon as AWS returns it, so `delete` and a failed `create` tear everything down, including workload load balancers and a cluster the cache never recorded, and verify nothing is left. On NVIDIA node groups Holodeck installs the upstream NVIDIA device plugin v0.19.3, pinned by digest; projects that test their own device plugin, GPU Operator or DRA driver must set `spec.eks.devicePlugin.install: false`. See `docs/guides/eks.md`.
+- **GitHub Action and cleanup support eks (#961)**: the Action creates and deletes eks environments and hands the kubeconfig to the workspace owner, and cleanup tears down EKS clusters in stale VPCs and deletes orphaned `/holodeck/` roles older than 6 hours. The EKS and IAM read permissions are optional: a caller without `eks:ListClusters` or `iam:ListRoles` gets a warning and the same VPC cleanup as before. The periodic workflow starts using this once its `NVIDIA/holodeck` pin moves to this release.
 
 ### Changes
 
+- **`holodeck cleanup --timeout` defaults to 75m per VPC (was 15m) (#961)**: an EKS teardown can take up to about 74 minutes. Cleanup also deletes leaked `available` network interfaces before it deletes subnets.
 - **aws: use an AWS SSO login over static keys in the shared credentials file (#945, @ArangoGutierrez)**: When a profile has SSO configured in `~/.aws/config` and static keys in `~/.aws/credentials`, holodeck used the static keys, as the Go SDK does, so an `aws sso login` user with old keys left in the credentials file got a 401. holodeck now uses the SSO credentials, as the aws CLI does, when the config-file profile sets `sso_account_id`, `sso_role_name` and `sso_session` (or `sso_start_url` and `sso_region`) and the credentials file overrides none of them. It prints one warning on stderr. Static keys in the environment, `AWS_SHARED_CREDENTIALS_FILE` and a profile `role_arn` keep the previous behaviour, and only the credentials change: region, `ca_bundle`, `use_fips_endpoint` and the other settings still come from both files. This changes which identity holodeck uses for anyone with both SSO and static keys on the same profile. To keep the static keys, remove the SSO settings from that profile or point `AWS_SHARED_CREDENTIALS_FILE` at the credentials file. An expired, missing or revoked SSO session now fails with `run "aws sso login --profile <name>"` instead of a raw SDK error. The `aws.New`, `cleanup.New` and `holodeck os ami` paths share this loader.
 
 ### Bug Fixes
@@ -15,10 +21,12 @@ All notable changes to this project will be documented in this file.
 ### CI
 
 - **Periodic cleanup covers us-west-2 and skips recent VPCs (#940, @abrarshivani)**: The periodic VPC cleanup adds us-west-2 to its region matrix. It now selects only tagged VPCs with no instance launched in the last 6 hours, fails closed on any aws error, and runs regions with `fail-fast: false`. `scripts/select-stale-vpcs_test.sh` runs in the golang check job.
+- **Label-gated `real-eks` workflow (#961)**: `.github/workflows/e2e-eks.yaml` creates and deletes a real EKS cluster for PRs labelled `real-eks`, weekly for the GPU variant and on `workflow_dispatch`. It is off until the repository variable `HOLODECK_REAL_EKS` is `enabled`. The stale-VPC selector skips VPCs that hold an EKS cluster younger than 6 hours.
 
 ### Dependencies
 
 - Go module, GitHub Actions and Dockerfile bumps (#944): `aws-sdk-go-v2` v1.47.7 (`smithy-go` v1.28.8, `service/elasticloadbalancingv2` v1.63.8), `onsi/ginkgo/v2` v2.34.0, `pkg/sftp` v1.13.12, `k8s.io/apimachinery` v0.37.2, `github/codeql-action` v4.39.4, `docker/login-action` v4.8.0, the `golang` image 1.27.4-bookworm, and the `NVIDIA/holodeck` action v0.6.0 in the periodic workflow.
+- EKS SDK modules (#961): `aws-sdk-go-v2` v1.48.2 (`smithy-go` v1.28.11) with new `service/eks` v1.105.8, `service/iam` v1.68.2, `service/servicequotas` v1.43.14 and `service/elasticloadbalancing` v1.42.2; `service/sts` becomes a direct dependency.
 
 ## [v0.6.0] - 2026-11-03
 
