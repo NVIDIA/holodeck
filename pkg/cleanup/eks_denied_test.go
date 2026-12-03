@@ -42,6 +42,14 @@ func iamAccessDenied() error {
 	return &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"}
 }
 
+// accessDeniedLookalike is a coded AWS API error that is not a denial but
+// whose message says AccessDenied. Only a match on the exact error code
+// tells it from accessDenied and iamAccessDenied: a match on the message, or
+// on any API error, falls back on it.
+func accessDeniedLookalike() error {
+	return &smithy.GenericAPIError{Code: "ThrottlingException", Message: "AccessDenied lookalike"}
+}
+
 // stdoutMessages runs fn with os.Stdout redirected and returns the lines fn
 // printed there, each without the color and emoji prefix that
 // logger.Warning prints before a tab. logger.Warning prints to os.Stdout,
@@ -98,13 +106,15 @@ func seedPlainVPC(t *testing.T, f *awsfake.Fake) string {
 // ELB permissions cleanup needed before EKS support. When eks:ListClusters
 // is denied, the cleanup of a VPC prints one warning naming the VPC and the
 // permission and deletes the VPC as before. Any other ListClusters error
-// still fails closed with nothing deleted. The "allowed" row is the control:
-// the same VPC with ListClusters allowed prints nothing.
+// still fails closed with nothing deleted, also a coded API error whose
+// message says AccessDenied. The "allowed" row is the control: the same VPC
+// with ListClusters allowed prints nothing.
 // It captures os.Stdout, so it does not run in parallel.
 // Mutations: return the AccessDenied as before -> the "denied" row fails
 // with "list clusters" -> RED; fall back on any ListClusters error -> the
-// "other error" row returns nil and the VPC is gone -> RED; drop the warning
-// -> the "denied" row RED.
+// "other error" row returns nil and the VPC is gone -> RED; fall back on any
+// API error, or on a message that contains AccessDenied -> the "other coded
+// error" row RED; drop the warning -> the "denied" row RED.
 func TestDeleteVPCResourcesListClustersDenied(t *testing.T) {
 	tests := []struct {
 		name string
@@ -126,6 +136,11 @@ func TestDeleteVPCResourcesListClustersDenied(t *testing.T) {
 			},
 		},
 		{name: "other error", err: errors.New("injected"), wantErr: "list clusters: injected"},
+		{
+			name:    "other coded error",
+			err:     accessDeniedLookalike(),
+			wantErr: "list clusters: api error ThrottlingException: AccessDenied lookalike",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,11 +177,14 @@ func TestDeleteVPCResourcesListClustersDenied(t *testing.T) {
 // sweep prints one warning and returns no role and no error, so the cleanup
 // action succeeds for a principal with only the EC2 and ELB permissions. IAM
 // returns the code AccessDenied. Any other ListRoles error still fails the
-// sweep before any delete.
+// sweep before any delete, also a coded API error whose message says
+// AccessDenied.
 // It captures os.Stdout, so it does not run in parallel.
 // Mutations: return the AccessDenied as before -> the "denied" row RED; skip
-// the sweep on any error -> the "other error" row returns nil -> RED; match
-// only EKS's AccessDeniedException code -> the "denied" row RED.
+// the sweep on any error -> the "other error" row returns nil -> RED; skip
+// it on any API error, or on a message that contains AccessDenied -> the
+// "other coded error" row RED; match only EKS's AccessDeniedException code
+// -> the "denied" row RED.
 func TestSweepOrphanEKSRolesListRolesDenied(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -180,6 +198,11 @@ func TestSweepOrphanEKSRolesListRolesDenied(t *testing.T) {
 			warning: "Skipping the orphaned EKS role sweep in " + testRegion + ": iam:ListRoles is denied: api error AccessDenied: denied",
 		},
 		{name: "other error", err: errors.New("injected"), wantErr: "list roles: injected"},
+		{
+			name:    "other coded error",
+			err:     accessDeniedLookalike(),
+			wantErr: "list roles: api error ThrottlingException: AccessDenied lookalike",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
