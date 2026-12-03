@@ -112,7 +112,7 @@ takes those steps, which delete the network interfaces the cluster left
 - For every VPC it is given, also one without a cluster, `cleanup` lists the
   region's clusters (`eks:ListClusters`) and describes each one
   (`eks:DescribeCluster`). When either call fails, the cleanup of that VPC
-  fails.
+  fails. See [Permissions](#permissions) for every action it needs.
 - It does not check a cluster's age: a VPC you name is torn down even while
   its cluster is still being created.
 - `--timeout` bounds the whole cleanup of one VPC, waits included. The node
@@ -136,6 +136,36 @@ names no longer exists, and the role is at least 6 hours old. The 6-hour floor
 keeps the sweep off the roles of a create that is still in progress. A role
 whose tags or cluster cannot be read is kept with a warning. See
 [Cleanup Mode](../guides/github-action.md#cleanup-mode-periodic-vpc-maintenance).
+
+## Permissions
+
+Besides the EC2 and ELB permissions of the steps in
+[Description](#description), the cleanup needs these read actions, and fails
+closed without them:
+
+- `eks:ListClusters` and `eks:DescribeCluster`, for every VPC, also one that
+  holds no cluster. When either is denied, the cleanup of that VPC fails with
+  nothing in it deleted.
+- `eks:ListNodegroups` and `eks:DescribeNodegroup`, for a VPC that holds a
+  cluster, to find the cluster's node groups and node roles. When either is
+  denied, the cleanup of that VPC fails with nothing in it deleted.
+- `iam:GetRole`, for the leak check of the roles of a cluster it tore down.
+  When it is denied, the leak check fails the cleanup of that VPC.
+- `iam:ListRoles` and `iam:GetRole`, and `eks:DescribeCluster` for the
+  cluster that each role names, for the GitHub Action's
+  [orphaned-role sweep](#orphaned-eks-roles). A denied `iam:ListRoles` fails
+  the run, after its VPCs are cleaned up; a role whose `iam:GetRole` or
+  `eks:DescribeCluster` is denied is kept with a warning.
+
+Tearing down a cluster and its roles also takes `eks:DeleteNodegroup`,
+`eks:DeleteCluster`, `iam:ListAttachedRolePolicies`, `iam:DetachRolePolicy`
+and `iam:DeleteRole`. The [CI policy](../guides/eks.md#iam-policy-for-ci)
+(`docs/iam/holodeck-eks-ci-policy.json`) grants every action above. Apply it
+to the principal before you upgrade to a Holodeck release with EKS support:
+with only the EC2 and ELB permissions that earlier releases needed, the
+cleanup deletes nothing, and the stale-VPC selector
+(`scripts/select-stale-vpcs.sh`), which runs `aws eks list-clusters` and
+`aws eks describe-cluster`, exits 3 and selects no VPC when either call fails.
 
 ## Notes
 

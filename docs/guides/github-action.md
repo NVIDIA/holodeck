@@ -225,15 +225,34 @@ For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
 leaves the rest of that VPC in place. It does not check the cluster's age, so
 pass only VPCs you mean to delete: Holodeck's periodic workflow selects them
 with `scripts/select-stale-vpcs.sh`, which skips a VPC whose cluster is younger
-than the hours it is given. The cleanup lists the region's EKS clusters for
-every VPC, so the principal needs `eks:ListClusters` and `eks:DescribeCluster`
-even when no VPC holds a cluster (see the
-[IAM policy](eks.md#iam-policy-for-ci)).
+than the hours it is given.
 
 After the VPCs, and also when one failed, the action deletes the IAM roles
 under `/holodeck/`, tagged for the cleanup's region, whose EKS cluster no
 longer exists and that are at least 6 hours old. `vpc_ids` may be empty; the
 action then only sweeps those roles.
+
+Cleanup mode needs these read actions, and fails closed without them:
+
+- `eks:ListClusters` and `eks:DescribeCluster`, for every VPC, even when no
+  VPC holds a cluster. When either is denied, the cleanup of that VPC fails
+  with nothing in it deleted.
+- `eks:ListNodegroups` and `eks:DescribeNodegroup`, for a VPC that holds a
+  cluster, and `iam:GetRole` for the leak check of that cluster's roles.
+- `iam:ListRoles` and `iam:GetRole`, and `eks:DescribeCluster` for the
+  cluster each role names, for the role sweep. A denied `iam:ListRoles` fails
+  the run after the VPCs; a role whose `iam:GetRole` or `eks:DescribeCluster`
+  is denied is kept with a warning.
+
+The [IAM policy for CI](eks.md#iam-policy-for-ci)
+(`docs/iam/holodeck-eks-ci-policy.json`) grants these and the deletes they
+lead to; [cleanup](../commands/cleanup.md#permissions) lists every action.
+Apply it to the CI principal before you move the `uses:` line to a release
+with EKS support: with only the EC2 and ELB permissions that earlier releases
+needed, cleanup mode deletes nothing. The stale-VPC selector
+(`scripts/select-stale-vpcs.sh`) runs `aws eks list-clusters` and
+`aws eks describe-cluster` too, and exits 3 and selects no VPC when either
+call fails.
 
 ## Tips
 
