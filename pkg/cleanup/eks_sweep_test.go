@@ -660,14 +660,14 @@ func TestSweepOrphanEKSRoles(t *testing.T) {
 	assert.Equal(t, "denied-cluster", described[0])
 }
 
-// TestSweepOrphanEKSRolesErrors: a failed ListRoles fails the sweep before
-// any delete; a role whose GetRole fails is kept and the sweep goes on; a
-// failed delete step keeps that role, the sweep goes on to the next orphan
-// and returns the error. a-orphan and b-orphan are both orphans, a-orphan is
-// swept first.
-// Mutations: return nil on a ListRoles error -> RED; read a GetRole error as
-// "no tags" and delete -> a-orphan goes -> RED; stop at the first failed
-// delete -> b-orphan is kept -> RED; drop a delete error -> nil -> RED.
+// TestSweepOrphanEKSRolesErrors: a role whose GetRole fails is kept and the
+// sweep goes on; a failed delete step keeps that role, the sweep goes on to
+// the next orphan and returns the error. a-orphan and b-orphan are both
+// orphans, a-orphan is swept first. A failed ListRoles is
+// TestSweepOrphanEKSRolesListRolesDenied.
+// Mutations: read a GetRole error as "no tags" and delete -> a-orphan goes
+// -> RED; stop at the first failed delete -> b-orphan is kept -> RED; drop a
+// delete error -> nil -> RED.
 func TestSweepOrphanEKSRolesErrors(t *testing.T) {
 	t.Parallel()
 	const denied = ": api error AccessDeniedException: denied"
@@ -677,7 +677,6 @@ func TestSweepOrphanEKSRolesErrors(t *testing.T) {
 		deleted []string
 		kept    []string
 	}{
-		{"ListRoles", "list roles" + denied, nil, []string{"a-orphan", "b-orphan"}},
 		{"GetRole", "", []string{"b-orphan"}, []string{"a-orphan"}},
 		{"ListAttachedRolePolicies", "list attached policies of a-orphan" + denied, []string{"b-orphan"}, []string{"a-orphan"}},
 		{"DetachRolePolicy", "detach policy " + clusterPolicy + " from a-orphan" + denied, []string{"b-orphan"}, []string{"a-orphan"}},

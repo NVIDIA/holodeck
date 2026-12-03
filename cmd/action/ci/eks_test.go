@@ -496,25 +496,33 @@ func TestRunCleanupSweepsRolesAfterVPCs(t *testing.T) {
 	require.Less(t, lastDeleteVpc, firstListRoles, "%v", log)
 }
 
-// TestRunCleanupErrors: a failed sweep fails runCleanup, and a failed VPC
-// does not stop the sweep; when both fail, both errors are returned.
+// TestRunCleanupErrors: a failed sweep fails runCleanup, a sweep whose
+// iam:ListRoles is denied is skipped and runCleanup succeeds, and a failed
+// VPC does not stop the sweep; when both fail, both errors are returned.
 // Mutations: log a sweep error and return nil -> the "sweep fails" row RED;
-// skip the sweep after a failed VPC -> the orphan remains in the "vpc fails"
-// row -> RED; return only the VPC error -> the "both fail" row RED.
+// fail on a denied iam:ListRoles -> the "sweep denied" row RED; skip the
+// sweep after a failed VPC -> the orphan remains in the "vpc fails" row ->
+// RED; return only the VPC error -> the "both fail" row RED.
 func TestRunCleanupErrors(t *testing.T) {
-	const sweepErr = "sweep orphan eks roles: list roles: api error AccessDeniedException: denied"
+	const sweepErr = "sweep orphan eks roles: list roles: injected"
 	const vpcErr = "cleanup completed with errors: 0 succeeded, 1 failed"
-	denied := &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "denied"}
+	injected := errors.New("injected")
+	// denied is the error IAM returns to a principal without iam:ListRoles.
+	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"}
 	tests := []struct {
-		name               string
-		failVPC, failSweep bool
-		want               string
+		name    string
+		failVPC bool
+		// sweepErr is what ListRoles returns, or nil for no failure.
+		sweepErr error
+		// want is runCleanup's error; "" means nil.
+		want string
 		// orphanLeft is whether the orphan role is still there afterwards.
 		orphanLeft bool
 	}{
-		{name: "sweep fails", failSweep: true, want: sweepErr, orphanLeft: true},
+		{name: "sweep fails", sweepErr: injected, want: sweepErr, orphanLeft: true},
+		{name: "sweep denied", sweepErr: denied, orphanLeft: true},
 		{name: "vpc fails", failVPC: true, want: vpcErr},
-		{name: "both fail", failVPC: true, failSweep: true, want: vpcErr + "\n" + sweepErr, orphanLeft: true},
+		{name: "both fail", failVPC: true, sweepErr: injected, want: vpcErr + "\n" + sweepErr, orphanLeft: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -527,12 +535,18 @@ func TestRunCleanupErrors(t *testing.T) {
 				t.Setenv("INPUT_FORCE_CLEANUP", "true")
 				a.f.Store.FailNext("ListClusters", errors.New("injected"))
 			}
-			if tc.failSweep {
-				a.f.Store.FailNext("ListRoles", denied)
+			if tc.sweepErr != nil {
+				a.f.Store.FailNext("ListRoles", tc.sweepErr)
 			}
 			t.Setenv("INPUT_AWS_REGION", "us-west-2")
 
-			require.EqualError(t, a.r.runCleanup(), tc.want)
+			err := a.r.runCleanup()
+
+			if tc.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.want)
+			}
 			if tc.orphanLeft {
 				require.Contains(t, a.f.Store.Roles, "ci1-gone-eks-node")
 			} else {
