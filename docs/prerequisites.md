@@ -25,6 +25,12 @@ To use the AWS provider, you need:
         - `AWS_SESSION_TOKEN` (if using temporary credentials)
   - An AWS SSO (IAM Identity Center) profile selected with `AWS_PROFILE`,
     see [AWS SSO](#aws-sso-iam-identity-center)
+  - An IAM role: a profile with `role_arn` and `source_profile` or
+    `credential_source`, web identity (`AWS_ROLE_ARN` and
+    `AWS_WEB_IDENTITY_TOKEN_FILE`), or the instance or container role of the
+    machine running Holodeck. Temporary credentials from `aws sts
+    assume-role` work as the three environment variables above, session
+    token included.
 
 1. Appropriate IAM permissions for:
   - EC2 instance management

@@ -42,6 +42,9 @@ inputs:
   aws_secret_access_key:
     description: 'AWS Secret Access Key'
     required: false
+  aws_session_token:
+    description: 'AWS Session Token, for temporary credentials such as those of an assumed IAM role'
+    required: false
   aws_ssh_key:
     description: 'AWS SSH Key'
     required: false

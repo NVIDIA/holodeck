@@ -30,6 +30,7 @@ The action has two operating modes, controlled by the `action` input:
 | `holodeck_config` | Yes (create) | — | Path to the Holodeck `Environment` config file, relative to the repository root. |
 | `aws_access_key_id` | No | — | AWS Access Key ID. Can be omitted if the runner already has AWS credentials configured. |
 | `aws_secret_access_key` | No | — | AWS Secret Access Key. Can be omitted if the runner already has AWS credentials configured. |
+| `aws_session_token` | No | — | AWS Session Token for temporary credentials, such as those of an assumed IAM role. Requires `aws_access_key_id` and `aws_secret_access_key`. See [Authenticate with an IAM role](#authenticate-with-an-iam-role). |
 | `aws_ssh_key` | No | — | PEM-encoded SSH private key used to connect to provisioned EC2 instances. |
 | `vsphere_ssh_key` | No | — | SSH private key for vSphere-backed environments. |
 | `vsphere_username` | No | — | vSphere/vCenter username. |
@@ -73,6 +74,67 @@ jobs:
           # The provisioned host is accessible via the SSH key
           make test
 ```
+
+## Authenticate with an IAM role
+
+Instead of long-lived access keys, the action can use the temporary
+credentials of an IAM role, for example one assumed through GitHub's OIDC
+provider with
+[`aws-actions/configure-aws-credentials`](https://github.com/aws-actions/configure-aws-credentials).
+Temporary credentials are three values: an access key ID, a secret access key
+and a session token. Holodeck needs all three.
+
+```yaml
+jobs:
+  gpu-test:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # lets the job request the OIDC token
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Assume the CI role
+        id: creds
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/holodeck-ci
+          aws-region: us-east-1
+          # Long enough for the whole job, including the post-entrypoint
+          # cleanup. The role's maximum session duration must allow it.
+          role-duration-seconds: 10800
+          output-credentials: true
+
+      - name: Set up Holodeck environment
+        uses: NVIDIA/holodeck@main
+        with:
+          aws_access_key_id: ${{ steps.creds.outputs.aws-access-key-id }}
+          aws_secret_access_key: ${{ steps.creds.outputs.aws-secret-access-key }}
+          aws_session_token: ${{ steps.creds.outputs.aws-session-token }}
+          aws_ssh_key: ${{ secrets.AWS_SSH_KEY }}
+          holodeck_config: "tests/data/holodeck.yml"
+```
+
+`configure-aws-credentials` also exports `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` to the job's environment,
+which GitHub passes into the action's container, so you can instead omit the
+three credential inputs. Passing them explicitly, as above, keeps the
+credentials the action uses visible in the workflow.
+
+Notes:
+
+- When `aws_access_key_id` is set, the action uses `aws_session_token`
+  as the token, or no token at all when that input is empty. A
+  session token already in the environment is never paired with keys from
+  the inputs, since it would not match them.
+- `aws_session_token` without `aws_access_key_id` is an error.
+- The post-entrypoint deletes the environment with the same credentials,
+  when the job ends. If they have expired by then, the cleanup fails and the
+  resources stay until the periodic cleanup removes them. Set
+  `role-duration-seconds` (default one hour) to cover the whole job, and
+  raise the role's maximum session duration if needed. Role chaining caps a
+  session at one hour.
 
 ### Holodeck Configuration File
 
@@ -152,9 +214,11 @@ For `provider: eks`:
 - The kubeconfig authenticates with `aws eks get-token`. Steps that run
   `kubectl` run on the runner host, not in the action's container, so the
   runner host needs the `aws` CLI and AWS credentials in the step's
-  environment. The `aws_access_key_id` and `aws_secret_access_key` inputs reach
-  only the action's container: pass the same credentials to the later steps,
-  as job-level `env` (above) or with `aws-actions/configure-aws-credentials`.
+  environment. The `aws_access_key_id`, `aws_secret_access_key` and
+  `aws_session_token` inputs reach only the action's container: pass the same
+  credentials to the later steps, as job-level `env` (above) or with
+  `aws-actions/configure-aws-credentials`, which exports them to every later
+  step.
   The identity that created the cluster is its admin; any other identity needs
   an EKS access entry, which Holodeck does not create. The action image does
   not include the `aws` CLI, and Holodeck does not need it there.
@@ -277,12 +341,23 @@ Required secrets for AWS environments:
 | `AWS_SECRET_ACCESS_KEY` | Corresponding IAM secret key. |
 | `AWS_SSH_KEY` | PEM-encoded private key matching the `keyName` in your config. |
 
+With an IAM role assumed through OIDC, as in
+[Authenticate with an IAM role](#authenticate-with-an-iam-role), you need no
+AWS key secrets, only `AWS_SSH_KEY`.
+
 ### Self-hosted runners with pre-configured credentials
 
-The `aws_access_key_id`, `aws_secret_access_key`, and `aws_ssh_key` inputs
-are optional. If your self-hosted runner already has AWS credentials
-configured (for example through an IAM instance role or environment
-variables), you can omit those inputs entirely.
+The `aws_access_key_id`, `aws_secret_access_key`, `aws_session_token`, and
+`aws_ssh_key` inputs are optional. If your self-hosted runner already has AWS
+credentials configured (for example through an IAM instance role or
+environment variables), you can omit those inputs entirely.
+
+The action runs in a container, so on an EC2 runner that relies on its
+instance role the container must reach the instance metadata service: with
+IMDSv2, set the instance's metadata hop limit to 2 or more
+(`aws ec2 modify-instance-metadata-options --http-put-response-hop-limit 2`).
+With the default of 1, the token response never reaches the container and the
+SDK finds no credentials.
 
 ### Kubeconfig output location
 
