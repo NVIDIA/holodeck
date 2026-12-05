@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: '0 0,12 * * *' # Runs daily at 12AM and 12PM
 
+permissions:
+  contents: read
+  id-token: write
+
 jobs:
   cleanup:
     runs-on: linux-amd64-cpu4
@@ -23,8 +27,7 @@ jobs:
       - name: Set up AWS CLI
         uses: aws-actions/configure-aws-credentials@v6
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ matrix.aws-region }}
 
       - name: Identify resources for deletion
@@ -45,8 +48,8 @@ jobs:
           action: cleanup
           vpc_ids: ${{ steps.identify-resources.outputs.AWS_VPC_IDS }}
           aws_region: ${{ matrix.aws-region }}
-          aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws_access_key_id: ${{ env.AWS_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ env.AWS_SECRET_ACCESS_KEY }}
           force_cleanup: 'true'
 
       - name: Post cleanup

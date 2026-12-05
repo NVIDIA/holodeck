@@ -17,14 +17,14 @@ name: E2E Full Tests
 on:
   workflow_call:
     secrets:
-      AWS_ACCESS_KEY_ID:
-        required: true
-      AWS_SECRET_ACCESS_KEY:
+      AWS_ROLE_ARN:
         required: true
       AWS_SSH_KEY:
         required: true
 
 permissions:
+  contents: read
+  id-token: write
   issues: write
 
 jobs:
@@ -80,10 +80,16 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y make
 
+    - name: Set up AWS access
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+        aws-region: us-west-1
+        # Covers the 90m ginkgo timeout plus setup and teardown.
+        role-duration-seconds: 7200
+
     - name: Run e2e test
       env:
-        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         AWS_SSH_KEY: ${{ secrets.AWS_SSH_KEY }}
         LOG_ARTIFACT_DIR: e2e_logs
       run: |

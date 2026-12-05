@@ -23,9 +23,7 @@ name: E2E Real EKS
 on:
   workflow_call:
     secrets:
-      AWS_ACCESS_KEY_ID:
-        required: true
-      AWS_SECRET_ACCESS_KEY:
+      AWS_ROLE_ARN:
         required: true
   schedule:
     - cron: '0 7 * * 1' # weekly GPU variant
@@ -42,6 +40,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
   pull-requests: read
 
 jobs:
@@ -118,11 +117,17 @@ jobs:
     - name: Verify the aws CLI is available
       run: aws --version
 
+    - name: Set up AWS access
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+        aws-region: us-west-1
+        # Covers the 160m ginkgo timeout plus setup and teardown.
+        role-duration-seconds: 10800
+
     - name: Run real-eks e2e test
       shell: bash
       env:
-        AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         HOLODECK_REAL_EKS: "1"
         LOG_ARTIFACT_DIR: e2e_logs
         EVENT_NAME: ${{ github.event_name }}
