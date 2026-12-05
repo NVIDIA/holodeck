@@ -39,16 +39,27 @@ jobs:
 
     e2e-smoke:
       needs: golang
+      permissions:
+        contents: read
+        id-token: write
       secrets: inherit
       uses: ./.github/workflows/e2e-smoke.yaml
 
     e2e-test:
       needs: golang
+      permissions:
+        contents: read
+        id-token: write
+        issues: write
       if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release-')
       secrets: inherit
       uses: ./.github/workflows/e2e.yaml
 
     e2e-eks:
       needs: golang
+      permissions:
+        contents: read
+        id-token: write
+        pull-requests: read
       secrets: inherit
       uses: ./.github/workflows/e2e-eks.yaml
