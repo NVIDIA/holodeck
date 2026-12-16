@@ -743,7 +743,9 @@ func TestEKSCommandDispatch(t *testing.T) {
 				out:        filepath.Join(t.TempDir(), "get-kubeconfig"),
 				log:        &bytes.Buffer{},
 			}
-			r.st = f.SeedEKSEnvironment("us-west-2", dispatchID)
+			// The CLI tags an environment's resources with its name and
+			// names the cluster after the instance ID.
+			r.st = f.SeedEKSEnvironmentNamed("us-west-2", dispatchID, testutil.ValidEKSEnvironment().Name)
 			testutil.WriteEKSCache(t, r.dir, dispatchID, r.st)
 			f.Store.SeedNextClusterEndpoint(createdEndpoint, createdCA)
 

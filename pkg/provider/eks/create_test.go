@@ -97,8 +97,9 @@ func TestCreateRejectsBeforeCreatingAnything(t *testing.T) {
 // Mutations: skip node-group deletion in the rollback (pkg/cleanup) -> the
 // CreateNodegroup row RED (ResourceInUseException); record the IGW only
 // after attach -> the AttachInternetGateway row RED; record a node group
-// only after its wait -> the CreateNodegroup and DescribeNodegroup rows RED;
-// drop any one error check -> its row RED.
+// only after its CreateNodegroup returns -> the CreateNodegroup row RED;
+// record it only after its wait -> the CreateNodegroup and DescribeNodegroup
+// rows RED; drop any one error check -> its row RED.
 func TestCreateRollsBackAtEveryStep(t *testing.T) {
 	const prefix = "create eks environment test-eks: "
 	vpc := func(t *testing.T, f *awsfake.Fake) string {
@@ -182,12 +183,10 @@ func TestCreateRollsBackAtEveryStep(t *testing.T) {
 		}},
 	}
 	// The node groups the cache names after the rollback, by failed method
-	// (none for the others): a name is recorded as soon as its
-	// CreateNodegroup returns, before the wait.
+	// (none for the others): a name is recorded before its CreateNodegroup
+	// is called, so the failed one is recorded too.
 	recordedNodeGroups := map[string]func(t *testing.T, f *awsfake.Fake) []string{
-		"CreateNodegroup": func(t *testing.T, f *awsfake.Fake) []string {
-			return []string{aws.ToString(inputs[*awseks.CreateNodegroupInput](t, f, "CreateNodegroup")[0].NodegroupName)}
-		},
+		"CreateNodegroup":   func(t *testing.T, f *awsfake.Fake) []string { return []string{"cpu", "gpu"} },
 		"DescribeNodegroup": func(t *testing.T, f *awsfake.Fake) []string { return []string{"cpu", "gpu"} },
 	}
 	for _, tc := range cases {
