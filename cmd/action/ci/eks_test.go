@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -31,6 +30,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/smithy-go"
@@ -38,92 +38,15 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
-	"github.com/NVIDIA/holodeck/internal/logger"
+	"github.com/NVIDIA/holodeck/internal/checkpoint"
 	cleanuppkg "github.com/NVIDIA/holodeck/pkg/cleanup"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
-	"github.com/NVIDIA/holodeck/pkg/provider/eks"
+	eksprovider "github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provider/envcache"
 	"github.com/NVIDIA/holodeck/pkg/testutil"
 )
-
-// actionEndpoint and actionCA are the API endpoint and CA that the fake gives
-// the first cluster the Action creates.
-const (
-	actionEndpoint = "https://action.fake-eks.local"
-	actionCA       = "YWN0aW9uLWNh" // base64("action-ca")
-)
-
-// actionRun is one Action workspace and the fake its runner acts on.
-type actionRun struct {
-	f  *awsfake.Fake
-	ws string
-	r  *runner
-}
-
-func (a *actionRun) cacheDir() string   { return filepath.Join(a.ws, ".cache") }
-func (a *actionRun) cacheFile() string  { return filepath.Join(a.ws, ".cache", "holodeck.yaml") }
-func (a *actionRun) kubeconfig() string { return filepath.Join(a.ws, "kubeconfig") }
-
-// newActionRun writes env to <ws>/eks.yaml in a new workspace ws, sets what
-// the Action reads from its environment (INPUT_HOLODECK_CONFIG=eks.yaml,
-// GITHUB_SHA=0123456789abcdef, GITHUB_RUN_ATTEMPT=1, and every SSH key and
-// credential input empty, so readInputs sets nothing) and returns a runner
-// on ws whose eks providers and cleaners act on the fake clients of a new
-// awsfake.Fake, with no-op sleeps, 1ms waiter delays, a fixed caller IP and a
-// fixed EKS token, so nothing loads an AWS config. The runner's logger fails
-// the test on log.Exit instead of exiting the test process.
-func newActionRun(t *testing.T, env *v1alpha1.Environment) *actionRun {
-	t.Helper()
-	ws := t.TempDir()
-	data, err := jyaml.MarshalYAML(env)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(ws, "eks.yaml"), data, 0o600))
-
-	t.Setenv("INPUT_HOLODECK_CONFIG", "eks.yaml")
-	t.Setenv("GITHUB_SHA", "0123456789abcdef")
-	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
-	// getSSHKeyFile treats an empty AWS_SSH_KEY as unset.
-	for _, k := range []string{
-		"INPUT_AWS_SSH_KEY", "AWS_SSH_KEY", "INPUT_AWS_ACCESS_KEY_ID", "INPUT_AWS_SECRET_ACCESS_KEY",
-		"INPUT_AWS_SESSION_TOKEN",
-		"INPUT_VSPHERE_SSH_KEY", "INPUT_VSPHERE_USERNAME", "INPUT_VSPHERE_PASSWORD",
-	} {
-		t.Setenv(k, "")
-	}
-
-	f := awsfake.New()
-	f.Store.SeedNextClusterEndpoint(actionEndpoint, actionCA)
-
-	log := logger.NewLogger()
-	log.Out = io.Discard
-	log.ExitFunc = func(code int) { t.Fatalf("log.Exit(%d) called", code) }
-
-	r := newRunner(log)
-	r.workspace = ws
-	r.eksOpts = []eks.Option{
-		eks.WithEKSClient(f.EKS),
-		eks.WithIAMClient(f.IAM),
-		eks.WithEC2Client(f.EC2),
-		eks.WithELBv2Client(f.ELBv2),
-		eks.WithELBClient(f.ELB),
-		eks.WithServiceQuotasClient(f.ServiceQuotas),
-		eks.WithTokenSource(func(context.Context, string) (string, error) { return "k8s-aws-v1.fake", nil }),
-		eks.WithCallerCIDR(func() (string, error) { return "203.0.113.7/32", nil }),
-		eks.WithSleep(func(time.Duration) {}),
-		eks.WithWaiterDelay(time.Millisecond),
-	}
-	r.cleanerOpts = []cleanuppkg.CleanerOption{
-		cleanuppkg.WithEC2Client(f.EC2),
-		cleanuppkg.WithELBv2Client(f.ELBv2),
-		cleanuppkg.WithEKSClient(f.EKS),
-		cleanuppkg.WithIAMClient(f.IAM),
-		cleanuppkg.WithELBClient(f.ELB),
-		cleanuppkg.WithSleep(func(ctx context.Context, _ time.Duration) error { return ctx.Err() }),
-		cleanuppkg.WithEKSWaiterDelay(time.Millisecond),
-	}
-	return &actionRun{f: f, ws: ws, r: r}
-}
 
 // kubeconfigServer returns the server of the one cluster in the kubeconfig
 // at path.
@@ -143,44 +66,513 @@ func kubeconfigServer(t *testing.T, path string) string {
 	return kc.Clusters[0].Cluster.Server
 }
 
-// TestActionCreateEKS runs the Action's main step (no cache directory yet)
-// on an eks environment: the eks provider creates the cluster under the name
-// setCfgName drew and writes the kubeconfig to <ws>/kubeconfig, and nothing
-// asks for an SSH key.
-// Mutations: send eks through the SSH branch of entrypoint -> run returns
-// "ssh key not provided" -> RED; drop WithKubeconfigPath from the eks
-// provider -> no <ws>/kubeconfig -> RED.
+// routeAssociations returns the IDs of the subnet associations of route
+// table rt in the fake.
+func routeAssociations(t *testing.T, f *awsfake.Fake, rt string) []string {
+	t.Helper()
+	table, ok := f.Store.RouteTables[rt]
+	require.True(t, ok, "no route table %s", rt)
+	ids := []string{}
+	for _, a := range table.Associations {
+		if !aws.ToBool(a.Main) {
+			ids = append(ids, aws.ToString(a.RouteTableAssociationId))
+		}
+	}
+	return ids
+}
+
+// eksTeardown is the list of requests, as writeCalls formats them, that
+// tear down the eks environment st records and nothing else: its node groups
+// and cluster, its two roles with the managed policies the eks provider
+// attaches, then its network. assocs are the subnet associations of
+// st.RouteTableID.
+func eksTeardown(st *v1alpha1.EKSStatus, assocs []string) []string {
+	calls := []string{}
+	for _, ng := range st.NodeGroups {
+		calls = append(calls, "DeleteNodegroup "+st.ClusterName+"/"+ng)
+	}
+	calls = append(calls,
+		"DeleteCluster "+st.ClusterName,
+		"DetachRolePolicy "+st.ClusterRoleName+" arn:aws:iam::aws:policy/AmazonEKSClusterPolicy",
+		"DeleteRole "+st.ClusterRoleName,
+		"DetachRolePolicy "+st.NodeRoleName+" arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
+		"DetachRolePolicy "+st.NodeRoleName+" arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
+		"DetachRolePolicy "+st.NodeRoleName+" arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+		"DeleteRole "+st.NodeRoleName,
+		"DetachInternetGateway "+st.InternetGatewayID+" "+st.VpcID,
+		"DeleteInternetGateway "+st.InternetGatewayID,
+	)
+	for _, a := range assocs {
+		calls = append(calls, "DisassociateRouteTable "+a)
+	}
+	calls = append(calls, "DeleteRouteTable "+st.RouteTableID)
+	for _, s := range st.SubnetIDs {
+		calls = append(calls, "DeleteSubnet "+s)
+	}
+	return append(calls, "DeleteVpc "+st.VpcID)
+}
+
+// requireEKSIntact fails unless every resource st names is still in the
+// fake.
+func requireEKSIntact(t *testing.T, f *awsfake.Fake, st *v1alpha1.EKSStatus) {
+	t.Helper()
+	require.Contains(t, f.Store.Clusters, st.ClusterName)
+	for _, ng := range st.NodeGroups {
+		require.Contains(t, f.Store.Nodegroups, st.ClusterName+"/"+ng)
+	}
+	require.Contains(t, f.Store.Roles, st.ClusterRoleName)
+	require.Contains(t, f.Store.Roles, st.NodeRoleName)
+	require.Contains(t, f.Store.Vpcs, st.VpcID)
+	for _, s := range st.SubnetIDs {
+		require.Contains(t, f.Store.Subnets, s)
+	}
+	require.Contains(t, f.Store.InternetGateways, st.InternetGatewayID)
+	require.Contains(t, f.Store.RouteTables, st.RouteTableID)
+}
+
+// TestActionCreateEKS: the main phase creates the cluster under the name it
+// drew, writes the kubeconfig to <ws>/kubeconfig, saves a checkpoint handle
+// to GITHUB_STATE, and records the environment in a checkpoint under HOME
+// bound to this run, account and region. The workspace gets a copy of the
+// record for later steps.
+// Mutations: bind the region from AWS_REGION -> Region "" -> RED; skip the
+// GITHUB_STATE write -> no handle -> RED; skip the workspace copy -> RED.
 func TestActionCreateEKS(t *testing.T) {
 	a := newActionRun(t, testutil.ValidEKSEnvironment())
 
-	require.NoError(t, a.r.run())
+	require.NoError(t, a.create())
 
 	require.Equal(t, actionEndpoint, kubeconfigServer(t, a.kubeconfig()))
-	cache, err := envcache.Read(a.cacheFile())
-	require.NoError(t, err)
-	require.NotNil(t, cache.Status.EKS)
-	require.Regexp(t, `^ci1-01234567-[a-z0-9]{8}$`, cache.Status.EKS.ClusterName)
-	require.Len(t, a.f.Store.Clusters, 1)
-	require.Contains(t, a.f.Store.Clusters, cache.Status.EKS.ClusterName)
+	handle := a.handle()
+	require.Regexp(t, `^[0-9a-f]{32}$`, handle)
+	require.Equal(t, map[string]string{stateKey: handle}, a.savedState())
+
+	env := a.recorded()
+	st := env.Status.EKS
+	require.NotNil(t, st)
+	require.Regexp(t, `^ci1-01234567-[a-z0-9]{8}$`, env.Name)
+	require.Equal(t, env.Name, st.ClusterName)
+	require.Equal(t, []string{st.ClusterName}, slices.Collect(maps.Keys(a.f.Store.Clusters)))
 	require.Zero(t, a.f.Store.CallsTo("RunInstances"))
-	require.NoFileExists(t, filepath.Join(a.ws, ".cache", "key"))
+
+	cp, err := checkpoint.NewStore(a.home).Open(handle)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = cp.Close() })
+	require.False(t, cp.Deleted())
+	require.Equal(t, checkpoint.Binding{
+		Repository: testRepository, RunID: testRunID, RunAttempt: "1", Job: testJob, Invocation: handle,
+		Provider: "eks", Name: env.Name, Account: testAccount, Region: "us-west-2",
+	}, cp.Binding())
+	info, err := os.Stat(a.checkpointDir())
+	require.NoError(t, err)
+	require.Equal(t, os.ModeDir|0o700, info.Mode())
+	info, err = os.Stat(filepath.Join(a.checkpointDir(), checkpoint.EnvironmentFile))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode())
+
+	exported, err := envcache.Read(a.workspaceCache())
+	require.NoError(t, err)
+	require.Equal(t, st, exported.Status.EKS)
 }
 
-// TestActionCleanupEKSUsesCachedNames (RF 2) runs the main step and then the
-// post step, which finds the cache directory and cleans up. The post step
-// draws a new environment name (setCfgName), so the delete must find every
-// resource by the names in the cache's status.eks.
-// Mutation: make the eks provider's Delete name the roles after the
-// environment name (pkg/provider/eks/delete.go) -> both roles remain -> RED.
-func TestActionCleanupEKSUsesCachedNames(t *testing.T) {
+// TestActionPostDeletesRecordedEKS: the post phase sends exactly the
+// requests that tear down what the main phase recorded, removes the
+// kubeconfig and the checkpoint, and a second post phase finds nothing to do.
+// Mutations: build the post provider from the config input -> it draws a
+// new name and the teardown differs or fails -> RED; keep the checkpoint
+// after a successful delete -> the directory remains -> RED.
+func TestActionPostDeletesRecordedEKS(t *testing.T) {
 	a := newActionRun(t, testutil.ValidEKSEnvironment())
-	require.NoError(t, a.r.run())
-	require.FileExists(t, a.kubeconfig())
+	require.NoError(t, a.create())
+	st := a.recorded().Status.EKS
+	want := eksTeardown(st, routeAssociations(t, a.f, st.RouteTableID))
+	dir := a.checkpointDir()
+	from := a.f.Store.CallCount()
 
-	require.NoError(t, a.r.run())
+	require.NoError(t, a.post())
 
+	requireCalls(t, want, writeCalls(a.f, from))
 	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
 	require.NoFileExists(t, a.kubeconfig())
+	require.NoDirExists(t, dir)
+
+	from = a.f.Store.CallCount()
+	require.NoError(t, a.post())
+	require.Equal(t, from, a.f.Store.CallCount())
+}
+
+// failNodegroup is the fake's EKS client with a CreateNodegroup that fails
+// after it notes what the checkpoint records at that moment.
+type failNodegroup struct {
+	internalaws.EKSClient
+	t      *testing.T
+	a      *actionRun
+	st     *v1alpha1.EKSStatus
+	assocs []string
+}
+
+func (c *failNodegroup) CreateNodegroup(context.Context, *eks.CreateNodegroupInput,
+	...func(*eks.Options)) (*eks.CreateNodegroupOutput, error) {
+	c.st = c.a.recorded().Status.EKS
+	c.assocs = routeAssociations(c.t, c.a.f, c.st.RouteTableID)
+	return nil, errors.New("injected: node group quota exceeded")
+}
+
+// TestActionRollbackAfterPartialCreate: when the node group create fails,
+// the main phase deletes exactly what the checkpoint recorded by then,
+// removes the checkpoint, and fails. The node group was never made, so no
+// node group delete is sent even if the checkpoint names it. The post phase
+// then finds no checkpoint and sends no request.
+// Mutation: return the create error without the teardown and keep the
+// checkpoint -> the post phase still deletes, but the main phase leaves the
+// checkpoint directory -> RED.
+func TestActionRollbackAfterPartialCreate(t *testing.T) {
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	fail := &failNodegroup{EKSClient: a.f.EKS, t: t, a: a}
+	a.r.eksOpts = append(a.r.eksOpts, eksprovider.WithEKSClient(fail))
+
+	err := a.create()
+
+	require.ErrorContains(t, err, "injected: node group quota exceeded")
+	require.NotNil(t, fail.st)
+	made := *fail.st
+	made.NodeGroups = nil
+	requireCalls(t, eksTeardown(&made, fail.assocs), deleteCalls(a.f, 0))
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	require.NoDirExists(t, a.checkpointDir())
+
+	from := a.f.Store.CallCount()
+	require.NoError(t, a.post())
+	require.Equal(t, from, a.f.Store.CallCount())
+}
+
+// TestActionPostIgnoresWorkspaceState: whatever a workflow step does to the
+// workspace between the phases, the post phase deletes exactly what the
+// checkpoint records, and another environment in the account stays intact.
+// Mutations: read the workspace cache in the post phase -> the first row
+// deletes the other environment, the second deletes nothing, the third
+// creates again -> RED; read the config input in the post phase -> the last
+// two rows RED.
+func TestActionPostIgnoresWorkspaceState(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, a *actionRun, foreign v1alpha1.EKSStatus)
+	}{
+		{
+			name: "the workspace cache names another environment",
+			setup: func(t *testing.T, a *actionRun, foreign v1alpha1.EKSStatus) {
+				env := a.recorded()
+				env.Name = foreign.ClusterName
+				env.Status.EKS = &foreign
+				a.writeWorkspaceCache(env)
+			},
+		},
+		{
+			name: "the workspace cache says Terminated",
+			setup: func(t *testing.T, a *actionRun, _ v1alpha1.EKSStatus) {
+				env := a.recorded()
+				env.Status.Conditions = envcache.Conditions(v1alpha1.ConditionTerminated, "v1alpha1.Terminated", "done")
+				a.writeWorkspaceCache(env)
+			},
+		},
+		{
+			name: "the workspace cache is gone",
+			setup: func(t *testing.T, a *actionRun, _ v1alpha1.EKSStatus) {
+				require.NoError(t, os.RemoveAll(filepath.Join(a.ws, ".cache")))
+			},
+		},
+		{
+			name: "the config input names another environment",
+			setup: func(t *testing.T, a *actionRun, foreign v1alpha1.EKSStatus) {
+				env := testutil.ValidEKSEnvironment()
+				env.Name = foreign.ClusterName
+				env.Status.EKS = &foreign
+				writeConfig(t, a.ws, "eks.yaml", env)
+			},
+		},
+		{
+			name: "the config input is unset",
+			setup: func(t *testing.T, _ *actionRun, _ v1alpha1.EKSStatus) {
+				unset(t, "INPUT_HOLODECK_CONFIG")
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newActionRun(t, testutil.ValidEKSEnvironment())
+			require.NoError(t, a.create())
+			foreign := a.f.SeedEKSEnvironment("us-west-2", "ci9-foreign")
+			st := a.recorded().Status.EKS
+			want := eksTeardown(st, routeAssociations(t, a.f, st.RouteTableID))
+			tc.setup(t, a, foreign)
+			from := a.f.Store.CallCount()
+
+			require.NoError(t, a.post())
+
+			requireCalls(t, want, writeCalls(a.f, from))
+			requireEKSIntact(t, a.f, &foreign)
+			require.Len(t, a.f.Store.Clusters, 1)
+		})
+	}
+}
+
+// TestActionCreateDiscardsSubmittedStatus: a status in the config input
+// (here one naming another environment, Terminated) never reaches the
+// checkpoint, so the post phase deletes only what this run created.
+// Mutation: keep the submitted status -> the checkpoint records the other
+// environment's status.eks -> RED.
+func TestActionCreateDiscardsSubmittedStatus(t *testing.T) {
+	env := testutil.ValidEKSEnvironment()
+	a := newActionRun(t, env)
+	foreign := a.f.SeedEKSEnvironment("us-west-2", "ci9-foreign")
+	env.Status.EKS = &foreign
+	env.Status.Conditions = envcache.Conditions(v1alpha1.ConditionTerminated, "v1alpha1.Terminated", "done")
+	writeConfig(t, a.ws, "eks.yaml", env)
+
+	require.NoError(t, a.create())
+	recorded := a.recorded()
+	st := recorded.Status.EKS
+	require.NotEqual(t, foreign.ClusterName, st.ClusterName)
+	require.NotEqual(t, foreign.VpcID, st.VpcID)
+	require.Equal(t, v1alpha1.ConditionAvailable, recorded.Status.Conditions[0].Type)
+	want := eksTeardown(st, routeAssociations(t, a.f, st.RouteTableID))
+	from := a.f.Store.CallCount()
+
+	require.NoError(t, a.post())
+
+	requireCalls(t, want, writeCalls(a.f, from))
+	requireEKSIntact(t, a.f, &foreign)
+}
+
+// otherHandle is a valid handle no test run draws.
+const otherHandle = "0123456789abcdef0123456789abcdef"
+
+// TestActionPostDeletesNothingWithoutAMatchingCheckpoint: each row leaves
+// the post phase without a checkpoint it can trust for this run, account
+// and region. The post phase then sends no delete request, keeps the
+// environment, and returns the row's error (nil when there is nothing to
+// delete).
+// Mutations: skip the binding check -> the run, job, attempt, repository,
+// name, region and account rows delete -> RED; treat a Deleted checkpoint as
+// active -> the replay row deletes -> RED; return an error for an absent
+// checkpoint -> the two absent rows RED.
+func TestActionPostDeletesNothingWithoutAMatchingCheckpoint(t *testing.T) {
+	// rewriteEnvironment edits the checkpointed environment in place.
+	rewriteEnvironment := func(t *testing.T, a *actionRun, edit func(env *v1alpha1.Environment)) {
+		t.Helper()
+		env := a.recorded()
+		edit(env)
+		data, err := jyaml.MarshalYAML(env)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(a.checkpointDir(), checkpoint.EnvironmentFile), data, 0o600))
+	}
+	tests := []struct {
+		name     string
+		noCreate bool
+		setup    func(t *testing.T, a *actionRun)
+		// want returns post's error; "" means nil.
+		want func(a *actionRun, name, handle string) string
+	}{
+		{
+			name:     "no create ran",
+			noCreate: true,
+			want:     func(*actionRun, string, string) string { return "" },
+		},
+		{
+			name:  "the handle names no checkpoint",
+			setup: func(t *testing.T, a *actionRun) { a.saveHandle(otherHandle) },
+			want:  func(*actionRun, string, string) string { return "" },
+		},
+		{
+			name:  "the handle is not a handle",
+			setup: func(t *testing.T, a *actionRun) { a.saveHandle("../../etc") },
+			want: func(*actionRun, string, string) string {
+				return `open checkpoint: checkpoint handle "../../etc" is not 32 lowercase hex digits`
+			},
+		},
+		{
+			name: "the checkpoint record is corrupted",
+			setup: func(t *testing.T, a *actionRun) {
+				require.NoError(t, os.WriteFile(filepath.Join(a.checkpointDir(), checkpoint.RecordFile), []byte("garbage"), 0o600))
+			},
+			want: func(*actionRun, string, string) string {
+				return "open checkpoint: decode checkpoint record: invalid character 'g' looking for beginning of value"
+			},
+		},
+		{
+			name: "the checkpoint directory is group writable",
+			setup: func(t *testing.T, a *actionRun) {
+				require.NoError(t, os.Chmod(a.checkpointDir(), 0o770)) //nolint:gosec // G302: the fixture
+			},
+			want: func(_ *actionRun, _, handle string) string {
+				return "open checkpoint: checkpoint directory " + handle + " has mode 0770, want 0700"
+			},
+		},
+		{
+			name: "the checkpoint was already used (replay)",
+			setup: func(t *testing.T, a *actionRun) {
+				cp, err := checkpoint.NewStore(a.home).Open(a.handle())
+				require.NoError(t, err)
+				defer cp.Close() //nolint:errcheck // test
+				require.NoError(t, cp.MarkDeleted())
+			},
+			want: func(*actionRun, string, string) string { return "" },
+		},
+		{
+			name: "another invocation's checkpoint",
+			setup: func(t *testing.T, a *actionRun) {
+				require.NoError(t, os.Rename(a.checkpointDir(), filepath.Join(a.home, checkpoint.StoreDir, otherHandle)))
+				a.saveHandle(otherHandle)
+			},
+			want: func(_ *actionRun, _, handle string) string {
+				return "open checkpoint: checkpoint " + otherHandle + " records invocation " + handle
+			},
+		},
+		{
+			name:  "another run",
+			setup: func(t *testing.T, _ *actionRun) { t.Setenv("GITHUB_RUN_ID", "4243") },
+			want: func(*actionRun, string, string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for run ID "4242", the current run ID is "4243"`
+			},
+		},
+		{
+			name:  "another run attempt",
+			setup: func(t *testing.T, _ *actionRun) { t.Setenv("GITHUB_RUN_ATTEMPT", "2") },
+			want: func(*actionRun, string, string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for run attempt "1", the current run attempt is "2"`
+			},
+		},
+		{
+			name:  "another job",
+			setup: func(t *testing.T, _ *actionRun) { t.Setenv("GITHUB_JOB", "lint") },
+			want: func(*actionRun, string, string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for job "e2e", the current job is "lint"`
+			},
+		},
+		{
+			name:  "another repository",
+			setup: func(t *testing.T, _ *actionRun) { t.Setenv("GITHUB_REPOSITORY", "someone/holodeck") },
+			want: func(*actionRun, string, string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for repository "NVIDIA/holodeck", ` +
+					`the current repository is "someone/holodeck"`
+			},
+		},
+		{
+			name:  "another account",
+			setup: func(t *testing.T, a *actionRun) { a.f.Store.SetAccount("210987654321") },
+			want: func(*actionRun, string, string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for account "123456789012", ` +
+					`the current account is "210987654321"`
+			},
+		},
+		{
+			name: "another region in the checkpointed environment",
+			setup: func(t *testing.T, a *actionRun) {
+				rewriteEnvironment(t, a, func(env *v1alpha1.Environment) { env.Status.EKS.Region = "eu-west-1" })
+			},
+			want: func(*actionRun, string, string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for region "us-west-2", ` +
+					`the current region is "eu-west-1"`
+			},
+		},
+		{
+			name: "another name in the checkpointed environment",
+			setup: func(t *testing.T, a *actionRun) {
+				rewriteEnvironment(t, a, func(env *v1alpha1.Environment) { env.Name = "ci9-foreign" })
+			},
+			want: func(_ *actionRun, name, _ string) string {
+				return `checkpoint does not match this run: checkpoint was recorded for name "` + name +
+					`", the current name is "ci9-foreign"`
+			},
+		},
+		{
+			name: "the checkpointed environment is a symbolic link",
+			setup: func(t *testing.T, a *actionRun) {
+				path := filepath.Join(a.checkpointDir(), checkpoint.EnvironmentFile)
+				copied := filepath.Join(t.TempDir(), "environment.yaml")
+				data, err := os.ReadFile(path) //nolint:gosec // G304: the fixture
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(copied, data, 0o600)) //nolint:gosec // G703: a path under t.TempDir()
+				require.NoError(t, os.Remove(path))
+				require.NoError(t, os.Symlink(copied, path))
+			},
+			want: func(*actionRun, string, string) string {
+				return "read checkpointed environment: checkpoint file environment.yaml is a symbolic link"
+			},
+		},
+		{
+			name: "the account cannot be read",
+			setup: func(t *testing.T, a *actionRun) {
+				a.f.Store.FailNext("GetCallerIdentity", &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"})
+			},
+			want: func(*actionRun, string, string) string {
+				return "get the AWS account: get caller identity: api error AccessDenied: denied"
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newActionRun(t, testutil.ValidEKSEnvironment())
+			var name, handle string
+			var st *v1alpha1.EKSStatus
+			if !tc.noCreate {
+				require.NoError(t, a.create())
+				handle = a.handle()
+				env := a.recorded()
+				name, st = env.Name, env.Status.EKS
+			}
+			if tc.setup != nil {
+				tc.setup(t, a)
+			}
+			from := a.f.Store.CallCount()
+
+			err := a.post()
+
+			if want := tc.want(a, name, handle); want == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, want)
+			}
+			require.Empty(t, deleteCalls(a.f, from))
+			if tc.noCreate {
+				require.Zero(t, a.f.Store.CallCount())
+			} else {
+				requireEKSIntact(t, a.f, st)
+			}
+		})
+	}
+}
+
+// TestActionRetryAfterDeniedDelete: a delete the account denies fails the
+// post phase and keeps the checkpoint active, so a second post phase, once
+// the permission is back, finishes the teardown.
+// Mutations: mark the checkpoint deleted before Delete -> the retry finds
+// it Deleted and leaves the cluster -> RED; remove the checkpoint on a
+// failed delete -> RED.
+func TestActionRetryAfterDeniedDelete(t *testing.T) {
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	require.NoError(t, a.create())
+	env := a.recorded()
+	st := env.Status.EKS
+	a.f.Store.FailNext("DeleteCluster", &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"})
+	from := a.f.Store.CallCount()
+
+	err := a.post()
+
+	require.EqualError(t, err, fmt.Sprintf("failed to delete environment: delete eks environment %[1]s: "+
+		"teardown eks cluster %[1]s: delete cluster: api error AccessDenied: denied", st.ClusterName))
+	require.Equal(t, []string{"DeleteNodegroup " + st.ClusterName + "/cpu", "DeleteCluster " + st.ClusterName},
+		deleteCalls(a.f, from))
+	require.Contains(t, a.f.Store.Clusters, st.ClusterName)
+	cp, err := checkpoint.NewStore(a.home).Open(a.handle())
+	require.NoError(t, err)
+	require.False(t, cp.Deleted())
+	require.NoError(t, cp.Close())
+
+	require.NoError(t, a.post())
+
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	require.NoDirExists(t, a.checkpointDir())
 }
 
 // chownCall is one call of the runner's chown.
@@ -189,10 +581,10 @@ type chownCall struct {
 	uid, gid int
 }
 
-// TestActionGivesEKSKubeconfigToWorkspaceOwner (RF 13): the Action runs as
-// root in its container, and the steps after it run on the runner host as
-// the user that owns the workspace, so the main step chowns the kubeconfig
-// to the workspace's owner and group and leaves it 0600. The file holds the
+// TestActionGivesEKSKubeconfigToWorkspaceOwner: the Action runs as root in
+// its container, and the steps after it run on the runner host as the user
+// that owns the workspace, so the main phase chowns the kubeconfig to the
+// workspace's owner and group and leaves it 0600. The file holds the
 // endpoint, the CA and an exec stanza, no credential.
 // Mutations: drop the chown -> the first row RED; chown to the process's
 // uid and gid -> the first row RED (the workspace gets another group of the
@@ -226,176 +618,173 @@ func TestActionGivesEKSKubeconfigToWorkspaceOwner(t *testing.T) {
 			return nil
 		}
 
-		require.NoError(t, a.r.run())
+		require.NoError(t, a.create())
 		require.Equal(t, []chownCall{{a.kubeconfig(), uid, gid}}, calls)
 		info, err := os.Stat(a.kubeconfig())
 		require.NoError(t, err)
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	})
 
-	t.Run("a failed chown fails the main step, which deletes the environment", func(t *testing.T) {
+	t.Run("a failed chown fails the main phase, which deletes the environment", func(t *testing.T) {
 		a := newActionRun(t, testutil.ValidEKSEnvironment())
 		uid, gid := workspaceOwner(t, a.ws)
 		a.r.chown = func(string, int, int) error { return errors.New("injected: operation not permitted") }
 
-		require.EqualError(t, a.r.run(), fmt.Sprintf("chown kubeconfig %s to the workspace owner %d:%d: "+
+		require.EqualError(t, a.create(), fmt.Sprintf("chown kubeconfig %s to the workspace owner %d:%d: "+
 			"injected: operation not permitted", a.kubeconfig(), uid, gid))
 		require.True(t, a.f.Store.Empty(), "left after the cleanup: %v", a.f.Store.ResourceCounts())
 		require.NoFileExists(t, a.kubeconfig())
+		require.NoDirExists(t, a.checkpointDir())
 	})
 }
 
 // TestActionRejectsInvalidEKSBeforeAnyCall: an eks environment without node
-// groups fails Validate in the main step, before any AWS call. run returns
-// that error, and the test process is still alive: the cleanup after the
-// failed entrypoint finds no cache file and returns nil instead of exiting.
-// Mutations: drop Validate from entrypoint -> Create runs and calls AWS ->
-// RED; restore os.Exit(1) for a missing cache file in cleanup -> the test
-// binary exits before this test reports -> RED.
+// groups fails Validate in the main phase, before any AWS call and before a
+// checkpoint exists.
+// Mutation: drop Validate from create -> Create runs and calls AWS -> RED.
 func TestActionRejectsInvalidEKSBeforeAnyCall(t *testing.T) {
 	env := testutil.ValidEKSEnvironment()
 	env.Spec.EKS.NodeGroups = nil
 	a := newActionRun(t, env)
 
-	err := a.r.run()
+	err := a.create()
 
 	require.EqualError(t, err, "invalid environment in "+a.ws+"/eks.yaml: spec.eks.nodeGroups must have at least one entry")
 	require.Zero(t, a.f.Store.CallCount())
+	require.Empty(t, a.savedState())
+	require.NoDirExists(t, filepath.Join(a.home, checkpoint.StoreDir))
 }
 
-// TestActionEKSKeepsCacheDirWhenProviderFails: the main step makes the cache
-// directory before it builds the eks provider, so when the build fails the
-// post step takes the cleanup path (it finds the directory) and never runs
-// create a second time.
-// Mutation: make the cache directory only for provider aws -> no
-// <ws>/.cache after the main step -> RED.
-func TestActionEKSKeepsCacheDirWhenProviderFails(t *testing.T) {
+// TestActionProviderBuildFailureLeavesNothing: when the eks provider cannot
+// be built, nothing was created: the main phase removes its empty checkpoint
+// and the post phase sends no request.
+// Mutation: keep the checkpoint when nothing was recorded -> RED.
+func TestActionProviderBuildFailureLeavesNothing(t *testing.T) {
 	a := newActionRun(t, testutil.ValidEKSEnvironment())
 	long := strings.Repeat("a", 60)
-	a.r.eksOpts = append(a.r.eksOpts, eks.WithClusterName(long))
+	a.r.eksOpts = append(a.r.eksOpts, eksprovider.WithClusterName(long))
 
-	err := a.r.run()
+	err := a.create()
 
 	require.EqualError(t, err, `failed to create provider: eks provider: IAM role name "`+long+
 		`-eks-cluster" is 72 characters; the limit is 64`)
-	require.DirExists(t, a.cacheDir())
-	require.NoError(t, a.r.run())
+	require.Empty(t, writeCalls(a.f, 0))
+	require.NoDirExists(t, a.checkpointDir())
+	from := a.f.Store.CallCount()
+	require.NoError(t, a.post())
+	require.Equal(t, from, a.f.Store.CallCount())
+}
+
+// TestActionCreateRequiresGitHubState: without GITHUB_STATE the post phase
+// could not find the checkpoint, so the main phase creates nothing.
+// Mutation: drop the check -> the environment is created -> RED.
+func TestActionCreateRequiresGitHubState(t *testing.T) {
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	unset(t, "GITHUB_STATE")
+
+	require.EqualError(t, a.create(), "GITHUB_STATE is not set")
 	require.Zero(t, a.f.Store.CallCount())
 }
 
-// TestActionErrorPathsReturnErrors drives every site that exited the process
-// (os.Exit or log.Exit) before the runner: each now returns, and a row that
-// reaches its assertions shows the test process is still alive. Each row
-// names its former site and the mutation that turns it RED.
-func TestActionErrorPathsReturnErrors(t *testing.T) {
+// TestActionConfigStaysInWorkspace: INPUT_HOLODECK_CONFIG names a file in
+// the workspace; a path that leaves it, by "..", as an absolute path or
+// through a symbolic link, fails the main phase before any AWS call.
+// Mutation: join the input to the workspace path and read it -> the
+// environment outside the workspace is created -> RED.
+func TestActionConfigStaysInWorkspace(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(t *testing.T, a *actionRun)
-		call  func(t *testing.T, a *actionRun) error
-		// want returns the exact error call must return; "" means nil.
-		want  func(a *actionRun) string
-		check func(t *testing.T, a *actionRun)
+		input string
+		setup func(t *testing.T, ws, outside string)
+		want  string
 	}{
 		{
-			// entrypoint.go:37. Mutations: restore os.Exit(1) -> the
-			// binary exits; ignore configPath's error in entrypoint ->
-			// "error reading config file: ..." -> RED.
-			name:  "entrypoint without INPUT_HOLODECK_CONFIG",
-			setup: func(t *testing.T, _ *actionRun) { t.Setenv("INPUT_HOLODECK_CONFIG", "") },
-			call:  func(_ *testing.T, a *actionRun) error { return a.r.entrypoint() },
-			want:  func(*actionRun) string { return "config file not provided" },
+			name:  "a path with ..",
+			input: "../outside/eks.yaml",
+			want:  `config file "../outside/eks.yaml" is not a path inside the workspace`,
 		},
 		{
-			// cleanup.go:37. Mutations: restore os.Exit(1) -> the binary
-			// exits; ignore configPath's error in cleanup -> RED.
-			name:  "cleanup without INPUT_HOLODECK_CONFIG",
-			setup: func(t *testing.T, _ *actionRun) { t.Setenv("INPUT_HOLODECK_CONFIG", "") },
-			call:  func(_ *testing.T, a *actionRun) error { return a.r.cleanup() },
-			want:  func(*actionRun) string { return "config file not provided" },
+			name:  "an absolute path",
+			input: "/etc/eks.yaml",
+			want:  `config file "/etc/eks.yaml" is not a path inside the workspace`,
 		},
 		{
-			// cleanup.go:91. Mutations: restore os.Exit(1) -> the binary
-			// exits; ignore configPath's error in isTerminated -> RED.
-			name:  "isTerminated without INPUT_HOLODECK_CONFIG",
-			setup: func(t *testing.T, _ *actionRun) { t.Setenv("INPUT_HOLODECK_CONFIG", "") },
-			call: func(t *testing.T, a *actionRun) error {
-				terminated, err := a.r.isTerminated()
-				require.False(t, terminated)
-				return err
+			name:  "a symbolic link to a file outside",
+			input: "link.yaml",
+			setup: func(t *testing.T, ws, outside string) {
+				require.NoError(t, os.Symlink(filepath.Join(outside, "eks.yaml"), filepath.Join(ws, "link.yaml")))
 			},
-			want: func(*actionRun) string { return "config file not provided" },
+			want: "read config file link.yaml: openat link.yaml: path escapes from parent",
 		},
 		{
-			// cleanup.go:52, cache file absent: nothing was created, so
-			// there is nothing to delete. Mutation: restore os.Exit(1) ->
-			// the binary exits -> RED.
-			name: "cleanup without a cache file",
-			call: func(_ *testing.T, a *actionRun) error { return a.r.cleanup() },
-			want: func(*actionRun) string { return "" },
-			check: func(t *testing.T, a *actionRun) {
-				require.Zero(t, a.f.Store.CallCount())
-				require.NoDirExists(t, a.cacheDir())
+			name:  "a directory that links outside",
+			input: "dir/eks.yaml",
+			setup: func(t *testing.T, ws, outside string) {
+				require.NoError(t, os.Symlink(outside, filepath.Join(ws, "dir")))
 			},
+			want: "read config file dir/eks.yaml: openat dir/eks.yaml: path escapes from parent",
 		},
 		{
-			// cleanup.go:52, cache file unreadable: whether anything was
-			// created is unknown, so cleanup fails. Mutation: return nil for
-			// every stat error -> RED.
-			name: "cleanup with an unreadable cache directory",
-			setup: func(t *testing.T, a *actionRun) {
-				if os.Geteuid() == 0 {
-					t.Skip("root reads a directory of mode 0000")
-				}
-				require.NoError(t, os.Mkdir(a.cacheDir(), 0o000))
-				t.Cleanup(func() { _ = os.Chmod(a.cacheDir(), 0o700) }) //nolint:gosec // G302: restores a test dir for t.TempDir removal
+			name:  "a directory",
+			input: "sub",
+			setup: func(t *testing.T, ws, _ string) {
+				require.NoError(t, os.Mkdir(filepath.Join(ws, "sub"), 0o700))
 			},
-			call: func(_ *testing.T, a *actionRun) error { return a.r.cleanup() },
-			want: func(a *actionRun) string {
-				return "error reading cache file: stat " + a.cacheFile() + ": permission denied"
-			},
-			check: func(t *testing.T, a *actionRun) { require.Zero(t, a.f.Store.CallCount()) },
-		},
-		{
-			// cleanup.go:62 (log.Exit after a failed Delete), through the
-			// post step. The kubeconfig stays, as it did when the process
-			// exited there. Mutations: restore log.Error and log.Exit(1) ->
-			// the logger's ExitFunc fails the row; drop the Delete error ->
-			// run returns nil and the kubeconfig is removed -> RED.
-			name: "post step when Delete fails",
-			setup: func(t *testing.T, a *actionRun) {
-				require.NoError(t, envcache.Write(testutil.ValidEKSEnvironment(), a.cacheFile()))
-				require.NoError(t, os.WriteFile(a.kubeconfig(), []byte("kubeconfig"), 0o600))
-			},
-			call: func(_ *testing.T, a *actionRun) error { return a.r.run() },
-			want: func(a *actionRun) string {
-				return "failed to delete environment: delete eks environment: " + a.cacheFile() +
-					" records no status.eks.region"
-			},
-			check: func(t *testing.T, a *actionRun) {
-				require.FileExists(t, a.kubeconfig())
-				require.Zero(t, a.f.Store.CallCount())
-			},
+			want: "read config file sub: not a regular file",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newActionRun(t, testutil.ValidEKSEnvironment())
+			outside := filepath.Join(filepath.Dir(a.ws), "outside")
+			require.NoError(t, os.Mkdir(outside, 0o700))
+			writeConfig(t, outside, "eks.yaml", testutil.ValidEKSEnvironment())
 			if tc.setup != nil {
-				tc.setup(t, a)
+				tc.setup(t, a.ws, outside)
 			}
+			t.Setenv("INPUT_HOLODECK_CONFIG", tc.input)
 
-			err := tc.call(t, a)
-
-			if want := tc.want(a); want == "" {
-				require.NoError(t, err)
-			} else {
-				require.EqualError(t, err, want)
-			}
-			if tc.check != nil {
-				tc.check(t, a)
-			}
+			require.EqualError(t, a.create(), tc.want)
+			require.Zero(t, a.f.Store.CallCount())
+			require.Empty(t, a.savedState())
 		})
 	}
+}
+
+// TestActionMainDispatch: the program name picks the phase. The post phase
+// of a cleanup run has no checkpoint and sends no request: the VPC cleanup
+// runs once, in the main phase.
+// Mutations: dispatch the post phase on INPUT_ACTION -> the cleanup row
+// deletes the VPC again -> RED; drop the unknown-action error -> RED.
+func TestActionMainDispatch(t *testing.T) {
+	t.Run("the post phase of a cleanup run deletes nothing", func(t *testing.T) {
+		a := newActionRun(t, testutil.ValidEKSEnvironment())
+		s := a.f.SeedEKSEnvironment("us-west-2", "ci1-old")
+		t.Setenv("INPUT_ACTION", "cleanup")
+		t.Setenv("INPUT_VPC_IDS", s.VpcID)
+		t.Setenv("INPUT_AWS_REGION", "us-west-2")
+		t.Setenv("INPUT_FORCE_CLEANUP", "true")
+
+		require.NoError(t, a.post())
+
+		require.Zero(t, a.f.Store.CallCount())
+		requireEKSIntact(t, a.f, &s)
+	})
+	t.Run("an unknown action fails the main phase", func(t *testing.T) {
+		a := newActionRun(t, testutil.ValidEKSEnvironment())
+		t.Setenv("INPUT_ACTION", "destroy")
+
+		require.EqualError(t, a.r.main("/go/bin/holodeck"), "unknown action: destroy. Valid actions: create, cleanup")
+		require.Zero(t, a.f.Store.CallCount())
+	})
+	t.Run("the main program creates", func(t *testing.T) {
+		a := newActionRun(t, testutil.ValidEKSEnvironment())
+
+		require.NoError(t, a.r.main("/go/bin/holodeck"))
+
+		require.Len(t, a.f.Store.Clusters, 1)
+		require.Regexp(t, `^[0-9a-f]{32}$`, a.handle())
+	})
 }
 
 // seedOrphanRole creates, 7h ago, a /holodeck/ role tagged for cluster
@@ -444,11 +833,9 @@ func TestRunCleanupWithoutVPCIDsSweepsRoles(t *testing.T) {
 	now := time.Now()
 	a := newActionRun(t, testutil.ValidEKSEnvironment())
 	a.f.Store.SetClock(func() time.Time { return now.Add(-7 * time.Hour) })
-	require.NoError(t, a.r.run())
+	require.NoError(t, a.create())
 	a.f.Store.SetClock(nil)
-	cache, err := envcache.Read(a.cacheFile())
-	require.NoError(t, err)
-	st := cache.Status.EKS
+	st := a.recorded().Status.EKS
 	require.NotNil(t, st)
 	require.Len(t, a.f.Store.Roles, 2)
 	for key := range a.f.Store.Nodegroups {
