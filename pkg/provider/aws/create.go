@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/NVIDIA/holodeck/internal/logger"
-	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -370,7 +369,7 @@ func (p *Provider) createSecurityGroup(cache *AWS) error {
 	ipRanges := []types.IpRange{}
 
 	// First lookup for the IP address of the user
-	publicIP, err := utils.GetIPAddress()
+	publicIP, err := p.callerIP()
 	if err != nil {
 		return fmt.Errorf("could not detect public IP for security group (set ingressCidr explicitly): %w", err)
 	}
