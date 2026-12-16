@@ -17,100 +17,180 @@
 package ci
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 
-	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
-	"github.com/NVIDIA/holodeck/pkg/jyaml"
-
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
+	"github.com/NVIDIA/holodeck/internal/checkpoint"
+	"github.com/NVIDIA/holodeck/pkg/jyaml"
+	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 )
 
-// cleanup deletes the environment the cache file records, then the
-// kubeconfig and the SSH key. Without a cache file nothing was created, so
-// it returns nil.
-func (r *runner) cleanup() error {
-	r.log.Info("Running Cleanup function")
+// post runs the post phase. It deletes the environment recorded in the
+// checkpoint whose handle the runner passes as STATE_HOLODECK_CHECKPOINT,
+// and reads nothing from the workspace. Without a handle or a checkpoint
+// nothing was created, and a checkpoint marked deleted was handled before:
+// in these cases post returns nil and sends no request. A checkpoint that
+// fails its checks, or was recorded for another run, invocation, account or
+// region, fails the phase before any delete.
+func (r *runner) post() error {
+	r.log.Info("Running the post phase")
 
-	// Read the config file
-	configFile, err := r.configPath()
+	if err := readInputs(); err != nil {
+		return err
+	}
+	handle := os.Getenv("STATE_" + stateKey)
+	if handle == "" {
+		r.log.Info("No checkpoint handle, nothing to delete")
+		return nil
+	}
+	cp, err := checkpoint.NewStore(r.stateBase).Open(handle)
+	if errors.Is(err, fs.ErrNotExist) {
+		r.log.Info("Checkpoint %s does not exist, nothing to delete", handle)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open checkpoint: %w", err)
+	}
+	defer cp.Close() //nolint:errcheck // Remove may have closed it
+	if cp.Deleted() {
+		r.log.Info("The environment of checkpoint %s is already deleted", handle)
+		return nil
+	}
+
+	current, err := checkpoint.RunFromEnv(os.Getenv)
 	if err != nil {
 		return err
 	}
-	cfg, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](configFile)
+	current.Invocation = handle
+	return r.deleteRecorded(cp, current)
+}
+
+// deleteRecorded deletes the environment the checkpoint cp records. First
+// it completes current, whose run and invocation fields the caller sets,
+// with the recorded environment's provider, name and region and the
+// caller's account, and checks it against the checkpoint's binding. On
+// success it marks the checkpoint deleted and removes it with the workspace
+// kubeconfig. A failed delete keeps the checkpoint active, so that a later
+// post phase retries.
+func (r *runner) deleteRecorded(cp *checkpoint.Checkpoint, current checkpoint.Binding) error {
+	data, err := cp.ReadFile(checkpoint.EnvironmentFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		r.log.Info("Checkpoint %s records no environment, nothing to delete", cp.Binding().Invocation)
+		return r.finish(cp)
+	}
 	if err != nil {
-		return fmt.Errorf("error reading config file: %w", err)
+		return fmt.Errorf("read checkpointed environment: %w", err)
+	}
+	env, err := jyaml.Unmarshal[v1alpha1.Environment](data)
+	if err != nil {
+		return fmt.Errorf("read checkpointed environment: %w", err)
 	}
 
-	// Set env name
-	setCfgName(&cfg)
-
-	// check if cache exists
-	if _, err := os.Stat(r.cacheFile()); errors.Is(err, fs.ErrNotExist) {
-		r.log.Info("Cache file %s does not exist, nothing to delete", r.cacheFile())
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("error reading cache file: %w", err)
+	current.Provider = string(env.Spec.Provider)
+	current.Name = env.Name
+	current.Region = environmentRegion(&env)
+	if current.Account, err = r.account(current.Region); err != nil {
+		return err
+	}
+	if err := cp.Binding().Check(current); err != nil {
+		return fmt.Errorf("checkpoint does not match this run: %w", err)
 	}
 
-	provider, err := r.newProvider(&cfg)
+	// A provider that rolled back a failed create says so in its record.
+	if conditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+		r.log.Info("Environment %s is already deleted", env.Name)
+		return r.finish(cp)
+	}
+
+	provider, err := r.newProvider(&env, cp.Path(checkpoint.EnvironmentFile))
 	if err != nil {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}
-
 	if err := provider.Delete(); err != nil {
 		return fmt.Errorf("failed to delete environment: %w", err)
 	}
+	r.log.Info("Successfully deleted environment %s", env.Name)
+	return r.finish(cp)
+}
 
-	// Delete the cache kubeconfig and ssh key
-	// if kubeconfig exists, delete it
-	if _, err := os.Stat(r.kubeconfig()); err == nil {
-		if err := os.Remove(r.kubeconfig()); err != nil {
-			r.log.Error(fmt.Errorf("error deleting kubeconfig: %w", err))
-		}
+// finish marks the checkpoint deleted, so that a replay of its handle
+// deletes nothing, then removes the workspace kubeconfig and the checkpoint.
+func (r *runner) finish(cp *checkpoint.Checkpoint) error {
+	if err := cp.MarkDeleted(); err != nil {
+		return fmt.Errorf("mark checkpoint deleted: %w", err)
 	}
-
-	if _, err := os.Stat(r.sshKeyFile()); err == nil {
-		if err := os.Remove(r.sshKeyFile()); err != nil {
-			r.log.Error(fmt.Errorf("error deleting ssh key: %w", err))
-		}
+	if err := removeWorkspaceFile(r.workspace, "kubeconfig"); err != nil {
+		r.log.Warning("Could not remove the kubeconfig: %v", err)
 	}
-
-	r.log.Info("Successfully deleted environment %s\n", cfg.Name)
-
+	if err := cp.Remove(); err != nil {
+		r.log.Warning("%v", err)
+	}
 	return nil
 }
 
-func (r *runner) isTerminated() (bool, error) {
-	r.log.Info("Checking for Terminated condition")
-
-	// Read the config file
-	configFile, err := r.configPath()
+// removeWorkspaceFile removes name from ws through os.Root; a missing file
+// is not an error.
+func removeWorkspaceFile(ws, name string) error {
+	root, err := os.OpenRoot(ws)
 	if err != nil {
-		return false, err
+		return err
 	}
-	cfg, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](configFile)
-	if err != nil {
-		return false, fmt.Errorf("error reading config file: %w", err)
+	defer root.Close() //nolint:errcheck // closes the directory handle
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
+	return nil
+}
 
-	provider, err := r.newProvider(&cfg)
-	if err != nil {
-		return false, fmt.Errorf("failed to create provider: %w", err)
+// environmentRegion is the region env's resources live in: for eks the
+// status.eks.region the provider recorded, else spec.eks.region; for aws the
+// region the provider acts in (aws.Region, which AWS_REGION overrides).
+func environmentRegion(env *v1alpha1.Environment) string {
+	if env.Spec.Provider == v1alpha1.ProviderEKS {
+		if env.Status.EKS != nil && env.Status.EKS.Region != "" {
+			return env.Status.EKS.Region
+		}
+		if env.Spec.EKS != nil {
+			return env.Spec.EKS.Region
+		}
+		return ""
 	}
+	return aws.Region(*env)
+}
 
-	status, err := provider.Status()
-	if err != nil {
-		return false, fmt.Errorf("failed to get status: %w", err)
+// account returns the account of the caller's AWS credentials.
+func (r *runner) account(region string) (string, error) {
+	ctx := context.Background()
+	client := r.sts
+	if client == nil {
+		cfg, err := internalaws.LoadConfig(ctx, r.log, region)
+		if err != nil {
+			return "", fmt.Errorf("get the AWS account: %w", err)
+		}
+		client = sts.NewFromConfig(cfg)
 	}
+	account, err := internalaws.CallerAccount(ctx, client)
+	if err != nil {
+		return "", fmt.Errorf("get the AWS account: %w", err)
+	}
+	return account, nil
+}
 
-	for _, s := range status {
-		if s.Type == v1alpha1.ConditionTerminated {
-			return s.Status == metav1.ConditionTrue, nil
+// conditionTrue reports whether conditions hold condition t with status
+// True.
+func conditionTrue(conditions []metav1.Condition, t string) bool {
+	for _, c := range conditions {
+		if c.Type == t {
+			return c.Status == metav1.ConditionTrue
 		}
 	}
-
-	return false, nil
+	return false
 }

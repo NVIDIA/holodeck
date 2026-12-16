@@ -18,15 +18,16 @@ package ci
 
 import (
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	cleanuppkg "github.com/NVIDIA/holodeck/pkg/cleanup"
+	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 )
 
@@ -34,91 +35,81 @@ import (
 // container.
 const workspace = "/github/workspace"
 
-// runner runs the Action in a workspace. Its eks provider and cleaner
-// options are passed to every eks provider and cleaner it builds; the
-// Action passes none, tests pass fake clients.
+// PostProgram is the program name the Action image runs the post phase as
+// (post-entrypoint in action.yml). Under any other name the binary runs the
+// main phase.
+const PostProgram = "holodeck-post"
+
+// stateKey is the name the main phase saves the checkpoint handle under in
+// GITHUB_STATE. The runner passes it to the post phase, and only to it, as
+// STATE_<stateKey>.
+const stateKey = "HOLODECK_CHECKPOINT"
+
+// holodeckSSHKey is the file a workflow may place in the workspace instead
+// of setting the aws_ssh_key input.
+const holodeckSSHKey = "holodeck_ssh_key"
+
+// sshKeyFile is the checkpoint file the main phase stages the SSH private
+// key in for the provisioner.
+const sshKeyFile = "ssh-key"
+
+// runner runs the Action in a workspace. The main phase records what it
+// creates in a checkpoint under stateBase, and the post phase deletes what
+// that checkpoint records; neither reads state back from the workspace,
+// which every workflow step can write. Its provider and cleaner options are
+// passed to every provider and cleaner it builds; the Action passes none,
+// tests pass fake clients.
 type runner struct {
-	log         *logger.FunLogger
-	workspace   string
+	log       *logger.FunLogger
+	workspace string
+	// stateBase is the directory the checkpoints live under: HOME, which
+	// the runner keeps between the Action's two containers and does not
+	// share with the workspace.
+	stateBase   string
 	eksOpts     []eks.Option
+	awsOpts     []aws.Option
 	cleanerOpts []cleanuppkg.CleanerOption
+	// sts reads the caller's account; nil means a client from the default
+	// AWS config of the environment's region.
+	sts internalaws.STSClient
+	// provision provisions the host of an aws environment with the SSH key
+	// in keyFile: provisionHost, unless a test replaces it.
+	provision func(cfg *v1alpha1.Environment, hostURL, keyFile string) error
 	// chown changes a file's owner and group: os.Chown, unless a test
 	// replaces it.
 	chown func(name string, uid, gid int) error
 }
 
-// newRunner returns a runner on the GitHub Actions workspace.
+// newRunner returns a runner on the GitHub Actions workspace that keeps its
+// checkpoints under HOME.
 func newRunner(log *logger.FunLogger) *runner {
-	return &runner{log: log, workspace: workspace, chown: os.Chown}
+	r := &runner{log: log, workspace: workspace, stateBase: os.Getenv("HOME"), chown: os.Chown}
+	r.provision = r.provisionHost
+	return r
 }
-
-// cacheDir holds the cache file and the SSH key. The main step creates it,
-// so the post step, finding it, cleans up instead of creating again.
-func (r *runner) cacheDir() string { return filepath.Join(r.workspace, ".cache") }
-
-// cacheFile is the provider's cache file.
-func (r *runner) cacheFile() string { return filepath.Join(r.cacheDir(), "holodeck.yaml") }
 
 // kubeconfig is where the Action writes the environment's kubeconfig.
 func (r *runner) kubeconfig() string { return filepath.Join(r.workspace, "kubeconfig") }
 
-// sshKeyFile is the SSH private key the provisioner uses.
-func (r *runner) sshKeyFile() string { return filepath.Join(r.cacheDir(), "key") }
-
-// holodeckSSHKeyFile is the SSH private key a workflow may place in the
-// workspace instead of setting AWS_SSH_KEY.
-func (r *runner) holodeckSSHKeyFile() string { return filepath.Join(r.workspace, "holodeck_ssh_key") }
-
-// configPath returns the path of the environment file INPUT_HOLODECK_CONFIG
-// names in the workspace.
-func (r *runner) configPath() (string, error) {
-	name := os.Getenv("INPUT_HOLODECK_CONFIG")
-	if name == "" {
-		return "", errors.New("config file not provided")
-	}
-	return filepath.Join(r.workspace, name), nil
+// Main runs the Action as program, the path the container started it by:
+// the post phase when its base name is PostProgram, otherwise the main
+// phase, whose mode INPUT_ACTION selects: create (the default) or cleanup.
+func Main(log *logger.FunLogger, program string) error {
+	return newRunner(log).main(program)
 }
 
-// Run runs the Action's create mode: the main step creates the environment,
-// and the post step deletes it.
-func Run(log *logger.FunLogger) error {
-	return newRunner(log).run()
-}
-
-// run creates the environment when the cache directory does not exist (the
-// main step), cleaning up after a failed create; otherwise (the post step)
-// it deletes the environment unless the cache says it is Terminated.
-func (r *runner) run() error {
-	// Get GitHub Actions INPUT_* vars
-	err := readInputs()
-	if err != nil {
-		return err
+func (r *runner) main(program string) error {
+	if filepath.Base(program) == PostProgram {
+		return r.post()
 	}
-
-	_, err = os.Stat(r.cacheDir())
-	if os.IsNotExist(err) {
-		if err := r.entrypoint(); err != nil {
-			r.log.Error(err)
-			if err := r.cleanup(); err != nil {
-				return err
-			}
-			return err
-		}
-		return nil
+	switch action := os.Getenv("INPUT_ACTION"); action {
+	case "", "create":
+		return r.create()
+	case "cleanup":
+		return r.runCleanup()
+	default:
+		return fmt.Errorf("unknown action: %s. Valid actions: create, cleanup", action)
 	}
-
-	// Check if cache condition is Terminated
-	if ok, err := r.isTerminated(); ok {
-		r.log.Info("Environment condition is Terminated no need to run Holodeck")
-		return nil
-	} else if err != nil {
-		r.log.Warning("%s", err.Error())
-	}
-	if err := r.cleanup(); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // readInputs reads GitHub Actions Inputs

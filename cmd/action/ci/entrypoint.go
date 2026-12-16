@@ -17,29 +17,45 @@
 package ci
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"reflect"
 	"syscall"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	"github.com/NVIDIA/holodeck/internal/checkpoint"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 )
 
-func (r *runner) entrypoint() error {
-	r.log.Info("Running Entrypoint function")
+// create runs the main phase. It reads the environment INPUT_HOLODECK_CONFIG
+// names in the workspace, checks it, drops any status it carries and draws
+// its name. Before any cloud write it creates a checkpoint under stateBase,
+// bound to this run, this invocation, the environment's provider, name and
+// region, and the caller's account, and saves the checkpoint's handle to
+// GITHUB_STATE for the post phase. The provider keeps its cache in the
+// checkpoint. When anything fails after that, create deletes what the
+// checkpoint records.
+func (r *runner) create() error {
+	r.log.Info("Running the main phase")
 
-	configFile, err := r.configPath()
-	if err != nil {
+	if err := readInputs(); err != nil {
 		return err
 	}
+	stateFile := os.Getenv("GITHUB_STATE")
+	if stateFile == "" {
+		return errors.New("GITHUB_STATE is not set")
+	}
 
-	// Read the config file
-	cfg, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](configFile)
+	cfg, configFile, err := r.readConfig()
 	if err != nil {
-		return fmt.Errorf("error reading config file: %w", err)
+		return err
 	}
 
 	// Reject an environment that breaks a rule needing no cloud call (the
@@ -59,6 +75,13 @@ func (r *runner) entrypoint() error {
 		return err
 	}
 
+	// The status is the providers' record of what they created; one in the
+	// input would make the delete act on resources this run never created.
+	if !reflect.DeepEqual(cfg.Status, v1alpha1.EnvironmentStatus{}) {
+		r.log.Warning("Ignoring the status in %s", configFile)
+		cfg.Status = v1alpha1.EnvironmentStatus{}
+	}
+
 	// If no containerruntime is specified, default to none
 	if cfg.Spec.ContainerRuntime.Name == "" {
 		cfg.Spec.ContainerRuntime.Name = v1alpha1.ContainerRuntimeNone
@@ -67,15 +90,68 @@ func (r *runner) entrypoint() error {
 	// Set default values for the environment
 	setCfgName(&cfg)
 
-	provider, err := r.newProvider(&cfg)
-	if err != nil {
-		return fmt.Errorf("failed to create provider: %w", err)
+	var key []byte
+	if cfg.Spec.Provider == v1alpha1.ProviderAWS {
+		if key, err = r.readSSHKey(); err != nil {
+			return err
+		}
 	}
 
-	err = provider.Create()
+	b, err := checkpoint.RunFromEnv(os.Getenv)
 	if err != nil {
 		return err
 	}
+	b.Provider = string(cfg.Spec.Provider)
+	b.Name = cfg.Name
+	b.Region = environmentRegion(&cfg)
+	if b.Account, err = r.account(b.Region); err != nil {
+		return err
+	}
+	if b.Invocation, err = checkpoint.NewHandle(); err != nil {
+		return err
+	}
+	cp, err := checkpoint.NewStore(r.stateBase).Create(b)
+	if err != nil {
+		return fmt.Errorf("create checkpoint: %w", err)
+	}
+	defer cp.Close() //nolint:errcheck // Remove may have closed it
+
+	if err := saveState(stateFile, stateKey, b.Invocation); err != nil {
+		return errors.Join(fmt.Errorf("save the checkpoint handle to GITHUB_STATE: %w", err), r.deleteRecorded(cp, b))
+	}
+	if err := r.createRecorded(cp, &cfg, key); err != nil {
+		r.log.Error(err)
+		return errors.Join(err, r.deleteRecorded(cp, b))
+	}
+	return nil
+}
+
+// createRecorded creates cfg with the provider's cache in the checkpoint
+// cp, copies the record to the workspace for later steps, and finishes the
+// environment: for eks it hands the kubeconfig to the workspace owner, for
+// aws it stages key in cp and provisions the host.
+func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environment, key []byte) error {
+	var keyFile string
+	if cfg.Spec.Provider == v1alpha1.ProviderAWS {
+		if err := cp.WriteFile(sshKeyFile, key); err != nil {
+			return fmt.Errorf("stage ssh key: %w", err)
+		}
+		keyFile = cp.Path(sshKeyFile)
+	}
+
+	provider, err := r.newProvider(cfg, cp.Path(checkpoint.EnvironmentFile))
+	if err != nil {
+		return fmt.Errorf("failed to create provider: %w", err)
+	}
+	if err := provider.Create(); err != nil {
+		return err
+	}
+
+	data, err := cp.ReadFile(checkpoint.EnvironmentFile)
+	if err != nil {
+		return fmt.Errorf("read checkpointed environment: %w", err)
+	}
+	r.exportCache(data)
 
 	// The nodes of an eks environment take no SSH, and Create wrote the
 	// kubeconfig, so there is nothing to provision.
@@ -83,52 +159,188 @@ func (r *runner) entrypoint() error {
 		return r.giveKubeconfigToWorkspaceOwner()
 	}
 
-	// Read cache after creating the environment
-	cache, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](r.cacheFile())
+	recorded, err := jyaml.Unmarshal[v1alpha1.Environment](data)
 	if err != nil {
-		return fmt.Errorf("failed to read cache file: %w", err)
+		return fmt.Errorf("read checkpointed environment: %w", err)
 	}
-
-	// Get the host url
-	var hostUrl string
-	if cfg.Spec.Provider == v1alpha1.ProviderAWS {
-		if err := r.getSSHKeyFile("AWS_SSH_KEY"); err != nil {
-			return err
-		}
-		cfg.Spec.PrivateKey = r.sshKeyFile()
-		cfg.Spec.Username = "ubuntu"
-		for _, p := range cache.Status.Properties {
-			if p.Name == aws.PublicDnsName {
-				hostUrl = p.Value
-				break
-			}
+	var hostURL string
+	for _, p := range recorded.Status.Properties {
+		if p.Name == aws.PublicDnsName {
+			hostURL = p.Value
+			break
 		}
 	}
+	cfg.Spec.PrivateKey = keyFile
+	cfg.Spec.Username = "ubuntu"
+	return r.provision(cfg, hostURL, keyFile)
+}
 
-	// Run the provisioner
-	p, err := provisioner.New(r.log, r.sshKeyFile(), cfg.Spec.Username, hostUrl,
+// provisionHost runs the provisioner on hostURL and, when cfg installs
+// Kubernetes, writes the kubeconfig to the workspace.
+func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile string) error {
+	p, err := provisioner.New(r.log, keyFile, cfg.Spec.Username, hostURL,
 		provisioner.WithSSHConfig(cfg.Spec.SSHConfig))
 	if err != nil {
 		return err
 	}
 	defer p.Client.Close() // nolint: errcheck
 
-	r.log.Info("Provisioning \u2699")
-	if _, err = p.Run(cfg); err != nil {
+	r.log.Info("Provisioning ⚙")
+	if _, err = p.Run(*cfg); err != nil {
 		return fmt.Errorf("failed to run provisioner: %w", err)
 	}
 
 	if cfg.Spec.Kubernetes.Install {
-		err = utils.GetKubeConfig(r.log, &cfg, hostUrl, r.kubeconfig())
+		err = utils.GetKubeConfig(r.log, cfg, hostURL, r.kubeconfig())
 		if err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
 		}
-		if err := utils.ApplyRemoteAccess(&cfg, hostUrl, r.kubeconfig()); err != nil {
+		if err := utils.ApplyRemoteAccess(cfg, hostURL, r.kubeconfig()); err != nil {
 			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}
 
 	return nil
+}
+
+// readConfig reads the environment file INPUT_HOLODECK_CONFIG names. The
+// name must be a local path, and the file a regular file that stays inside
+// the workspace when every symbolic link on the way is followed. It returns
+// the environment and the file's path for messages.
+func (r *runner) readConfig() (v1alpha1.Environment, string, error) {
+	var cfg v1alpha1.Environment
+	name := os.Getenv("INPUT_HOLODECK_CONFIG")
+	if name == "" {
+		return cfg, "", errors.New("config file not provided")
+	}
+	if !filepath.IsLocal(name) {
+		return cfg, "", fmt.Errorf("config file %q is not a path inside the workspace", name)
+	}
+	data, err := readWorkspaceFile(r.workspace, name)
+	if err != nil {
+		return cfg, "", fmt.Errorf("read config file %s: %w", name, err)
+	}
+	cfg, err = jyaml.Unmarshal[v1alpha1.Environment](data)
+	if err != nil {
+		return cfg, "", fmt.Errorf("error reading config file: %w", err)
+	}
+	return cfg, filepath.Join(r.workspace, name), nil
+}
+
+// readWorkspaceFile reads the regular file name in dir through os.Root, so
+// that neither ".." nor a symbolic link leads it out of dir. A FIFO is
+// opened without blocking and refused.
+func readWorkspaceFile(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close() //nolint:errcheck // read-only
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	return io.ReadAll(f)
+}
+
+// readSSHKey returns the SSH private key of an aws environment: the content
+// of <ws>/holodeck_ssh_key, which must be a regular file in the workspace
+// itself and is removed from it, or else AWS_SSH_KEY.
+func (r *runner) readSSHKey() ([]byte, error) {
+	root, err := os.OpenRoot(r.workspace)
+	if err != nil {
+		return nil, fmt.Errorf("open workspace: %w", err)
+	}
+	defer root.Close() //nolint:errcheck // closes the directory handle
+
+	checked, err := root.Lstat(holodeckSSHKey)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		key := os.Getenv("AWS_SSH_KEY")
+		if key == "" {
+			return nil, errors.New("ssh key not provided")
+		}
+		return []byte(key), nil
+	case err != nil:
+		return nil, fmt.Errorf("ssh key file %s: %w", holodeckSSHKey, err)
+	case !checked.Mode().IsRegular():
+		return nil, fmt.Errorf("ssh key file %s in the workspace is not a regular file", holodeckSSHKey)
+	}
+
+	f, err := root.OpenFile(holodeckSSHKey, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open ssh key file %s: %w", holodeckSSHKey, err)
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("ssh key file %s: %w", holodeckSSHKey, err)
+	}
+	if !os.SameFile(checked, opened) {
+		return nil, fmt.Errorf("ssh key file %s changed while it was opened", holodeckSSHKey)
+	}
+	key, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("read ssh key file %s: %w", holodeckSSHKey, err)
+	}
+	if err := root.Remove(holodeckSSHKey); err != nil {
+		r.log.Warning("Could not remove %s from the workspace: %v", holodeckSSHKey, err)
+	}
+	return key, nil
+}
+
+// exportCache writes data, the environment the checkpoint records, to
+// <ws>/.cache/holodeck.yaml for later workflow steps. The Action never reads
+// it back. A failure is logged and does not fail the phase.
+func (r *runner) exportCache(data []byte) {
+	if err := writeWorkspaceFile(r.workspace, ".cache", "holodeck.yaml", data); err != nil {
+		r.log.Warning("Could not copy the environment record to the workspace: %v", err)
+	}
+}
+
+// writeWorkspaceFile writes data to dir/name in ws through os.Root, making
+// dir when it is missing, so that neither ".." nor a symbolic link leads
+// the write out of ws.
+func writeWorkspaceFile(ws, dir, name string, data []byte) error {
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // closes the directory handle
+	if err := root.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	f, err := root.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// saveState appends name=value to the GITHUB_STATE file, which the runner
+// creates for the step and passes to the post phase as STATE_<name>.
+func saveState(file, name, value string) error {
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND, 0) //nolint:gosec // G304: the runner names the file
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "%s=%s\n", name, value); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // giveKubeconfigToWorkspaceOwner chowns the kubeconfig to the owner and
