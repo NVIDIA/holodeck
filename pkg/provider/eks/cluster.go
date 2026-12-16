@@ -45,14 +45,13 @@ const (
 // until it is ACTIVE. The API endpoint is public, allowed only to the
 // caller's IP and spec.eks.endpointAccessCidrs, and private, so the nodes
 // reach it inside the VPC. When EKS refuses a zone, the subnets move once to
-// the zones it names. The cluster name and ARN go into st, and st into the
-// cache file (checkpoint), as soon as CreateCluster returns, before the wait
-// for ACTIVE; recording them only then means a rollback never deletes a
-// cluster of that name that this create did not make. A cluster that
-// CreateCluster made although it returned an error, or made while the
-// process was killed, is not recorded: teardown finds it in st's VPC
-// (cleanup's TeardownEKS). The endpoint and the resolved Kubernetes version
-// go in once it is ACTIVE.
+// the zones it names. The cluster name goes into st, and st into the cache
+// file (intend), before CreateCluster is called, so a cluster that the call
+// made although it returned an error, or made while the process was killed,
+// is recorded. When the call reports that the name is taken, the name is
+// dropped again: that cluster is not this create's, and a teardown must not
+// touch it. The ARN goes in as soon as CreateCluster returns (checkpoint),
+// the endpoint and the resolved Kubernetes version once it is ACTIVE.
 func (p *Provider) createCluster(ctx context.Context, st *v1alpha1.EKSStatus) error {
 	if err := p.createActiveCluster(ctx, st); err != nil {
 		return fmt.Errorf("create cluster: %w", err)
@@ -66,6 +65,9 @@ func (p *Provider) createActiveCluster(ctx context.Context, st *v1alpha1.EKSStat
 		return fmt.Errorf("detect caller public IP for the API allowlist: %w", err)
 	}
 	in := p.clusterInput(st, caller)
+	if err := p.intend(st, "cluster "+p.clusterName, func() { st.ClusterName = p.clusterName }); err != nil {
+		return err
+	}
 	out, err := p.createClusterRetryingIAM(ctx, in)
 	var unsupported *ekstypes.UnsupportedAvailabilityZoneException
 	if errors.As(err, &unsupported) {
@@ -80,10 +82,13 @@ func (p *Provider) createActiveCluster(ctx context.Context, st *v1alpha1.EKSStat
 		in.ClientRequestToken = nil
 		out, err = p.createClusterRetryingIAM(ctx, in)
 	}
+	var taken *ekstypes.ResourceInUseException
+	if errors.As(err, &taken) {
+		st.ClusterName = ""
+	}
 	if err != nil {
 		return err
 	}
-	st.ClusterName = p.clusterName
 	st.ClusterARN = aws.ToString(out.Cluster.Arn)
 	if err := p.checkpoint(st, "cluster "+p.clusterName); err != nil {
 		return err

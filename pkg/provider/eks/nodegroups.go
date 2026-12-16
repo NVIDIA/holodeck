@@ -33,9 +33,10 @@ import (
 
 // createNodegroups creates every node group in parallel, with the AMI type
 // amiTypes holds for it, and waits until each is ACTIVE. A node group's name
-// goes into st.NodeGroups, kept sorted, and st into the cache file
-// (checkpoint), as soon as its CreateNodegroup returns. The first failure
-// cancels the other waits.
+// goes into st.NodeGroups, kept sorted, and st into the cache file (intend),
+// before its CreateNodegroup is called, so a node group that the call made
+// although it returned an error is recorded. The first failure cancels the
+// other waits.
 func (p *Provider) createNodegroups(ctx context.Context, st *v1alpha1.EKSStatus, amiTypes map[string]ekstypes.AMITypes) error {
 	// mu guards st, which the cache write reads, against the other
 	// goroutines' records.
@@ -43,9 +44,10 @@ func (p *Provider) createNodegroups(ctx context.Context, st *v1alpha1.EKSStatus,
 	record := func(name string) error {
 		mu.Lock()
 		defer mu.Unlock()
-		st.NodeGroups = append(st.NodeGroups, name)
-		slices.Sort(st.NodeGroups)
-		return p.checkpoint(st, "node group "+name)
+		return p.intend(st, "node group "+name, func() {
+			st.NodeGroups = append(st.NodeGroups, name)
+			slices.Sort(st.NodeGroups)
+		})
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -53,13 +55,13 @@ func (p *Provider) createNodegroups(ctx context.Context, st *v1alpha1.EKSStatus,
 		// Built before the goroutines start: they only read it.
 		in := p.nodegroupInput(st, ng, amiTypes[ng.Name])
 		g.Go(func() error {
+			if err := record(ng.Name); err != nil {
+				return err
+			}
 			if _, err := retryIAMPropagation(gctx, p, p.nodeRoleARN, func() (*awseks.CreateNodegroupOutput, error) {
 				return p.eks.CreateNodegroup(gctx, in)
 			}); err != nil {
 				return fmt.Errorf("create node group %s: %w", ng.Name, err)
-			}
-			if err := record(ng.Name); err != nil {
-				return err
 			}
 			p.log.Info("Created EKS node group %s; waiting for it to be active", ng.Name)
 

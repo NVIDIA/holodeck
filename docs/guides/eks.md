@@ -354,12 +354,23 @@ name:
    the route table, the subnets, the non-default security groups and the VPC;
 1. a leak check, one query per resource type.
 
-When the cache records a VPC but no cluster, `delete` and the rollback of a
-failed `create` first tear down, with the same steps, every cluster in that
-VPC (found with `eks:ListClusters` and `eks:DescribeCluster`): a
-`CreateCluster` call that failed on the client after AWS made the cluster, or
-a `create` killed during that call, leaves a cluster whose name the cache
-never got, and a cluster in the environment's own VPC is the environment's.
+Before the first delete, `delete` and the rollback of a failed `create` check
+with read-only calls that the cache describes the environment exactly. The
+VPC, the cluster, the IAM roles and a detached internet gateway must carry
+the environment's name in their `Name` tag, and the roles must be under
+`/holodeck/`. The recorded subnets, route table and internet gateway must be
+in the recorded VPC. The VPC and the cluster must hold no subnet, route
+table, route table association, internet gateway, cluster
+(`eks:ListClusters`, `eks:DescribeCluster`) or node group the cache does not
+record. Any disagreement deletes nothing and fails with
+`eks environment <name>: deleted nothing: <problems>`, which lists each one.
+`create` writes the cluster and node group names to the cache before it
+creates them, so a `CreateCluster` or `CreateNodegroup` call that failed on
+the client after AWS made the resource, or a `create` killed during that
+call, leaves a cache that names it. A cache written by an earlier Holodeck
+after such a failure records the VPC but not the cluster; `delete` then
+reports `eks cluster <name> in vpc <vpc> is not recorded`, and that cluster
+has to be deleted by hand first.
 
 Every step treats NotFound as done, so running `delete` again after a partial
 failure finishes the teardown. AccessDenied is never treated as NotFound. A
