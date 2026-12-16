@@ -57,6 +57,12 @@ func (f *FakeELBv2) CreateLoadBalancer(ctx context.Context, params *elasticloadb
 		Scheme:           params.Scheme,
 		State:            &elbv2types.LoadBalancerState{Code: elbv2types.LoadBalancerStateEnumActive},
 	}
+	// A load balancer is in the VPC of its subnets.
+	if len(params.Subnets) > 0 {
+		if sn, ok := f.store.Subnets[params.Subnets[0]]; ok {
+			lb.VpcId = sn.VpcId
+		}
+	}
 	f.store.LoadBalancers[arn] = &lb
 	return &elasticloadbalancingv2.CreateLoadBalancerOutput{LoadBalancers: []elbv2types.LoadBalancer{lb}}, nil
 }

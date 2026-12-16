@@ -241,9 +241,16 @@ func (p *Provider) Name() string { return Name }
 
 // unmarsalCache unmarshals the cache file into the AWS struct
 func (p *Provider) unmarsalCache() (*AWS, error) {
+	_, cache, err := p.readCacheFile()
+	return cache, err
+}
+
+// readCacheFile returns the environment the cache file records and the AWS
+// resource IDs in its status properties.
+func (p *Provider) readCacheFile() (*v1alpha1.Environment, *AWS, error) {
 	env, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](p.cacheFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	aws := &AWS{}
@@ -290,5 +297,5 @@ func (p *Provider) unmarsalCache() (*AWS, error) {
 		}
 	}
 
-	return aws, nil
+	return &env, aws, nil
 }

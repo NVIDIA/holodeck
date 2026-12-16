@@ -1089,6 +1089,12 @@ func (f *FakeEC2) CreateNatGateway(ctx context.Context, params *ec2.CreateNatGat
 		State:        state,
 		Tags:         tagsFromSpecs(params.TagSpecifications),
 	}
+	if sn, ok := f.store.Subnets[aws.ToString(params.SubnetId)]; ok {
+		nat.VpcId = sn.VpcId
+	}
+	if params.AllocationId != nil {
+		nat.NatGatewayAddresses = []ec2types.NatGatewayAddress{{AllocationId: params.AllocationId}}
+	}
 	f.store.NatGateways[id] = &nat
 	return &ec2.CreateNatGatewayOutput{NatGateway: &nat}, nil
 }
