@@ -64,7 +64,7 @@ func (p *Provider) rollback(ctx context.Context, st *v1alpha1.EKSStatus, cause e
 	p.log.Warning("%v; rolling back", cause)
 	errs := []error{cause}
 	conditions := envcache.Conditions(v1alpha1.ConditionTerminated, "v1alpha1.CreateFailed", cause.Error())
-	if err := p.teardown(ctx, st); err != nil {
+	if err := p.teardown(ctx, st, p.env.Name); err != nil {
 		rollbackErr := fmt.Errorf("rollback: %w", err)
 		errs = append(errs, rollbackErr)
 		conditions = envcache.Conditions(v1alpha1.ConditionDegraded, "v1alpha1.RollbackFailed", rollbackErr.Error())
@@ -76,8 +76,10 @@ func (p *Provider) rollback(ctx context.Context, st *v1alpha1.EKSStatus, cause e
 }
 
 // teardown deletes what st records through pkg/cleanup, with the provider's
-// clients, sleep, waiter delay and clock. The clients must exist.
-func (p *Provider) teardown(ctx context.Context, st *v1alpha1.EKSStatus) error {
+// clients, sleep, waiter delay and clock, once cleanup has checked that each
+// resource belongs to the environment named owner (the Name tag the create
+// set from the environment name). The clients must exist.
+func (p *Provider) teardown(ctx context.Context, st *v1alpha1.EKSStatus, owner string) error {
 	//nolint:contextcheck // cleanup.New (pkg/cleanup) is a top-level initializer with no ctx parameter by design; with every client passed it loads no config.
 	c, err := cleanup.New(p.log, p.region,
 		cleanup.WithEC2Client(p.ec2),
@@ -92,7 +94,21 @@ func (p *Provider) teardown(ctx context.Context, st *v1alpha1.EKSStatus) error {
 	if err != nil {
 		return fmt.Errorf("build cleaner: %w", err)
 	}
-	return c.TeardownEKS(ctx, st)
+	return c.TeardownEKS(ctx, st, owner)
+}
+
+// intend records name in st through record and writes st to the cache
+// file, Progressing, right before the create call that makes resource
+// <what>, so a call that makes it although it returns an error, or a
+// process killed during the call, leaves a cache that names it. It returns
+// "write cache before creating <what>: <err>".
+func (p *Provider) intend(st *v1alpha1.EKSStatus, what string, record func()) error {
+	record()
+	if err := p.writeCache(st, envcache.Conditions(v1alpha1.ConditionProgressing,
+		"v1alpha1.Creating", "creating "+what)); err != nil {
+		return fmt.Errorf("write cache before creating %s: %w", what, err)
+	}
+	return nil
 }
 
 // checkpoint writes st to the cache file, Progressing, right after a create

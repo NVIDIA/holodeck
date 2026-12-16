@@ -118,17 +118,6 @@ func (c *Cleaner) teardownDiscoveredEKSCluster(ctx context.Context, cl *eksClust
 	return nil
 }
 
-// eksClustersInVPC lists the clusters in the cleaner's region and returns
-// those in vpcID (eksClusterNames, then discoverEKSClusters). Every error,
-// an AccessDenied included, is returned.
-func (c *Cleaner) eksClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
-	names, err := c.eksClusterNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.discoverEKSClusters(ctx, names, vpcID)
-}
-
 // eksClusterNames returns the names of the clusters in the cleaner's region.
 // Errors read "list clusters: <cause>".
 func (c *Cleaner) eksClusterNames(ctx context.Context) ([]string, error) {
