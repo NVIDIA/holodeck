@@ -32,6 +32,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -179,12 +180,11 @@ func accessDenied() error {
 
 // TestTeardownEKSEmptiesStore: with the real API's route-table dependency
 // on, a seeded environment plus what its workloads made (an NLB, a Classic
-// ELB, an owned volume, a load-balancer security group) and a node group the
-// status does not record (created before its name was written) is torn
-// down to an empty store.
+// ELB, an owned volume, a load-balancer security group) and a second
+// recorded node group is torn down to an empty store.
 // Mutations: delete the DisassociateRouteTable loop -> DependencyViolation ->
-// RED; skip Classic ELBs -> the leak check names it -> RED; use only the
-// recorded node groups -> DeleteCluster fails ResourceInUse -> RED.
+// RED; skip Classic ELBs -> the leak check names it -> RED; delete only the
+// first recorded node group -> DeleteCluster fails ResourceInUse -> RED.
 func TestTeardownEKSEmptiesStore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -196,15 +196,15 @@ func TestTeardownEKSEmptiesStore(t *testing.T) {
 		GroupName: aws.String("k8s-elb-x"), Description: aws.String("load balancer"), VpcId: aws.String(s.VpcID),
 	})
 	require.NoError(t, err)
-	f.Store.SeedEKSTransitions(0, 1) // the unrecorded node group is ACTIVE
+	f.Store.SeedEKSTransitions(0, 1) // the second node group is ACTIVE
 	_, err = f.EKS.CreateNodegroup(ctx, &eks.CreateNodegroupInput{
-		ClusterName: aws.String(testCluster), NodegroupName: aws.String("unrecorded"),
+		ClusterName: aws.String(testCluster), NodegroupName: aws.String("second"),
 		NodeRole: aws.String("arn:aws:iam::123456789012:role/holodeck/" + s.NodeRoleName), Subnets: s.SubnetIDs,
 	})
 	require.NoError(t, err)
-	require.Equal(t, []string{"ng"}, s.NodeGroups)
+	s.NodeGroups = append(s.NodeGroups, "second")
 
-	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s))
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
 	require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 }
 
@@ -238,7 +238,7 @@ func TestTeardownEKSLeavesOthersAlone(t *testing.T) {
 	sharedVolume := seedClusterVolume(f, testCluster, "shared")
 	otherENI := f.Store.SeedNetworkInterface(other.VpcID, ec2types.NetworkInterfaceStatusAvailable)
 
-	require.NoError(t, newTestCleaner(t, f).TeardownEKS(ctx, &s))
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(ctx, &s, testCluster))
 
 	require.Equal(t, counts(map[string]int{
 		"vpcs": 1, "subnets": 2, "internetgateways": 1, "routetables": 1, "networkinterfaces": 1,
@@ -300,8 +300,9 @@ func TestTeardownEKSPartialStatus(t *testing.T) {
 		name    string
 		status  v1alpha1.EKSStatus
 		noCalls []string
-		// roleCalls is how often each of ListAttachedRolePolicies and GetRole
-		// is called: once per recorded role, never for an empty name.
+		// roleCalls is how often ListAttachedRolePolicies is called, once
+		// per recorded role and never for an empty name. GetRole is called
+		// twice as often: by the ownership check and by the leak check.
 		roleCalls int
 	}{
 		{
@@ -340,6 +341,7 @@ func TestTeardownEKSPartialStatus(t *testing.T) {
 				_, err := f.IAM.CreateRole(ctx, &iam.CreateRoleInput{
 					RoleName: aws.String(role), Path: aws.String("/holodeck/"),
 					AssumeRolePolicyDocument: aws.String(`{"Version":"2012-10-17"}`),
+					Tags:                     []iamtypes.Tag{{Key: aws.String("Name"), Value: aws.String(testCluster)}},
 				})
 				require.NoError(t, err)
 				_, err = f.IAM.AttachRolePolicy(ctx, &iam.AttachRolePolicyInput{
@@ -349,7 +351,7 @@ func TestTeardownEKSPartialStatus(t *testing.T) {
 			}
 
 			s := tc.status
-			require.NoError(t, newTestCleaner(t, f).TeardownEKS(ctx, &s))
+			require.NoError(t, newTestCleaner(t, f).TeardownEKS(ctx, &s, testCluster))
 
 			require.Equal(t, counts(map[string]int{
 				"vpcs": 1, "subnets": 2, "internetgateways": 1, "routetables": 1, "networkinterfaces": 1,
@@ -362,120 +364,7 @@ func TestTeardownEKSPartialStatus(t *testing.T) {
 				assert.Zero(t, f.Store.CallsTo(method), method)
 			}
 			assert.Equal(t, tc.roleCalls, f.Store.CallsTo("ListAttachedRolePolicies"), "ListAttachedRolePolicies")
-			assert.Equal(t, tc.roleCalls, f.Store.CallsTo("GetRole"), "GetRole")
-		})
-	}
-}
-
-// TestTeardownEKSUnrecordedCluster: a status that records a VPC but no
-// cluster (CreateCluster made the cluster, but its caller saw an error or was
-// killed before the name was written) still loses the cluster in that VPC,
-// with its node group and roles; a second environment in another VPC is
-// left alone. The found cluster goes before the recorded roles, and the leak
-// check covers it. A status that records its cluster makes no ListClusters
-// call. A failed discovery deletes nothing.
-// Mutations: skip the discovery of clusters in the recorded VPC -> the
-// cluster and its node group are left -> the "not recorded" row RED; discover
-// even when the cluster is recorded -> ListClusters 1 -> the "recorded" row
-// RED; ignore the discovery error -> nil -> the "list clusters fails" row RED;
-// tear the found cluster down after the recorded status -> DeleteRole before
-// DeleteCluster -> the "not recorded" row RED; skip the found cluster's leak
-// check -> nil -> the "leak check" row RED.
-func TestTeardownEKSUnrecordedCluster(t *testing.T) {
-	t.Parallel()
-	unrecorded := func(s v1alpha1.EKSStatus) v1alpha1.EKSStatus {
-		s.ClusterName, s.ClusterARN, s.NodeGroups = "", "", nil
-		return s
-	}
-	tests := []struct {
-		name   string
-		status func(s v1alpha1.EKSStatus) v1alpha1.EKSStatus
-		// prepare, when set, runs after the seeds.
-		prepare func(f *awsfake.Fake)
-		fail    func(f *awsfake.Fake)
-		// wantErr is the teardown's error, or nil for none.
-		wantErr func(s v1alpha1.EKSStatus) string
-		// left is what is left: one environment, or both.
-		left map[string]int
-		// listClusters is how often ListClusters is called.
-		listClusters int
-		// check, when set, asserts on the call log.
-		check func(t *testing.T, log []string)
-	}{
-		{
-			name:         "cluster not recorded",
-			status:       unrecorded,
-			left:         seededEnvironment,
-			listClusters: 1,
-			check: func(t *testing.T, log []string) {
-				t.Helper()
-				assertCalledBefore(t, log, "DeleteCluster", "DeleteRole")
-			},
-		},
-		{
-			// A volume the found cluster owns that is still in use is kept
-			// by the teardown and named by the found cluster's leak check.
-			name:   "leak check",
-			status: unrecorded,
-			prepare: func(f *awsfake.Fake) {
-				f.Store.SeedVolume(ec2types.Volume{
-					VolumeId: aws.String("vol-inuse"), State: ec2types.VolumeStateInUse,
-					Tags: []ec2types.Tag{{Key: aws.String("kubernetes.io/cluster/" + testCluster), Value: aws.String("owned")}},
-				})
-			},
-			wantErr: func(v1alpha1.EKSStatus) string { return "leak check failed: volume vol-inuse still exists" },
-			left: map[string]int{
-				"vpcs": 1, "subnets": 2, "internetgateways": 1, "routetables": 1, "clusters": 1, "nodegroups": 1, "roles": 2,
-				"volumes": 1,
-			},
-			listClusters: 1,
-		},
-		{
-			name:   "cluster recorded",
-			status: func(s v1alpha1.EKSStatus) v1alpha1.EKSStatus { return s },
-			left:   seededEnvironment,
-		},
-		{
-			name:   "list clusters fails",
-			status: unrecorded,
-			fail:   func(f *awsfake.Fake) { f.Store.FailNext("ListClusters", accessDenied()) },
-			wantErr: func(s v1alpha1.EKSStatus) string {
-				return "find eks clusters in vpc " + s.VpcID + ": list clusters: api error AccessDeniedException: denied"
-			},
-			left: map[string]int{
-				"vpcs": 2, "subnets": 4, "internetgateways": 2, "routetables": 2, "clusters": 2, "nodegroups": 2, "roles": 4,
-			},
-			listClusters: 1,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := awsfake.New()
-			f.Store.StrictDependencies()
-			s := tc.status(f.SeedEKSEnvironment(testRegion, testCluster))
-			other := f.SeedEKSEnvironment(testRegion, otherCluster)
-			if tc.prepare != nil {
-				tc.prepare(f)
-			}
-			if tc.fail != nil {
-				tc.fail(f)
-			}
-
-			err := newTestCleaner(t, f).TeardownEKS(t.Context(), &s)
-
-			if tc.wantErr != nil {
-				require.EqualError(t, err, tc.wantErr(s))
-			} else {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, counts(tc.left), f.Store.ResourceCounts())
-			assert.Contains(t, f.Store.Clusters, otherCluster)
-			assert.Contains(t, f.Store.Vpcs, other.VpcID)
-			assert.Equal(t, tc.listClusters, f.Store.CallsTo("ListClusters"), "ListClusters")
-			if tc.check != nil {
-				tc.check(t, f.Store.CallLog())
-			}
+			assert.Equal(t, 2*tc.roleCalls, f.Store.CallsTo("GetRole"), "GetRole")
 		})
 	}
 }
@@ -489,7 +378,7 @@ func TestTeardownEKSOrder(t *testing.T) {
 	f := awsfake.New()
 	s := f.SeedEKSEnvironment(testRegion, testCluster)
 	seedWorkload(t, f, s)
-	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s))
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
 	log := f.Store.CallLog()
 
 	tests := []struct{ before, after string }{
@@ -589,13 +478,13 @@ func TestTeardownEKSIdempotent(t *testing.T) {
 			prepCluster, prepNodegroup := f.Store.CallsTo("DeleteCluster"), f.Store.CallsTo("DeleteNodegroup")
 			c := newTestCleaner(t, f)
 
-			err := c.TeardownEKS(t.Context(), &s)
+			err := c.TeardownEKS(t.Context(), &s, testCluster)
 			if tc.wantFirst == "" {
 				require.NoError(t, err)
 			} else {
 				require.EqualError(t, err, tc.wantFirst)
 			}
-			require.NoError(t, c.TeardownEKS(t.Context(), &s))
+			require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
 
 			require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 			assert.Equal(t, tc.wantDeleteCluster, f.Store.CallsTo("DeleteCluster")-prepCluster, "DeleteCluster")
@@ -614,7 +503,7 @@ func TestTeardownEKSUnattachedIGW(t *testing.T) {
 	s := f.SeedEKSEnvironment(testRegion, testCluster)
 	detachInternetGateway(t, f, s)
 
-	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s))
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
 	require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 }
 
@@ -643,7 +532,7 @@ func TestTeardownEKSKeepsMainRouteTable(t *testing.T) {
 	}
 	require.Len(t, ownAssocs, 2)
 
-	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s))
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
 
 	assert.ElementsMatch(t, ownAssocs, inputIDs(f, "DisassociateRouteTable",
 		func(in *ec2.DisassociateRouteTableInput) *string { return in.AssociationId }))
@@ -668,7 +557,7 @@ func TestTeardownEKSKeepsInUseVolume(t *testing.T) {
 		Tags:  []ec2types.Tag{{Key: aws.String("kubernetes.io/cluster/" + testCluster), Value: aws.String("owned")}},
 	})
 
-	require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s),
+	require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster),
 		"leak check failed: volume "+inUse+" still exists")
 	assert.Equal(t, []string{w.volumeID}, inputIDs(f, "DeleteVolume",
 		func(in *ec2.DeleteVolumeInput) *string { return in.VolumeId }))
@@ -695,7 +584,10 @@ func TestTeardownEKSAccessDeniedIsNotGone(t *testing.T) {
 		counts  map[string]int
 	}{
 		{
-			name:   "describe cluster",
+			name: "describe cluster",
+			prepare: func(_ *testing.T, f *awsfake.Fake, _ v1alpha1.EKSStatus) {
+				f.Store.FailNext("DescribeCluster", nil) // the ownership check
+			},
 			method: "DescribeCluster",
 			want: func(v1alpha1.EKSStatus) string {
 				return "teardown eks cluster ci1-abc: describe cluster: api error AccessDeniedException: denied"
@@ -729,12 +621,15 @@ func TestTeardownEKSAccessDeniedIsNotGone(t *testing.T) {
 		},
 		{
 			// The recorded gateway is not attached, so after the
-			// attachment-filtered describe (let through by the nil entry) it
-			// is described by ID.
+			// attachment-filtered describe it is described by ID: twice by
+			// the ownership check, then by the teardown. The nil entries let
+			// the first three through.
 			name: "describe the recorded internet gateway",
 			prepare: func(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus) {
 				detachInternetGateway(t, f, s)
-				f.Store.FailNext("DescribeInternetGateways", nil)
+				for range 3 {
+					f.Store.FailNext("DescribeInternetGateways", nil)
+				}
 			},
 			method: "DescribeInternetGateways",
 			want: func(s v1alpha1.EKSStatus) string {
@@ -754,7 +649,7 @@ func TestTeardownEKSAccessDeniedIsNotGone(t *testing.T) {
 			}
 			f.Store.FailNext(tc.method, accessDenied())
 
-			require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s), tc.want(s))
+			require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster), tc.want(s))
 			require.Equal(t, counts(tc.counts), f.Store.ResourceCounts())
 		})
 	}
@@ -818,7 +713,7 @@ func TestTeardownEKSStopsOnDeleteError(t *testing.T) {
 			}
 			f.Store.FailNext(tc.method, accessDenied())
 
-			require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s), tc.want(e))
+			require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster), tc.want(e))
 		})
 	}
 }
@@ -851,7 +746,7 @@ func TestTeardownEKSWaitsForENIs(t *testing.T) {
 			cleanup.WithClock(func() time.Time { return now }),
 		)
 
-		require.NoError(t, c.TeardownEKS(t.Context(), &s))
+		require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
 		require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 		assert.Equal(t, 1, f.Store.CallsTo("DeleteNetworkInterface"))
 		deleted := f.Store.Inputs("DeleteNetworkInterface")
@@ -873,7 +768,7 @@ func TestTeardownEKSWaitsForENIs(t *testing.T) {
 			return start.Add(time.Duration(reads) * time.Minute)
 		}))
 
-		require.EqualError(t, c.TeardownEKS(t.Context(), &s),
+		require.EqualError(t, c.TeardownEKS(t.Context(), &s, testCluster),
 			"teardown eks vpc "+s.VpcID+": network interfaces still in use after 10m0s: "+eni)
 		assert.Contains(t, f.Store.InternetGateways, s.InternetGatewayID, "the VPC part stops at the drain")
 		// The first read starts the drain and each poll reads the clock once,
@@ -890,18 +785,20 @@ func TestTeardownEKSDefaultSleepHonoursContext(t *testing.T) {
 	t.Parallel()
 	f := awsfake.New()
 	s := f.SeedEKSEnvironment(testRegion, testCluster)
-	// The cluster is gone and only the VPC is recorded, so no EKS waiter
-	// runs (and sees the cancelled context) before the drain: a VPC-only
-	// status would also tear down a cluster still in the VPC.
+	// The cluster is gone and only the network is recorded, so no EKS
+	// waiter runs (and sees the cancelled context) before the drain.
 	require.NoError(t, newTestCleaner(t, f).TeardownEKSCluster(t.Context(), &s))
 	f.Store.SeedDrainingENI(s.VpcID, 1)
 	c, err := cleanup.New(testLogger(), testRegion, fakeClients(f)...)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	vpcOnly := v1alpha1.EKSStatus{Region: testRegion, VpcID: s.VpcID}
+	network := v1alpha1.EKSStatus{
+		Region: testRegion, VpcID: s.VpcID, SubnetIDs: s.SubnetIDs,
+		InternetGatewayID: s.InternetGatewayID, RouteTableID: s.RouteTableID,
+	}
 
-	require.EqualError(t, c.TeardownEKS(ctx, &vpcOnly),
+	require.EqualError(t, c.TeardownEKS(ctx, &network, testCluster),
 		"teardown eks vpc "+s.VpcID+": wait for network interfaces: context canceled")
 }
 
@@ -922,7 +819,7 @@ func TestTeardownEKSWaitsThroughSleep(t *testing.T) {
 		return nil
 	}))
 
-	require.NoError(t, c.TeardownEKS(t.Context(), &s))
+	require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
 	assert.Equal(t, []time.Duration{30 * time.Second, 30 * time.Second}, slept)
 	assert.Equal(t, 2, f.Store.CallsTo("DeleteVpc"))
 }
@@ -1128,21 +1025,24 @@ func TestTeardownEKSDescribeErrorsStopTeardown(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		method string
-		want   func(s v1alpha1.EKSStatus) string
+		// checked is how often the ownership check calls method before the
+		// teardown does; those calls are let through.
+		checked int
+		want    func(s v1alpha1.EKSStatus) string
 	}{
-		{"ListNodegroups", func(v1alpha1.EKSStatus) string {
+		{"ListNodegroups", 1, func(v1alpha1.EKSStatus) string {
 			return "teardown eks cluster ci1-abc: list node groups: api error AccessDeniedException: denied"
 		}},
-		{"DescribeClassicLoadBalancers", func(v1alpha1.EKSStatus) string {
+		{"DescribeClassicLoadBalancers", 0, func(v1alpha1.EKSStatus) string {
 			return "teardown eks cluster ci1-abc: describe classic load balancers: api error AccessDeniedException: denied"
 		}},
-		{"DescribeVolumes", func(v1alpha1.EKSStatus) string {
+		{"DescribeVolumes", 0, func(v1alpha1.EKSStatus) string {
 			return "teardown eks cluster ci1-abc: describe volumes: api error AccessDeniedException: denied"
 		}},
-		{"DescribeInternetGateways", func(s v1alpha1.EKSStatus) string {
+		{"DescribeInternetGateways", 1, func(s v1alpha1.EKSStatus) string {
 			return "teardown eks vpc " + s.VpcID + ": describe internet gateways: api error AccessDeniedException: denied"
 		}},
-		{"DescribeRouteTables", func(s v1alpha1.EKSStatus) string {
+		{"DescribeRouteTables", 1, func(s v1alpha1.EKSStatus) string {
 			return "teardown eks vpc " + s.VpcID + ": describe route tables: api error AccessDeniedException: denied"
 		}},
 	}
@@ -1152,8 +1052,11 @@ func TestTeardownEKSDescribeErrorsStopTeardown(t *testing.T) {
 			f := awsfake.New()
 			s := f.SeedEKSEnvironment(testRegion, testCluster)
 			seedWorkload(t, f, s)
+			for range tc.checked {
+				f.Store.FailNext(tc.method, nil)
+			}
 			f.Store.FailNext(tc.method, accessDenied())
-			require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s), tc.want(s))
+			require.EqualError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster), tc.want(s))
 		})
 	}
 }
@@ -1183,7 +1086,7 @@ func TestVerifyEKSTeardownDescribeErrors(t *testing.T) {
 			f := awsfake.New()
 			s := f.SeedEKSEnvironment(testRegion, testCluster)
 			c := newTestCleaner(t, f)
-			require.NoError(t, c.TeardownEKS(t.Context(), &s))
+			require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
 			f.Store.FailNext(tc.method, accessDenied())
 			require.EqualError(t, c.VerifyEKSTeardown(t.Context(), &s), tc.want)
 		})

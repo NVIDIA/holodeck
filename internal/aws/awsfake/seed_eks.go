@@ -43,13 +43,21 @@ const (
 // policies and tags, a 10.0.0.0/16 VPC, subnets in <region>a and <region>b,
 // an attached internet gateway, and a route table associated with both
 // subnets. It returns the status.eks that names every resource. The cluster
-// takes a seeded SeedNextClusterEndpoint, like a created one.
+// takes a seeded SeedNextClusterEndpoint, like a created one. Every resource
+// carries Name=cluster, as when the environment is named after its cluster.
 func (f *Fake) SeedEKSEnvironment(region, cluster string) v1alpha1.EKSStatus {
+	return f.SeedEKSEnvironmentNamed(region, cluster, cluster)
+}
+
+// SeedEKSEnvironmentNamed is SeedEKSEnvironment for an environment called
+// envName whose cluster is called cluster: every resource carries
+// Name=envName, as when the CLI names the cluster after the instance ID.
+func (f *Fake) SeedEKSEnvironmentNamed(region, cluster, envName string) v1alpha1.EKSStatus {
 	s := f.Store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	std := internalaws.StandardTags(cluster)
+	std := internalaws.StandardTags(envName)
 	ec2Tags := make([]ec2types.Tag, 0, len(std))
 	tagMap := make(map[string]string, len(std))
 	for _, t := range std {

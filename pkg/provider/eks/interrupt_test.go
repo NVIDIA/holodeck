@@ -286,7 +286,7 @@ func TestCreateKilledAfterACreateCallLeavesACacheDeleteFinishes(t *testing.T) {
 
 // killAfterCreateClusterEKS is the fake EKS client with a killPoint at the
 // end of CreateCluster: the fake creates the cluster, then the process is
-// killed before the response reaches the provider, so the cluster's name is
+// killed before the response reaches the provider, so the cluster's ARN is
 // never written to the cache.
 type killAfterCreateClusterEKS struct {
 	*awsfake.FakeEKS
@@ -307,11 +307,11 @@ func (c killAfterCreateClusterEKS) CreateCluster(ctx context.Context, in *awseks
 
 // TestCreateKilledInCreateClusterDeleteFindsTheCluster (blind review of
 // #961, finding 2): a create killed after AWS made the cluster but before
-// CreateCluster returned leaves a cache that records the VPC and the roles
-// and no cluster. Delete from that cache, as the Action's post step runs it,
-// finds the cluster in the recorded VPC and leaves nothing.
-// Mutation: skip the discovery of clusters in the recorded VPC -> the
-// cluster is left -> RED.
+// CreateCluster returned leaves a cache that records the VPC, the roles and
+// the cluster's name, written before the call. Delete from that cache, as
+// the Action's post step runs it, deletes the cluster and leaves nothing.
+// Mutation: record the name only once CreateCluster returns -> the teardown
+// finds an unrecorded cluster in the VPC and deletes nothing -> RED.
 func TestCreateKilledInCreateClusterDeleteFindsTheCluster(t *testing.T) {
 	f := awsfake.New()
 	f.Store.StrictDependencies()
@@ -349,7 +349,8 @@ func TestCreateKilledInCreateClusterDeleteFindsTheCluster(t *testing.T) {
 	require.Contains(t, f.Store.Clusters, "test-eks")
 	snapshot := readCache(t, k.snapshot)
 	require.NotNil(t, snapshot.Status.EKS)
-	require.Empty(t, snapshot.Status.EKS.ClusterName)
+	require.Equal(t, "test-eks", snapshot.Status.EKS.ClusterName)
+	require.Empty(t, snapshot.Status.EKS.ClusterARN)
 	require.Equal(t, keyOrEmpty(t, f.Store.Vpcs), snapshot.Status.EKS.VpcID)
 	postStep, err := New(testLogger(), *renamedEnv(), k.snapshot, testOptions(f)...)
 	require.NoError(t, err)
