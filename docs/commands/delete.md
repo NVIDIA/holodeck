@@ -60,10 +60,17 @@ cache records (`AWS_REGION` does not change it):
    released;
 1. a leak check, one query per resource type.
 
-When the cache records a VPC but no cluster (a `create` whose `CreateCluster`
-call failed or was killed after AWS made the cluster), `delete` first tears
-down every cluster in that VPC with the same steps, found with
-`eks:ListClusters` and `eks:DescribeCluster`.
+Before the first delete, `delete` checks with read-only calls that the cache
+describes the environment exactly: the VPC, the cluster, the IAM roles and a
+detached internet gateway carry the environment's name in their `Name` tag,
+the roles are under `/holodeck/`, the recorded subnets, route table and
+internet gateway are in the recorded VPC, and the VPC and the cluster hold no
+subnet, route table, route table association, internet gateway, cluster or
+node group the cache does not record. Any disagreement deletes nothing and
+fails with `eks environment <name>: deleted nothing: <problems>`. `create`
+writes the cluster and node group names to the cache before it creates them,
+so a `create` that failed or was killed after AWS made one leaves a cache
+that names it.
 
 It needs AWS credentials that may delete these resources; Holodeck does not
 record the profile, so with SSO run it with the `AWS_PROFILE` you used for

@@ -65,3 +65,24 @@ func TestStandardTags(t *testing.T) {
 		})
 	}
 }
+
+// TestIAMTagValue: IAM accepts tag values matching
+// [\p{L}\p{Z}\p{N}_.:/=+\-@]*; every other rune becomes '_', and a value
+// that already matches is unchanged.
+// Mutation: keep the brackets -> the first two rows RED.
+func TestIAMTagValue(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{in: "gpu-test[a100]", want: "gpu-test_a100_"},
+		{in: "dependabot[bot]", want: "dependabot_bot_"},
+		{in: "a,b;c*d", want: "a_b_c_d"},
+		{in: "ci1-01234567-abcdefgh", want: "ci1-01234567-abcdefgh"},
+		{in: "us-west-2", want: "us-west-2"},
+		{in: "Ünïcode 9_.:/=+-@", want: "Ünïcode 9_.:/=+-@"},
+		{in: "", want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.in, func(t *testing.T) {
+			require.Equal(t, tc.want, internalaws.IAMTagValue(tc.in))
+		})
+	}
+}

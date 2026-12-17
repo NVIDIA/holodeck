@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -67,6 +69,124 @@ func TestDeleteUsesCachedNames(t *testing.T) {
 	require.Equal(t, terminatedStates, conditionStates(got.Status.Conditions))
 	require.Equal(t, &st, got.Status.EKS)
 	require.Equal(t, "ci1-aaaa", got.Name)
+}
+
+// TestDeleteChecksOwnershipByTheCachedName: an environment's resources carry
+// its name in their Name tag, and the CLI names the cluster after its
+// instance ID instead. Delete checks ownership against the environment name
+// the cache records, so it deletes the whole environment; a cache whose
+// environment name was changed deletes nothing and keeps its conditions.
+// Mutations: check against the cluster name or the provider's own name ->
+// the first row refused -> RED; skip the check -> the second row deletes ->
+// RED.
+func TestDeleteChecksOwnershipByTheCachedName(t *testing.T) {
+	tests := []struct {
+		name    string
+		edit    func(env *v1alpha1.Environment)
+		wantErr func(st v1alpha1.EKSStatus) string
+	}{
+		{name: "the cache as the create wrote it"},
+		{
+			name: "the cache names another environment",
+			edit: func(env *v1alpha1.Environment) { env.Name = "someone-else" },
+			wantErr: func(st v1alpha1.EKSStatus) string {
+				return "delete eks environment ci7-cluster: eks environment someone-else: deleted nothing: " +
+					`vpc ` + st.VpcID + ` is tagged Name="test-eks", not "someone-else"; ` +
+					`eks cluster ci7-cluster is tagged Name="test-eks", not "someone-else"; ` +
+					`iam role ci7-cluster-eks-cluster is tagged Name="test-eks", not "someone-else"; ` +
+					`iam role ci7-cluster-eks-node is tagged Name="test-eks", not "someone-else"`
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			p, cache := newTestProvider(t, testutil.ValidEKSEnvironment(), f, WithClusterName("ci7-cluster"))
+			require.NoError(t, p.Create())
+			env := readCache(t, cache)
+			require.Equal(t, "ci7-cluster", env.Status.EKS.ClusterName)
+			if tc.edit != nil {
+				tc.edit(env)
+				writeCache(t, env, cache)
+			}
+			before := f.Store.ResourceCounts()
+			calls := len(f.Store.CallLog())
+
+			post, err := New(testLogger(), *renamedEnv(), cache, testOptions(f)...)
+			require.NoError(t, err)
+			err = post.Delete()
+
+			if tc.wantErr == nil {
+				require.NoError(t, err)
+				require.True(t, f.Store.Empty(), "left after delete: %v", f.Store.ResourceCounts())
+				return
+			}
+			require.EqualError(t, err, tc.wantErr(*env.Status.EKS))
+			require.Equal(t, before, f.Store.ResourceCounts())
+			for _, m := range f.Store.CallLog()[calls:] {
+				require.Regexp(t, `^(Describe|List|Get)`, m)
+			}
+			require.Equal(t, availableStates, conditionStates(readCache(t, cache).Status.Conditions))
+		})
+	}
+}
+
+// TestTeardownOfANameIAMTagsRewrite: IAM tag values allow fewer characters
+// than EC2 and EKS ones, so create tags the roles of an environment named
+// "gpu-test[a100]" with Name="gpu-test_a100_". Delete, and the rollback of
+// a failed create, compare each role with the name as IAM stores it and
+// delete the whole environment.
+// Mutation: compare the role tag with the name unchanged -> deleted
+// nothing -> both rows RED.
+func TestTeardownOfANameIAMTagsRewrite(t *testing.T) {
+	tests := []struct {
+		name string
+		// run creates and tears down the environment of p, whose cache is
+		// cache, and returns the error of the create.
+		run     func(t *testing.T, f *awsfake.Fake, p *Provider, cache string) error
+		wantErr string
+	}{
+		{
+			name: "delete",
+			run: func(t *testing.T, f *awsfake.Fake, p *Provider, cache string) error {
+				require.NoError(t, p.Create())
+				require.Contains(t, f.Store.Roles["ci7-cluster-eks-node"].Tags,
+					iamtypes.Tag{Key: aws.String("Name"), Value: aws.String("gpu-test_a100_")})
+				post, err := New(testLogger(), *renamedEnv(), cache, testOptions(f)...)
+				require.NoError(t, err)
+				require.NoError(t, post.Delete())
+				return nil
+			},
+		},
+		{
+			name: "rollback",
+			run: func(t *testing.T, f *awsfake.Fake, p *Provider, _ string) error {
+				f.Store.FailNext("CreateNodegroup", errors.New("injected"))
+				return p.Create()
+			},
+			wantErr: "create eks environment ci7-cluster: create node groups: create node group cpu: injected",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			env := testutil.ValidEKSEnvironment()
+			env.Name = "gpu-test[a100]"
+			p, cache := newTestProvider(t, env, f, WithClusterName("ci7-cluster"))
+
+			err := tc.run(t, f, p, cache)
+
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr)
+			}
+			require.True(t, f.Store.Empty(), "left after the teardown: %v", f.Store.ResourceCounts())
+			require.Equal(t, terminatedStates, conditionStates(readCache(t, cache).Status.Conditions))
+		})
+	}
 }
 
 // TestDeleteRerunAfterPartialFailure: a delete that fails part way returns

@@ -127,8 +127,8 @@ func TestNodegroupIAMRetryStopsWhenASiblingFails(t *testing.T) {
 func TestTeardownStopsWaitingWhenTheContextEnds(t *testing.T) {
 	f := awsfake.New()
 	st := f.SeedEKSEnvironment("us-west-2", "ci1-aaaa")
-	// The VPC holds no cluster any more, so the VPC-only teardown below
-	// finds none to tear down and goes straight to the drain.
+	// The cluster is gone, so the teardown of the network below goes
+	// straight to the drain.
 	delete(f.Store.Nodegroups, "ci1-aaaa/ng")
 	delete(f.Store.Clusters, "ci1-aaaa")
 	f.Store.SeedDrainingENI(st.VpcID, 1000)
@@ -137,7 +137,10 @@ func TestTeardownStopsWaitingWhenTheContextEnds(t *testing.T) {
 	cancel()
 
 	start := time.Now()
-	err := p.teardown(ctx, &v1alpha1.EKSStatus{Region: "us-west-2", VpcID: st.VpcID})
+	err := p.teardown(ctx, &v1alpha1.EKSStatus{
+		Region: "us-west-2", VpcID: st.VpcID, SubnetIDs: st.SubnetIDs,
+		InternetGatewayID: st.InternetGatewayID, RouteTableID: st.RouteTableID,
+	}, "ci1-aaaa")
 	elapsed := time.Since(start)
 	require.EqualError(t, err, "teardown eks vpc "+st.VpcID+": wait for network interfaces: context canceled")
 	require.Less(t, elapsed, 5*time.Second)

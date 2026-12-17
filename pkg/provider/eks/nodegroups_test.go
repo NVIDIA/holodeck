@@ -140,6 +140,41 @@ func TestCreateNodegroupFailureStopsTheOtherWaits(t *testing.T) {
 	require.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
 }
 
+// lostNodegroupResponseEKS stands in for a CreateNodegroup that AWS
+// completed but whose response was lost: the fake creates the node group,
+// and the call then reports "connection reset".
+type lostNodegroupResponseEKS struct {
+	*awsfake.FakeEKS
+}
+
+func (c lostNodegroupResponseEKS) CreateNodegroup(ctx context.Context, in *awseks.CreateNodegroupInput,
+	optFns ...func(*awseks.Options)) (*awseks.CreateNodegroupOutput, error) {
+	if _, err := c.FakeEKS.CreateNodegroup(ctx, in, optFns...); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("connection reset")
+}
+
+// TestCreateNodegroupLostResponseIsRolledBack: the node group's name is in
+// the cache before CreateNodegroup is called, so the node group that call
+// made although it reported a failure is the environment's, and the
+// rollback deletes it with everything else.
+// Mutation: record the name only once CreateNodegroup returns -> the
+// teardown finds an unrecorded node group, deletes nothing and the rollback
+// fails -> RED.
+func TestCreateNodegroupLostResponseIsRolledBack(t *testing.T) {
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	p, cache := newTestProvider(t, testutil.ValidEKSEnvironment(), f, WithEKSClient(lostNodegroupResponseEKS{f.EKS}))
+
+	require.EqualError(t, p.Create(),
+		"create eks environment test-eks: create node groups: create node group cpu: connection reset")
+	require.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
+	env := readCache(t, cache)
+	require.Equal(t, []string{"cpu"}, env.Status.EKS.NodeGroups)
+	require.Equal(t, terminatedStates, conditionStates(env.Status.Conditions))
+}
+
 // TestNodegroupExplicitAMI: an explicit amiType is sent as is, and STANDARD
 // on an NVIDIA type gets no device plugin label. Mutation: ignore an explicit
 // amiType -> RED.
