@@ -94,6 +94,24 @@ func TestCreateRejectsBeforeCreatingAnything(t *testing.T) {
 	}
 }
 
+// TestCreateRequiresAnEnvironmentName: every resource is tagged with the
+// environment name, and the delete refuses an empty one, so create refuses
+// it before any call. The CLI names the cluster after the instance ID, so
+// the cluster name alone is never empty.
+// Mutation: drop the check -> Create makes the environment -> RED.
+func TestCreateRequiresAnEnvironmentName(t *testing.T) {
+	f := awsfake.New()
+	env := testutil.ValidEKSEnvironment()
+	env.Name = ""
+	p, _ := newTestProvider(t, env, f, WithClusterName("ci7-cluster"))
+
+	err := p.Create()
+
+	require.EqualError(t, err, "create eks environment ci7-cluster: the environment has no metadata.name")
+	require.Zero(t, f.Store.CallCount())
+	require.True(t, f.Store.Empty(), "created: %v", f.Store.ResourceCounts())
+}
+
 // TestCreateRollsBackAtEveryStep: a failure at any call of the create
 // returns the step's error and the rollback leaves nothing behind.
 // Mutations: skip node-group deletion in the rollback (pkg/cleanup) -> the
