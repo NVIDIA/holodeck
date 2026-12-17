@@ -16,7 +16,11 @@
 
 package aws
 
-import "os"
+import (
+	"os"
+	"strings"
+	"unicode"
+)
 
 // Tag is one service-neutral key/value tag. Each provider converts it to its
 // SDK's tag type (ec2 types.Tag, eks map[string]string, iam types.Tag).
@@ -49,4 +53,21 @@ func StandardTags(envName string) []Tag {
 		{Key: "GitHubJob", Value: os.Getenv("GITHUB_JOB")},
 		{Key: "GitHubRunAttempt", Value: os.Getenv("GITHUB_RUN_ATTEMPT")},
 	}
+}
+
+// IAMTagValue returns v with every rune outside IAM's tag value pattern,
+// [\p{L}\p{Z}\p{N}_.:/=+\-@]*, replaced by '_'. IAM refuses a whole
+// CreateRole over one such value, and the standard tags carry free text
+// from the GitHub context: the GITHUB_ACTOR of a GitHub App is
+// "<app>[bot]". EC2 and EKS tag values have no such pattern, so only role
+// tags go through it, and a check of a role tag compares it with the
+// expected value passed through IAMTagValue. A valid cluster name or region
+// is unchanged.
+func IAMTagValue(v string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.Is(unicode.Z, r) || unicode.IsNumber(r) || strings.ContainsRune("_.:/=+-@", r) {
+			return r
+		}
+		return '_'
+	}, v)
 }
