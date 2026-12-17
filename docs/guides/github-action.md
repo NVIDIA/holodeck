@@ -362,8 +362,11 @@ SDK finds no credentials.
 ### Kubeconfig output location
 
 When `kubernetes.install` is `true` in your config, or the provider is `eks`,
-the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent
-steps can reference it directly:
+the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`, mode
+`0600`, owned by the owner of the workspace. It writes the file under a new
+name and renames it into place, so a file or symbolic link already at that
+path is replaced, not written through. Subsequent steps can reference it
+directly:
 
 ```yaml
 - name: Run kubectl

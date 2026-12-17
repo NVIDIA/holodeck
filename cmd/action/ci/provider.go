@@ -20,15 +20,17 @@ import (
 	"fmt"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	"github.com/NVIDIA/holodeck/internal/checkpoint"
 	"github.com/NVIDIA/holodeck/pkg/provider"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 )
 
-// newProvider returns the provider of cfg with its cache in cacheFile. An
-// eks provider writes the kubeconfig to the workspace on create, and on
-// delete finds every resource by the names in the cache's status.eks.
-func (r *runner) newProvider(cfg *v1alpha1.Environment, cacheFile string) (provider.Provider, error) {
+// newProvider returns the provider of cfg with its cache in the checkpoint
+// cp. An eks provider writes the kubeconfig to cp on create, and on delete
+// finds every resource by the names in the cache's status.eks.
+func (r *runner) newProvider(cfg *v1alpha1.Environment, cp *checkpoint.Checkpoint) (provider.Provider, error) {
+	cacheFile := cp.Path(checkpoint.EnvironmentFile)
 	switch cfg.Spec.Provider {
 	case v1alpha1.ProviderAWS:
 		p, err := aws.New(r.log, *cfg, cacheFile, r.awsOpts...)
@@ -37,7 +39,7 @@ func (r *runner) newProvider(cfg *v1alpha1.Environment, cacheFile string) (provi
 		}
 		return p, nil
 	case v1alpha1.ProviderEKS:
-		opts := append([]eks.Option{eks.WithKubeconfigPath(r.kubeconfig())}, r.eksOpts...)
+		opts := append([]eks.Option{eks.WithKubeconfigPath(cp.Path(kubeconfigFile))}, r.eksOpts...)
 		p, err := eks.New(r.log, *cfg, cacheFile, opts...)
 		if err != nil {
 			return nil, err

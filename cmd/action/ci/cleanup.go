@@ -110,7 +110,7 @@ func (r *runner) deleteRecorded(cp *checkpoint.Checkpoint, current checkpoint.Bi
 		return r.finish(cp)
 	}
 
-	provider, err := r.newProvider(&env, cp.Path(checkpoint.EnvironmentFile))
+	provider, err := r.newProvider(&env, cp)
 	if err != nil {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}

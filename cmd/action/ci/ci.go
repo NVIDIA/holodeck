@@ -53,6 +53,11 @@ const holodeckSSHKey = "holodeck_ssh_key"
 // key in for the provisioner.
 const sshKeyFile = "ssh-key"
 
+// kubeconfigFile is the name of the kubeconfig in the checkpoint, where the
+// provider writes it, and in the workspace, where the main phase installs
+// it for later steps.
+const kubeconfigFile = "kubeconfig"
+
 // runner runs the Action in a workspace. The main phase records what it
 // creates in a checkpoint under stateBase, and the post phase deletes what
 // that checkpoint records; neither reads state back from the workspace,
@@ -73,23 +78,24 @@ type runner struct {
 	// AWS config of the environment's region.
 	sts internalaws.STSClient
 	// provision provisions the host of an aws environment with the SSH key
-	// in keyFile: provisionHost, unless a test replaces it.
-	provision func(cfg *v1alpha1.Environment, hostURL, keyFile string) error
-	// chown changes a file's owner and group: os.Chown, unless a test
-	// replaces it.
-	chown func(name string, uid, gid int) error
+	// in keyFile and writes its kubeconfig, if any, to the file kubeconfig:
+	// provisionHost, unless a test replaces it.
+	provision func(cfg *v1alpha1.Environment, hostURL, keyFile, kubeconfig string) error
+	// chown changes the owner and group of an open file: (*os.File).Chown,
+	// unless a test replaces it.
+	chown func(f *os.File, uid, gid int) error
 }
 
 // newRunner returns a runner on the GitHub Actions workspace that keeps its
 // checkpoints under HOME.
 func newRunner(log *logger.FunLogger) *runner {
-	r := &runner{log: log, workspace: workspace, stateBase: os.Getenv("HOME"), chown: os.Chown}
+	r := &runner{log: log, workspace: workspace, stateBase: os.Getenv("HOME"), chown: (*os.File).Chown}
 	r.provision = r.provisionHost
 	return r
 }
 
-// kubeconfig is where the Action writes the environment's kubeconfig.
-func (r *runner) kubeconfig() string { return filepath.Join(r.workspace, "kubeconfig") }
+// kubeconfig is where the Action installs the environment's kubeconfig.
+func (r *runner) kubeconfig() string { return filepath.Join(r.workspace, kubeconfigFile) }
 
 // Main runs the Action as program, the path the container started it by:
 // the post phase when its base name is PostProgram, otherwise the main

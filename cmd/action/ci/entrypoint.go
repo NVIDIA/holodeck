@@ -128,8 +128,10 @@ func (r *runner) create() error {
 
 // createRecorded creates cfg with the provider's cache in the checkpoint
 // cp, copies the record to the workspace for later steps, and finishes the
-// environment: for eks it hands the kubeconfig to the workspace owner, for
-// aws it stages key in cp and provisions the host.
+// environment: for aws it stages key in cp and provisions the host. The
+// provider for eks, and the provisioner for aws when cfg installs
+// Kubernetes, write the kubeconfig to cp, and createRecorded installs it in
+// the workspace.
 func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environment, key []byte) error {
 	var keyFile string
 	if cfg.Spec.Provider == v1alpha1.ProviderAWS {
@@ -139,7 +141,7 @@ func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environ
 		keyFile = cp.Path(sshKeyFile)
 	}
 
-	provider, err := r.newProvider(cfg, cp.Path(checkpoint.EnvironmentFile))
+	provider, err := r.newProvider(cfg, cp)
 	if err != nil {
 		return fmt.Errorf("failed to create provider: %w", err)
 	}
@@ -156,7 +158,7 @@ func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environ
 	// The nodes of an eks environment take no SSH, and Create wrote the
 	// kubeconfig, so there is nothing to provision.
 	if cfg.Spec.Provider == v1alpha1.ProviderEKS {
-		return r.giveKubeconfigToWorkspaceOwner()
+		return r.installKubeconfig(cp)
 	}
 
 	recorded, err := jyaml.Unmarshal[v1alpha1.Environment](data)
@@ -172,12 +174,20 @@ func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environ
 	}
 	cfg.Spec.PrivateKey = keyFile
 	cfg.Spec.Username = "ubuntu"
-	return r.provision(cfg, hostURL, keyFile)
+	if err := r.provision(cfg, hostURL, keyFile, cp.Path(kubeconfigFile)); err != nil {
+		return err
+	}
+	if !cfg.Spec.Kubernetes.Install {
+		return nil
+	}
+	return r.installKubeconfig(cp)
 }
 
 // provisionHost runs the provisioner on hostURL and, when cfg installs
-// Kubernetes, writes the kubeconfig to the workspace.
-func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile string) error {
+// Kubernetes, writes the kubeconfig to the file kubeconfig. That file is in
+// the checkpoint, which the Action's user owns, so ApplyRemoteAccess leaves
+// its owner alone.
+func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile, kubeconfig string) error {
 	p, err := provisioner.New(r.log, keyFile, cfg.Spec.Username, hostURL,
 		provisioner.WithSSHConfig(cfg.Spec.SSHConfig))
 	if err != nil {
@@ -191,11 +201,11 @@ func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile strin
 	}
 
 	if cfg.Spec.Kubernetes.Install {
-		err = utils.GetKubeConfig(r.log, cfg, hostURL, r.kubeconfig())
+		err = utils.GetKubeConfig(r.log, cfg, hostURL, kubeconfig)
 		if err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
 		}
-		if err := utils.ApplyRemoteAccess(cfg, hostURL, r.kubeconfig()); err != nil {
+		if err := utils.ApplyRemoteAccess(cfg, hostURL, kubeconfig); err != nil {
 			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}
@@ -343,14 +353,31 @@ func saveState(file, name, value string) error {
 	return f.Close()
 }
 
-// giveKubeconfigToWorkspaceOwner chowns the kubeconfig to the owner and
-// group of the workspace directory. The Action runs as root in its
-// container, so the kubeconfig the eks provider wrote, 0600, is root's,
-// and the steps after the Action, which run on the runner host as the
-// workspace's owner, could not read it. The file holds the endpoint, the
-// CA and an exec stanza that runs `aws eks get-token`, no credential.
-func (r *runner) giveKubeconfigToWorkspaceOwner() error {
-	info, err := os.Stat(r.workspace)
+// installKubeconfig installs the kubeconfig the checkpoint cp holds in the
+// workspace as <ws>/kubeconfig, a new regular file, mode 0600, owned by the
+// owner and group of the workspace directory. The Action runs as root in its
+// container, and the steps after it run on the runner host as the
+// workspace's owner, who could not read a file of root's. The file holds the
+// endpoint, the CA and, for eks, an exec stanza that runs `aws eks
+// get-token`, no credential.
+//
+// A workflow step may have left anything at <ws>/kubeconfig, a symbolic
+// link among them, so the file is written through os.Root under a new
+// random name, created exclusively, chowned and synced through its
+// descriptor, and renamed over kubeconfig: whatever was there is replaced,
+// never followed.
+func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
+	data, err := cp.ReadFile(kubeconfigFile)
+	if err != nil {
+		return fmt.Errorf("read kubeconfig: %w", err)
+	}
+	ws, err := os.OpenRoot(r.workspace)
+	if err != nil {
+		return fmt.Errorf("open workspace: %w", err)
+	}
+	defer ws.Close() //nolint:errcheck // closes the directory handle
+
+	info, err := ws.Stat(".")
 	if err != nil {
 		return fmt.Errorf("stat workspace: %w", err)
 	}
@@ -358,8 +385,44 @@ func (r *runner) giveKubeconfigToWorkspaceOwner() error {
 	if !ok {
 		return fmt.Errorf("workspace %s reports no owner", r.workspace)
 	}
-	if err := r.chown(r.kubeconfig(), int(st.Uid), int(st.Gid)); err != nil {
-		return fmt.Errorf("chown kubeconfig %s to the workspace owner %d:%d: %w", r.kubeconfig(), st.Uid, st.Gid, err)
+	uid, gid := int(st.Uid), int(st.Gid)
+
+	suffix, err := checkpoint.NewHandle()
+	if err != nil {
+		return err
+	}
+	tmp := "." + kubeconfigFile + "." + suffix
+	f, err := ws.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create kubeconfig in the workspace: %w", err)
+	}
+	if err := r.writeKubeconfig(f, data, uid, gid); err != nil {
+		_ = f.Close()
+		_ = ws.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = ws.Remove(tmp)
+		return fmt.Errorf("write kubeconfig %s: %w", r.kubeconfig(), err)
+	}
+	if err := ws.Rename(tmp, kubeconfigFile); err != nil {
+		_ = ws.Remove(tmp)
+		return fmt.Errorf("install kubeconfig %s: %w", r.kubeconfig(), err)
+	}
+	return nil
+}
+
+// writeKubeconfig writes data to f, the new kubeconfig, gives it to uid and
+// gid, and syncs it.
+func (r *runner) writeKubeconfig(f *os.File, data []byte, uid, gid int) error {
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("write kubeconfig %s: %w", r.kubeconfig(), err)
+	}
+	if err := r.chown(f, uid, gid); err != nil {
+		return fmt.Errorf("chown kubeconfig %s to the workspace owner %d:%d: %w", r.kubeconfig(), uid, gid, err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("write kubeconfig %s: %w", r.kubeconfig(), err)
 	}
 	return nil
 }
