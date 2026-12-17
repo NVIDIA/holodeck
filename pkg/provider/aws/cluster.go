@@ -25,7 +25,6 @@ import (
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
-	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -101,8 +100,14 @@ func (p *Provider) IsMultinode() bool {
 	return p.Spec.Cluster != nil
 }
 
-// CreateCluster creates a multinode cluster with the specified configuration
+// CreateCluster creates a multinode cluster with the specified configuration.
+// It refuses an environment without metadata.name before any request
+// (requireName), as Create does: it is exported and can be called on its
+// own.
 func (p *Provider) CreateCluster() error {
+	if err := p.requireName(); err != nil {
+		return err
+	}
 	if !p.IsMultinode() {
 		return fmt.Errorf("cluster spec not defined, use Create() for single-node")
 	}
@@ -223,7 +228,7 @@ func (p *Provider) isHAEnabled() bool {
 
 // getCallerIPRanges returns IP ranges for the caller's public IP (for SSH/API access)
 func (p *Provider) getCallerIPRanges() ([]types.IpRange, error) {
-	ip, err := utils.GetIPAddress()
+	ip, err := p.callerIP()
 	if err != nil {
 		return nil, fmt.Errorf("error getting IP address: %w", err)
 	}

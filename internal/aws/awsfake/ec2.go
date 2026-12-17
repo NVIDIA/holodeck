@@ -1089,6 +1089,12 @@ func (f *FakeEC2) CreateNatGateway(ctx context.Context, params *ec2.CreateNatGat
 		State:        state,
 		Tags:         tagsFromSpecs(params.TagSpecifications),
 	}
+	if sn, ok := f.store.Subnets[aws.ToString(params.SubnetId)]; ok {
+		nat.VpcId = sn.VpcId
+	}
+	if params.AllocationId != nil {
+		nat.NatGatewayAddresses = []ec2types.NatGatewayAddress{{AllocationId: params.AllocationId}}
+	}
 	f.store.NatGateways[id] = &nat
 	return &ec2.CreateNatGatewayOutput{NatGateway: &nat}, nil
 }
@@ -1114,8 +1120,19 @@ func (f *FakeEC2) DeleteNatGateway(ctx context.Context, params *ec2.DeleteNatGat
 		f.store.natDeleteScript = nil
 		return &ec2.DeleteNatGatewayOutput{NatGatewayId: aws.String(id)}, nil
 	}
-	delete(f.store.NatGateways, id)
+	f.store.removeNatGateway(id)
 	return &ec2.DeleteNatGatewayOutput{NatGatewayId: aws.String(id)}, nil
+}
+
+// removeNatGateway ends a NAT gateway delete: it removes the gateway, or
+// leaves it in state deleted under RetainDeletedNatGateways. Callers must
+// hold mu.
+func (s *Store) removeNatGateway(id string) {
+	if nat, ok := s.NatGateways[id]; ok && s.retainDeletedNATs {
+		nat.State = ec2types.NatGatewayStateDeleted
+		return
+	}
+	delete(s.NatGateways, id)
 }
 
 func (f *FakeEC2) DescribeNatGateways(ctx context.Context, params *ec2.DescribeNatGatewaysInput, optFns ...func(*ec2.Options)) (*ec2.DescribeNatGatewaysOutput, error) {
@@ -1143,7 +1160,8 @@ func (f *FakeEC2) DescribeNatGateways(ctx context.Context, params *ec2.DescribeN
 // advanceNatState reports a scripted gateway transition for this observation:
 // a create-time pending gateway reports pending until its count is exhausted
 // (then flips to its final state), and a delete-time deleting gateway reports
-// deleting until its count is exhausted (then is removed from the store).
+// deleting until its count is exhausted (then is removed from the store, or
+// kept in state deleted under RetainDeletedNatGateways).
 // Gateways without a script are returned unchanged. Callers must hold mu.
 func (f *FakeEC2) advanceNatState(id string, nat *ec2types.NatGateway) ec2types.NatGateway {
 	if rem, ok := f.store.natDeleting[id]; ok {
@@ -1151,7 +1169,7 @@ func (f *FakeEC2) advanceNatState(id string, nat *ec2types.NatGateway) ec2types.
 		deleting.State = ec2types.NatGatewayStateDeleting
 		rem--
 		if rem <= 0 {
-			delete(f.store.NatGateways, id)
+			f.store.removeNatGateway(id)
 			delete(f.store.natDeleting, id)
 		} else {
 			f.store.natDeleting[id] = rem

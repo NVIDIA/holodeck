@@ -896,6 +896,65 @@ func TestSeedNextNatGatewayDeleteState(t *testing.T) {
 	}
 }
 
+// TestRetainDeletedNatGateways covers the deleted state EC2 reports for a
+// NAT gateway after its delete: the gateway keeps its tags, VPC and
+// addresses, and no longer counts as a live resource.
+func TestRetainDeletedNatGateways(t *testing.T) {
+	for _, deletingPolls := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d deleting observations", deletingPolls), func(t *testing.T) {
+			f := New()
+			f.Store.RetainDeletedNatGateways()
+			nat, err := f.EC2.CreateNatGateway(ctx, &ec2.CreateNatGatewayInput{
+				SubnetId:     aws.String("subnet-1"),
+				AllocationId: aws.String("eipalloc-1"),
+				TagSpecifications: []ec2types.TagSpecification{{
+					ResourceType: ec2types.ResourceTypeNatgateway,
+					Tags:         []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("env-1")}},
+				}},
+			})
+			if err != nil {
+				t.Fatalf("CreateNatGateway: %v", err)
+			}
+			id := aws.ToString(nat.NatGateway.NatGatewayId)
+			if deletingPolls > 0 {
+				f.Store.SeedNextNatGatewayDeleteState(deletingPolls)
+			}
+			if _, err := f.EC2.DeleteNatGateway(ctx, &ec2.DeleteNatGatewayInput{NatGatewayId: aws.String(id)}); err != nil {
+				t.Fatalf("DeleteNatGateway: %v", err)
+			}
+			for range deletingPolls {
+				if _, err := f.EC2.DescribeNatGateways(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{id}}); err != nil {
+					t.Fatalf("DescribeNatGateways: %v", err)
+				}
+			}
+
+			out, err := f.EC2.DescribeNatGateways(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{id}})
+			if err != nil {
+				t.Fatalf("DescribeNatGateways: %v", err)
+			}
+			if len(out.NatGateways) != 1 {
+				t.Fatalf("describe after the delete = %+v, want the deleted gateway", out.NatGateways)
+			}
+			got := out.NatGateways[0]
+			if got.State != ec2types.NatGatewayStateDeleted {
+				t.Errorf("state = %q, want %q", got.State, ec2types.NatGatewayStateDeleted)
+			}
+			if len(got.NatGatewayAddresses) != 1 || aws.ToString(got.NatGatewayAddresses[0].AllocationId) != "eipalloc-1" {
+				t.Errorf("addresses = %+v, want allocation eipalloc-1", got.NatGatewayAddresses)
+			}
+			if len(got.Tags) != 1 || aws.ToString(got.Tags[0].Value) != "env-1" {
+				t.Errorf("tags = %+v, want Name=env-1", got.Tags)
+			}
+			if n := f.Store.ResourceCounts()["natgateways"]; n != 0 {
+				t.Errorf("natgateways count = %d, want 0", n)
+			}
+			if !f.Store.Empty() {
+				t.Errorf("Empty() = false, want true: counts %v", f.Store.ResourceCounts())
+			}
+		})
+	}
+}
+
 // TestSeedDrainingENI covers the transition waitForENIsDrained re-polls on: a
 // seeded interface reports in-use (blocking) for the seeded observations, then
 // drains (removed).

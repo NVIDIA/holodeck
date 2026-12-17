@@ -19,6 +19,9 @@ package aws
 import (
 	"errors"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -638,6 +641,41 @@ func TestCreate_RejectsUnsupportedInstanceType(t *testing.T) {
 	// Verify no VPC was created (fail-fast, no leaked resources)
 	if f.Store.CallsTo("CreateVpc") != 0 {
 		t.Error("VPC was created despite unsupported instance type — resources leaked")
+	}
+}
+
+// TestCreate_RequiresEnvironmentName covers an environment without a name:
+// every resource Create makes would carry an empty Name tag, which no later
+// delete can tell apart from an untagged resource. Create, and
+// CreateCluster, which is exported and can be called on its own, must
+// refuse it before any request and before they write the cache file.
+func TestCreate_RequiresEnvironmentName(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		env    v1alpha1.Environment
+		create func(*Provider) error
+	}{
+		{"single node", singleNodeEnv(""), (*Provider).Create},
+		{"HA cluster", haClusterEnv(""), (*Provider).Create},
+		{"HA cluster through CreateCluster", haClusterEnv(""), (*Provider).CreateCluster},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+
+			err := tc.create(newDeleteTestProvider(t, f, tc.env, cacheFile))
+
+			want := "create aws environment: the environment has no metadata.name"
+			if err == nil || err.Error() != want {
+				t.Errorf("create error = %v, want %q", err, want)
+			}
+			if n := f.Store.CallCount(); n != 0 {
+				t.Errorf("create made %d requests, want none", n)
+			}
+			if _, err := os.Stat(cacheFile); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("cache file stat error = %v, want it absent", err)
+			}
+		})
 	}
 }
 
