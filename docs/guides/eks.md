@@ -355,7 +355,8 @@ name:
 1. a leak check, one query per resource type.
 
 Before the first delete, `delete` and the rollback of a failed `create` check
-with read-only calls that the cache describes the environment exactly. The
+with read-only calls that the cache describes the environment exactly, so
+`create` refuses an environment without `metadata.name` before any call. The
 VPC, the cluster, the IAM roles and a detached internet gateway must carry
 the environment's name in their `Name` tag, and the roles must be under
 `/holodeck/`. The recorded subnets, route table and internet gateway must be
