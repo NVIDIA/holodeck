@@ -213,6 +213,34 @@ func TestMarkDeletedAndRemove(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
+// TestMarkKubeconfigInstalled: a checkpoint records whether its invocation
+// installed a kubeconfig in the workspace, and the record keeps it through
+// Open and MarkDeleted.
+// Mutation: leave the field out of the record -> Open reports false -> RED.
+func TestMarkKubeconfigInstalled(t *testing.T) {
+	s, _ := newStore(t)
+	c, err := s.Create(binding())
+	require.NoError(t, err)
+	defer c.Close() //nolint:errcheck // closes the directory handle
+	require.False(t, c.KubeconfigInstalled())
+
+	require.NoError(t, c.MarkKubeconfigInstalled())
+	require.True(t, c.KubeconfigInstalled())
+	o, err := s.Open(handle)
+	require.NoError(t, err)
+	require.True(t, o.KubeconfigInstalled())
+	require.False(t, o.Deleted())
+	require.Equal(t, binding(), o.Binding())
+
+	require.NoError(t, o.MarkDeleted())
+	require.NoError(t, o.Close())
+	o, err = s.Open(handle)
+	require.NoError(t, err)
+	require.True(t, o.KubeconfigInstalled())
+	require.True(t, o.Deleted())
+	require.NoError(t, o.Close())
+}
+
 func TestWriteFileAndCheckFile(t *testing.T) {
 	s, base := newStore(t)
 	c, err := s.Create(binding())

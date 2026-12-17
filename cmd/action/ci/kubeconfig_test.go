@@ -18,8 +18,10 @@ package ci
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -202,5 +204,75 @@ func TestActionKubeconfigStaysInWorkspace(t *testing.T) {
 				require.NoFileExists(t, a.kubeconfig())
 			})
 		}
+	}
+}
+
+// TestActionRemovesOnlyItsOwnKubeconfig: several Holodeck steps can run in
+// one job, and <ws>/kubeconfig may be another step's. Main removes it only
+// in a phase whose checkpoint records that this invocation installed it: a
+// create that fails before any cloud write, an aws rollback of an
+// environment without Kubernetes, and the post phase of such an environment
+// leave it as it was.
+// Mutation: remove <ws>/kubeconfig in every finish -> every row RED.
+func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
+	const other = "the kubeconfig of another step\n"
+	tests := []struct {
+		name string
+		env  func() *v1alpha1.Environment
+		// run runs the phases of the invocation and returns the error of
+		// the main phase.
+		run func(t *testing.T, a *actionRun) error
+		// wantErr is the error the main phase fails with, empty for none.
+		wantErr string
+	}{
+		{
+			name: "a create that fails before any cloud write",
+			env:  testutil.ValidEKSEnvironment,
+			run: func(t *testing.T, a *actionRun) error {
+				a.r.eksOpts = append(a.r.eksOpts, eksprovider.WithClusterName(strings.Repeat("a", 60)))
+				return a.create()
+			},
+			wantErr: `failed to create provider: eks provider: IAM role name "` + strings.Repeat("a", 60) +
+				`-eks-cluster" is 72 characters; the limit is 64`,
+		},
+		{
+			name: "the rollback of an aws environment without Kubernetes",
+			env:  testutil.ValidAWSEnvironment,
+			run: func(t *testing.T, a *actionRun) error {
+				a.r.provision = func(*v1alpha1.Environment, string, string, string) error {
+					return errors.New("injected: ssh handshake failed")
+				}
+				return a.create()
+			},
+			wantErr: "injected: ssh handshake failed",
+		},
+		{
+			name: "the post phase of an aws environment without Kubernetes",
+			env:  testutil.ValidAWSEnvironment,
+			run: func(t *testing.T, a *actionRun) error {
+				err := a.create()
+				require.NoError(t, a.post())
+				return err
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newActionRun(t, tc.env())
+			t.Setenv("INPUT_AWS_SSH_KEY", "synthetic-private-key")
+			require.NoError(t, os.WriteFile(a.kubeconfig(), []byte(other), 0o600))
+
+			err := tc.run(t, a)
+
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr)
+			}
+			require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+			data, err := os.ReadFile(a.kubeconfig())
+			require.NoError(t, err)
+			require.Equal(t, other, string(data))
+		})
 	}
 }
