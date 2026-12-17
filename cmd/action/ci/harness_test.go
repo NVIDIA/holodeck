@@ -78,8 +78,21 @@ type actionRun struct {
 
 // provisionCall is one call of the runner's provision.
 type provisionCall struct {
-	hostURL, keyFile, username, privateKey string
+	hostURL, keyFile, kubeconfig, username, privateKey string
 }
+
+// provisionedServer is the API server in the kubeconfig the runner's
+// provision writes for an aws environment that installs Kubernetes.
+const provisionedServer = "https://provisioned.fake.local:6443"
+
+// provisionedKubeconfig is the kubeconfig the runner's provision writes.
+const provisionedKubeconfig = `apiVersion: v1
+kind: Config
+clusters:
+- name: kubernetes
+  cluster:
+    server: ` + provisionedServer + `
+`
 
 func (a *actionRun) kubeconfig() string { return filepath.Join(a.ws, "kubeconfig") }
 
@@ -96,7 +109,9 @@ func (a *actionRun) workspaceCache() string { return filepath.Join(a.ws, ".cache
 // HOME and whose providers, cleaners and STS act on the fake clients of a new
 // awsfake.Fake, with no-op sleeps, 1ms waiter delays, a fixed caller IP and
 // a fixed EKS token, so nothing loads an AWS config. The runner's provision
-// records its arguments and succeeds. The runner's logger fails the test on
+// records its arguments and, for an environment that installs Kubernetes,
+// writes provisionedKubeconfig to the kubeconfig path it gets, as
+// GetKubeConfig does; then it succeeds. The runner's logger fails the test on
 // log.Exit instead of exiting the test process.
 func newActionRun(t *testing.T, env *v1alpha1.Environment) *actionRun {
 	t.Helper()
@@ -136,11 +151,15 @@ func newActionRun(t *testing.T, env *v1alpha1.Environment) *actionRun {
 	r.workspace = ws
 	r.stateBase = home
 	useFake(r, f)
-	r.provision = func(cfg *v1alpha1.Environment, hostURL, keyFile string) error {
+	r.provision = func(cfg *v1alpha1.Environment, hostURL, keyFile, kubeconfig string) error {
 		a.provisioned = append(a.provisioned, provisionCall{
-			hostURL: hostURL, keyFile: keyFile, username: cfg.Spec.Username, privateKey: cfg.Spec.PrivateKey,
+			hostURL: hostURL, keyFile: keyFile, kubeconfig: kubeconfig,
+			username: cfg.Spec.Username, privateKey: cfg.Spec.PrivateKey,
 		})
-		return nil
+		if !cfg.Spec.Kubernetes.Install {
+			return nil
+		}
+		return os.WriteFile(kubeconfig, []byte(provisionedKubeconfig), 0o600)
 	}
 	a.r = r
 	return a

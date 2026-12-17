@@ -25,7 +25,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -577,7 +576,6 @@ func TestActionRetryAfterDeniedDelete(t *testing.T) {
 
 // chownCall is one call of the runner's chown.
 type chownCall struct {
-	name     string
 	uid, gid int
 }
 
@@ -590,36 +588,17 @@ type chownCall struct {
 // uid and gid -> the first row RED (the workspace gets another group of the
 // user's when it has one); ignore the chown error -> the second row RED.
 func TestActionGivesEKSKubeconfigToWorkspaceOwner(t *testing.T) {
-	// workspaceOwner gives ws a group other than the process's when the
-	// user has one, and returns the owner and group of ws.
-	workspaceOwner := func(t *testing.T, ws string) (int, int) {
-		t.Helper()
-		groups, err := os.Getgroups()
-		require.NoError(t, err)
-		for _, g := range groups {
-			if g != os.Getegid() {
-				require.NoError(t, os.Chown(ws, -1, g))
-				break
-			}
-		}
-		info, err := os.Stat(ws)
-		require.NoError(t, err)
-		st, ok := info.Sys().(*syscall.Stat_t)
-		require.True(t, ok)
-		return int(st.Uid), int(st.Gid)
-	}
-
 	t.Run("the kubeconfig goes to the workspace's owner", func(t *testing.T) {
 		a := newActionRun(t, testutil.ValidEKSEnvironment())
-		uid, gid := workspaceOwner(t, a.ws)
+		uid, gid := useWorkspaceGroup(t, a.ws)
 		var calls []chownCall
-		a.r.chown = func(name string, uid, gid int) error {
-			calls = append(calls, chownCall{name, uid, gid})
+		a.r.chown = func(f *os.File, uid, gid int) error {
+			calls = append(calls, chownCall{uid, gid})
 			return nil
 		}
 
 		require.NoError(t, a.create())
-		require.Equal(t, []chownCall{{a.kubeconfig(), uid, gid}}, calls)
+		require.Equal(t, []chownCall{{uid, gid}}, calls)
 		info, err := os.Stat(a.kubeconfig())
 		require.NoError(t, err)
 		require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
@@ -627,8 +606,8 @@ func TestActionGivesEKSKubeconfigToWorkspaceOwner(t *testing.T) {
 
 	t.Run("a failed chown fails the main phase, which deletes the environment", func(t *testing.T) {
 		a := newActionRun(t, testutil.ValidEKSEnvironment())
-		uid, gid := workspaceOwner(t, a.ws)
-		a.r.chown = func(string, int, int) error { return errors.New("injected: operation not permitted") }
+		uid, gid := useWorkspaceGroup(t, a.ws)
+		a.r.chown = func(*os.File, int, int) error { return errors.New("injected: operation not permitted") }
 
 		require.EqualError(t, a.create(), fmt.Sprintf("chown kubeconfig %s to the workspace owner %d:%d: "+
 			"injected: operation not permitted", a.kubeconfig(), uid, gid))

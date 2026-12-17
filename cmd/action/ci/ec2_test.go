@@ -118,7 +118,8 @@ func TestActionEC2CreateAndPost(t *testing.T) {
 	props := properties(env)
 	keyFile := filepath.Join(a.checkpointDir(), sshKeyFileName)
 	require.Equal(t, []provisionCall{{
-		hostURL: props[awsprovider.PublicDnsName], keyFile: keyFile, username: "ubuntu", privateKey: keyFile,
+		hostURL: props[awsprovider.PublicDnsName], keyFile: keyFile,
+		kubeconfig: filepath.Join(a.checkpointDir(), "kubeconfig"), username: "ubuntu", privateKey: keyFile,
 	}}, a.provisioned)
 	key, err := os.ReadFile(keyFile) //nolint:gosec // G304: a path under t.TempDir()
 	require.NoError(t, err)
@@ -152,7 +153,7 @@ func TestActionEC2CreateAndPost(t *testing.T) {
 func TestActionEC2RollbackWhenProvisioningFails(t *testing.T) {
 	a := newEC2Run(t)
 	var props map[string]string
-	a.r.provision = func(*v1alpha1.Environment, string, string) error {
+	a.r.provision = func(*v1alpha1.Environment, string, string, string) error {
 		props = properties(a.recorded())
 		return errors.New("injected: ssh handshake failed")
 	}

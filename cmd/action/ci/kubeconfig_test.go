@@ -1,0 +1,206 @@
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package ci
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/stretchr/testify/require"
+
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
+	"github.com/NVIDIA/holodeck/internal/checkpoint"
+	awsprovider "github.com/NVIDIA/holodeck/pkg/provider/aws"
+	eksprovider "github.com/NVIDIA/holodeck/pkg/provider/eks"
+	"github.com/NVIDIA/holodeck/pkg/testutil"
+)
+
+// beforeCreateVpc is the fake's EC2 client with a CreateVpc that first
+// runs before, once: both providers create the VPC after the main phase
+// made its checkpoint and before they write a kubeconfig.
+type beforeCreateVpc struct {
+	internalaws.EC2Client
+	before func()
+}
+
+func (c *beforeCreateVpc) CreateVpc(ctx context.Context, in *ec2.CreateVpcInput,
+	opts ...func(*ec2.Options)) (*ec2.CreateVpcOutput, error) {
+	if c.before != nil {
+		c.before()
+		c.before = nil
+	}
+	return c.EC2Client.CreateVpc(ctx, in, opts...)
+}
+
+// onCreateVpc makes a's providers run before once, at their first
+// CreateVpc.
+func (a *actionRun) onCreateVpc(before func()) {
+	hook := &beforeCreateVpc{EC2Client: a.f.EC2, before: before}
+	a.r.eksOpts = append(a.r.eksOpts, eksprovider.WithEC2Client(hook))
+	a.r.awsOpts = append(a.r.awsOpts, awsprovider.WithEC2Client(hook))
+}
+
+// openCheckpointDir returns the path the process reaches the open
+// directory of the one checkpoint under a's HOME by, /proc/self/fd/<fd>, as
+// a writer of the workspace can name it without knowing the handle; on a
+// system without /proc it returns the directory's own path.
+func openCheckpointDir(t *testing.T, a *actionRun) string {
+	t.Helper()
+	dirs, err := filepath.Glob(filepath.Join(a.home, checkpoint.StoreDir, "*"))
+	require.NoError(t, err)
+	require.Len(t, dirs, 1, "checkpoint directories")
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return dirs[0]
+	}
+	for _, fd := range fds {
+		path := filepath.Join("/proc/self/fd", fd.Name())
+		if target, err := os.Readlink(path); err == nil && target == dirs[0] {
+			return path
+		}
+	}
+	t.Fatalf("no open file descriptor on %s", dirs[0])
+	return ""
+}
+
+// useWorkspaceGroup gives ws a group of the user's other than the
+// process's when there is one, and returns the owner and group of ws.
+func useWorkspaceGroup(t *testing.T, ws string) (int, int) {
+	t.Helper()
+	groups, err := os.Getgroups()
+	require.NoError(t, err)
+	for _, g := range groups {
+		if g != os.Getegid() {
+			require.NoError(t, os.Chown(ws, -1, g))
+			break
+		}
+	}
+	info, err := os.Stat(ws)
+	require.NoError(t, err)
+	st, ok := info.Sys().(*syscall.Stat_t)
+	require.True(t, ok)
+	return int(st.Uid), int(st.Gid)
+}
+
+// TestActionKubeconfigStaysInWorkspace: Main runs the main phase as root and
+// holds its checkpoint open while the provider writes the kubeconfig, so a
+// symbolic link a workflow step left at <ws>/kubeconfig must not lead that
+// write anywhere. The kubeconfig is written to a private file and installed
+// as a new regular file in the workspace, mode 0600, owned by the
+// workspace's owner and group, in place of the link: the checkpoint record,
+// a file outside the workspace and a directory a linked parent leads to keep
+// their content, and the post phase deletes the environment.
+// Mutations: write the kubeconfig at <ws>/kubeconfig by path -> every row
+// RED; chown the file by path -> the owner rows RED; skip the chown -> the
+// owner check RED when the user has a second group.
+func TestActionKubeconfigStaysInWorkspace(t *testing.T) {
+	providers := []struct {
+		name   string
+		env    func() *v1alpha1.Environment
+		server string
+	}{
+		{name: "eks", env: testutil.ValidEKSEnvironment, server: actionEndpoint},
+		{name: "aws", env: testutil.ValidEnvironmentWithKubernetes, server: provisionedServer},
+	}
+	links := []struct {
+		name string
+		// plant makes <ws>/kubeconfig a symbolic link once the checkpoint
+		// exists, and returns a check that what the link leads to is
+		// unchanged.
+		plant func(t *testing.T, a *actionRun) func(t *testing.T)
+	}{
+		{
+			name: "a link to the open checkpoint's record",
+			plant: func(t *testing.T, a *actionRun) func(t *testing.T) {
+				require.NoError(t, os.Symlink(filepath.Join(openCheckpointDir(t, a), checkpoint.RecordFile), a.kubeconfig()))
+				return func(t *testing.T) {
+					cp, err := checkpoint.NewStore(a.home).Open(a.handle())
+					require.NoError(t, err)
+					defer cp.Close() //nolint:errcheck // read-only
+					require.False(t, cp.Deleted())
+					require.Equal(t, checkpoint.Binding{
+						Repository: testRepository, RunID: testRunID, RunAttempt: "1", Job: testJob,
+						Invocation: a.handle(), Provider: string(a.recorded().Spec.Provider),
+						Name: a.recorded().Name, Account: testAccount, Region: cp.Binding().Region,
+					}, cp.Binding())
+					require.NotEmpty(t, cp.Binding().Region)
+				}
+			},
+		},
+		{
+			name: "a link to a file outside the workspace",
+			plant: func(t *testing.T, a *actionRun) func(t *testing.T) {
+				outside := filepath.Join(t.TempDir(), "credentials")
+				require.NoError(t, os.WriteFile(outside, []byte("outside the workspace\n"), 0o600))
+				require.NoError(t, os.Symlink(outside, a.kubeconfig()))
+				return func(t *testing.T) {
+					data, err := os.ReadFile(outside) //nolint:gosec // G304: a path under t.TempDir()
+					require.NoError(t, err)
+					require.Equal(t, "outside the workspace\n", string(data))
+				}
+			},
+		},
+		{
+			name: "a link through a linked parent directory",
+			plant: func(t *testing.T, a *actionRun) func(t *testing.T) {
+				outside := t.TempDir()
+				require.NoError(t, os.Symlink(outside, filepath.Join(a.ws, "linked")))
+				require.NoError(t, os.Symlink(filepath.Join("linked", "kubeconfig"), a.kubeconfig()))
+				return func(t *testing.T) {
+					entries, err := os.ReadDir(outside)
+					require.NoError(t, err)
+					require.Empty(t, entries)
+				}
+			},
+		},
+	}
+	for _, p := range providers {
+		for _, l := range links {
+			t.Run(p.name+"/"+l.name, func(t *testing.T) {
+				a := newActionRun(t, p.env())
+				if p.name == "aws" {
+					t.Setenv("INPUT_AWS_SSH_KEY", "synthetic-private-key")
+				}
+				uid, gid := useWorkspaceGroup(t, a.ws)
+				var unchanged func(t *testing.T)
+				a.onCreateVpc(func() { unchanged = l.plant(t, a) })
+
+				require.NoError(t, a.create())
+
+				require.NotNil(t, unchanged, "the link was never planted")
+				unchanged(t)
+				info, err := os.Lstat(a.kubeconfig())
+				require.NoError(t, err)
+				require.True(t, info.Mode().IsRegular(), "kubeconfig mode %v", info.Mode())
+				require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+				st, ok := info.Sys().(*syscall.Stat_t)
+				require.True(t, ok)
+				require.Equal(t, [2]int{uid, gid}, [2]int{int(st.Uid), int(st.Gid)})
+				require.Equal(t, p.server, kubeconfigServer(t, a.kubeconfig()))
+
+				require.NoError(t, a.post())
+				require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+				require.NoFileExists(t, a.kubeconfig())
+			})
+		}
+	}
+}
