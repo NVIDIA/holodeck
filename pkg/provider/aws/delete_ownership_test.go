@@ -1106,6 +1106,57 @@ func TestDelete_NATGatewayAndElasticIP(t *testing.T) {
 		}
 	})
 
+	t.Run("retry releases the Elastic IP of the deleted NAT Gateway", func(t *testing.T) {
+		e := setup(t)
+		e.f.Store.RetainDeletedNatGateways()
+		eip := e.props[EIPAllocationID]
+		e.f.Store.FailNext("ReleaseAddress", errors.New("Throttling: Rate exceeded"))
+
+		err := newDeleteTestProvider(t, e.f, e.own, e.ownCache).Delete()
+		want := "error destroying AWS resources: failed to delete VPC resources: error releasing Elastic IP " +
+			eip + ": Throttling: Rate exceeded"
+		if err == nil || err.Error() != want {
+			t.Fatalf("first Delete error = %v, want %q", err, want)
+		}
+		if state := e.f.Store.NatGateways[e.props[NatGatewayID]].State; state != types.NatGatewayStateDeleted {
+			t.Fatalf("NAT Gateway state after the first Delete = %q, want %q", state, types.NatGatewayStateDeleted)
+		}
+
+		mark := e.f.Store.CallCount()
+		if err := newDeleteTestProvider(t, e.f, e.own, e.ownCache).Delete(); err != nil {
+			t.Fatalf("retried Delete: %v", err)
+		}
+		reqs := singleNodeDeleteRequests(e.props)
+		// The instance and the security group went in the first Delete.
+		assertRequests(t, requestsSince(e.f, mark), slices.Concat([]string{"ReleaseAddress " + eip}, reqs[2:]))
+		if _, ok := e.f.Store.Addresses[eip]; ok {
+			t.Errorf("Elastic IP %s of the deleted NAT Gateway was not released", eip)
+		}
+	})
+
+	t.Run("Elastic IP of another environment's deleted NAT Gateway is not released", func(t *testing.T) {
+		e := setup(t)
+		e.f.Store.RetainDeletedNatGateways()
+		foreignNAT := &AWS{PublicSubnetid: cacheProps(t, e.foreignCache)[SubnetID]}
+		if err := newDeleteTestProvider(t, e.f, e.foreign, e.foreignCache).createNATGateway(foreignNAT); err != nil {
+			t.Fatalf("createNATGateway: %v", err)
+		}
+		if _, err := e.f.EC2.DeleteNatGateway(context.Background(), &ec2.DeleteNatGatewayInput{NatGatewayId: aws.String(foreignNAT.NatGatewayid)}); err != nil {
+			t.Fatalf("DeleteNatGateway: %v", err)
+		}
+		setCacheProp(t, e.ownCache, NatGatewayID, foreignNAT.NatGatewayid)
+		setCacheProp(t, e.ownCache, EIPAllocationID, foreignNAT.EIPAllocationid)
+
+		mark := e.f.Store.CallCount()
+		if err := newDeleteTestProvider(t, e.f, e.own, e.ownCache).Delete(); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+		assertRequests(t, requestsSince(e.f, mark), singleNodeDeleteRequests(e.props))
+		if _, ok := e.f.Store.Addresses[foreignNAT.EIPAllocationid]; !ok {
+			t.Errorf("Elastic IP %s of another environment's NAT Gateway was released", foreignNAT.EIPAllocationid)
+		}
+	})
+
 	t.Run("NAT Gateway of another environment stops the delete", func(t *testing.T) {
 		e := setup(t)
 		foreignNAT := &AWS{PublicSubnetid: cacheProps(t, e.foreignCache)[SubnetID]}
