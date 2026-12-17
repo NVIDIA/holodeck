@@ -31,6 +31,7 @@ import (
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/checkpoint"
+	"github.com/NVIDIA/holodeck/internal/logger"
 	awsprovider "github.com/NVIDIA/holodeck/pkg/provider/aws"
 	eksprovider "github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/testutil"
@@ -133,8 +134,10 @@ func pathOwner(t *testing.T, path string) (int, int) {
 // a file outside the workspace and a directory a linked parent leads to keep
 // their content, and the post phase deletes the environment.
 // Mutations: write the kubeconfig at <ws>/kubeconfig by path -> every row
-// RED; chown the file by path -> the owner rows RED; skip the chown -> the
-// owner check RED when the user has a second group.
+// RED; skip the chown -> the owner check RED when chown accepts a second
+// group of the user's. A chown by path reaches the same file here, as
+// nothing replaces it in between: TestRunnerChownsTheOpenFileNotItsName
+// covers that.
 func TestActionKubeconfigStaysInWorkspace(t *testing.T) {
 	providers := []struct {
 		name   string
@@ -226,6 +229,43 @@ func TestActionKubeconfigStaysInWorkspace(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestRunnerChownsTheOpenFileNotItsName: the runner gives the new
+// kubeconfig to the workspace's owner through its descriptor. A writer of
+// the workspace can list the file's random name and put a link there
+// between the create and the chown; a chown by that name would follow the
+// link and give away the file it leads to.
+// Mutation: chown by f.Name() in newRunner -> the file the link leads to
+// takes the group and the opened file keeps its own -> RED.
+func TestRunnerChownsTheOpenFileNotItsName(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "probe")
+	require.NoError(t, os.WriteFile(probe, nil, 0o600))
+	gid, ok := otherGroup(t, probe)
+	if !ok {
+		t.Skip("chown accepts no group of the user's other than the process's")
+	}
+	outside := filepath.Join(t.TempDir(), "credentials")
+	require.NoError(t, os.WriteFile(outside, []byte("outside the workspace\n"), 0o600))
+	_, outsideGid := pathOwner(t, outside)
+	require.NotEqual(t, gid, outsideGid)
+	ws := t.TempDir()
+	root, err := os.OpenRoot(ws)
+	require.NoError(t, err)
+	defer root.Close() //nolint:errcheck // closes the directory handle
+	const tmp = ".kubeconfig.0123456789abcdef"
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	require.NoError(t, err)
+	defer f.Close() //nolint:errcheck // the test only chowns it
+	require.NoError(t, root.Rename(tmp, "opened"))
+	require.NoError(t, os.Symlink(outside, filepath.Join(ws, tmp)))
+
+	require.NoError(t, newRunner(logger.NewLogger()).chown(f, -1, gid))
+
+	_, got := pathOwner(t, outside)
+	require.Equal(t, outsideGid, got, "group of the file the link leads to")
+	_, got = pathOwner(t, filepath.Join(ws, "opened"))
+	require.Equal(t, gid, got, "group of the opened file")
 }
 
 // TestActionRemovesOnlyItsOwnKubeconfig: several Holodeck steps can run in
