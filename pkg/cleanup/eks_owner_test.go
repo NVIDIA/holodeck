@@ -18,6 +18,7 @@ package cleanup_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/stretchr/testify/require"
 
@@ -77,11 +79,24 @@ func refused(owner string, problems ...string) string {
 // unrecorded node group check -> the node group row deletes the cluster's
 // node groups -> RED; treat an association to an unrecorded subnet as the
 // table's own -> RED; drop the VPC check of the cluster -> the cluster row
-// tears down the other environment's cluster -> RED.
+// tears down the other environment's cluster -> RED; accept a recorded role
+// by its Name tag alone -> the rows whose names IAM stores the same delete
+// the other environment's role -> RED; skip the role name check or the
+// role's cluster tag check -> its own row RED; skip the binding when the
+// status records no cluster -> the rows without a cluster RED; bind a node
+// role recorded without the cluster role to the cluster its name derives
+// from -> the row with one role of another environment RED.
+// Accepted and not asserted: a status that records no cluster and names
+// another environment's cluster role, or its whole role pair, passes the
+// role check when the two environment names give one Name tag; only a
+// value the status records before the roles could tell them apart.
 func TestTeardownEKSDeletesNothingItDoesNotOwn(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
+		// owner and otherOwner, when set, name the environment under test
+		// and the second one; by default each is named after its cluster.
+		owner, otherOwner string
 		// setup edits the fake or the status s, and returns the problems
 		// the teardown must report.
 		setup func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string
@@ -170,6 +185,8 @@ func TestTeardownEKSDeletesNothingItDoesNotOwn(t *testing.T) {
 				return []string{
 					fmt.Sprintf("eks cluster ci1-abc in vpc %s is not recorded", s.VpcID),
 					fmt.Sprintf("eks cluster ci2-other is in vpc %s, not %s", other.VpcID, s.VpcID),
+					"iam role ci1-abc-eks-cluster is not ci2-other-eks-cluster, the cluster role of eks cluster ci2-other",
+					"iam role ci1-abc-eks-node is not ci2-other-eks-node, the node role of eks cluster ci2-other",
 				}
 			},
 		},
@@ -258,6 +275,114 @@ func TestTeardownEKSDeletesNothingItDoesNotOwn(t *testing.T) {
 			},
 		},
 		{
+			// IAM tag values allow fewer characters than names, so both
+			// environments' roles carry Name="gpu-test_a100_".
+			name:  "the status names the role of an environment whose name IAM stores the same",
+			owner: "gpu-test[a100]", otherOwner: "gpu-test(a100)",
+			setup: func(t *testing.T, _ *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
+				s.NodeRoleName = other.NodeRoleName
+				return []string{"iam role ci2-other-eks-node is not ci1-abc-eks-node, the node role of eks cluster ci1-abc"}
+			},
+		},
+		{
+			name:  "two environments of one name, each status naming the other's role",
+			owner: "gpu-test", otherOwner: "gpu-test",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
+				s.NodeRoleName, other.NodeRoleName = other.NodeRoleName, s.NodeRoleName
+				from := f.Store.CallCount()
+				err := newTestCleaner(t, f).TeardownEKS(t.Context(), &other, "gpu-test")
+				require.EqualError(t, err, refused("gpu-test",
+					"iam role ci1-abc-eks-node is not ci2-other-eks-node, the node role of eks cluster ci2-other"))
+				require.Empty(t, destructiveCalls(f, from))
+				return []string{"iam role ci2-other-eks-node is not ci1-abc-eks-node, the node role of eks cluster ci1-abc"}
+			},
+		},
+		{
+			// A status that records roles but no cluster, as a create that
+			// stopped before the cluster step leaves, binds them to the
+			// cluster the cluster role's name derives from.
+			name:  "the status records no cluster and names roles of two clusters",
+			owner: "gpu-test[a100]", otherOwner: "gpu-test(a100)",
+			setup: func(t *testing.T, _ *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
+				s.ClusterName = ""
+				s.NodeRoleName = other.NodeRoleName
+				return []string{
+					fmt.Sprintf("eks cluster ci1-abc in vpc %s is not recorded", s.VpcID),
+					"iam role ci2-other-eks-node is not ci1-abc-eks-node, the node role of eks cluster ci1-abc",
+				}
+			},
+		},
+		{
+			name: "the status records no cluster and a role not named for one",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
+				_, err := f.IAM.CreateRole(t.Context(), &iam.CreateRoleInput{
+					RoleName: aws.String("ci1-abc-admin"), Path: aws.String("/holodeck/"),
+					AssumeRolePolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[]}`),
+					Tags:                     []iamtypes.Tag{{Key: aws.String("Name"), Value: aws.String(testCluster)}},
+				})
+				require.NoError(t, err)
+				s.ClusterName, s.ClusterRoleName, s.NodeRoleName = "", "ci1-abc-admin", ""
+				return []string{
+					fmt.Sprintf("eks cluster ci1-abc in vpc %s is not recorded", s.VpcID),
+					"iam role ci1-abc-admin belongs to no recorded cluster",
+				}
+			},
+		},
+		{
+			// Create records the cluster role first, so a node role alone
+			// was never recorded by it.
+			name:  "the status records no cluster and one role of another environment",
+			owner: "gpu-test[a100]", otherOwner: "gpu-test(a100)",
+			setup: func(t *testing.T, _ *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
+				s.ClusterName, s.ClusterRoleName, s.NodeRoleName = "", "", other.NodeRoleName
+				return []string{
+					fmt.Sprintf("eks cluster ci1-abc in vpc %s is not recorded", s.VpcID),
+					"iam role ci2-other-eks-node belongs to no recorded cluster",
+				}
+			},
+		},
+		{
+			name: "the status records no cluster and a role without the cluster tag",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
+				role := f.Store.Roles[s.NodeRoleName]
+				role.Tags = slices.DeleteFunc(role.Tags, func(tag iamtypes.Tag) bool {
+					return aws.ToString(tag.Key) == "holodeck.nvidia.com/cluster"
+				})
+				s.ClusterName = ""
+				return []string{
+					fmt.Sprintf("eks cluster ci1-abc in vpc %s is not recorded", s.VpcID),
+					`iam role ci1-abc-eks-node is tagged holodeck.nvidia.com/cluster="", not "ci1-abc"`,
+				}
+			},
+		},
+		{
+			name: "a recorded role tagged for another cluster",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
+				for i, tag := range f.Store.Roles[s.NodeRoleName].Tags {
+					if aws.ToString(tag.Key) == "holodeck.nvidia.com/cluster" {
+						f.Store.Roles[s.NodeRoleName].Tags[i].Value = aws.String(otherCluster)
+					}
+				}
+				return []string{`iam role ci1-abc-eks-node is tagged holodeck.nvidia.com/cluster="ci2-other", not "ci1-abc"`}
+			},
+		},
+		{
+			name: "a recorded role the create does not name for the cluster",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
+				_, err := f.IAM.CreateRole(t.Context(), &iam.CreateRoleInput{
+					RoleName: aws.String("ci1-abc-admin"), Path: aws.String("/holodeck/"),
+					AssumeRolePolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[]}`),
+					Tags: []iamtypes.Tag{
+						{Key: aws.String("Name"), Value: aws.String(testCluster)},
+						{Key: aws.String("holodeck.nvidia.com/cluster"), Value: aws.String(testCluster)},
+					},
+				})
+				require.NoError(t, err)
+				s.NodeRoleName = "ci1-abc-admin"
+				return []string{"iam role ci1-abc-admin is not ci1-abc-eks-node, the node role of eks cluster ci1-abc"}
+			},
+		},
+		{
 			name: "a recorded role outside the holodeck path",
 			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
 				f.Store.Roles[s.ClusterRoleName].Path = aws.String("/")
@@ -268,17 +393,21 @@ func TestTeardownEKSDeletesNothingItDoesNotOwn(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			owner, otherOwner := testCluster, otherCluster
+			if tc.owner != "" {
+				owner, otherOwner = tc.owner, tc.otherOwner
+			}
 			f := awsfake.New()
 			f.Store.StrictDependencies()
-			s := f.SeedEKSEnvironment(testRegion, testCluster)
-			other := f.SeedEKSEnvironment(testRegion, otherCluster)
+			s := f.SeedEKSEnvironmentNamed(testRegion, testCluster, owner)
+			other := f.SeedEKSEnvironmentNamed(testRegion, otherCluster, otherOwner)
 			problems := tc.setup(t, f, &s, other)
 			before := f.Store.ResourceCounts()
 			from := f.Store.CallCount()
 
-			err := newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster)
+			err := newTestCleaner(t, f).TeardownEKS(t.Context(), &s, owner)
 
-			require.EqualError(t, err, refused(testCluster, problems...))
+			require.EqualError(t, err, refused(owner, problems...))
 			require.Empty(t, destructiveCalls(f, from))
 			require.Equal(t, before, f.Store.ResourceCounts())
 		})
