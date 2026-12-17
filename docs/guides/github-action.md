@@ -384,14 +384,25 @@ post phase does nothing; the VPC cleanup runs once, in the main phase.
 
 The main phase records the environment it creates in a checkpoint in the
 runner's `HOME` (`.holodeck-action/<handle>/`, owner-only), outside the
-workspace, before its first cloud call. The checkpoint records the
+workspace, before its first cloud write. The checkpoint records the
 repository, run ID, attempt, job, the handle of this invocation, the
 provider, the generated name, the AWS account and the region. The main
 phase passes the handle to the post phase through `GITHUB_STATE`. The post
 phase deletes only the resources the checkpoint records, and only when the
 run, account and region still match; otherwise it fails without a delete
-call. A failed delete keeps the checkpoint, so a re-run of the post phase
-retries it.
+call.
+
+When the main phase fails after it created resources, it deletes them. If
+that delete fails, the checkpoint stays active and the post phase of the
+same step retries it. A failed delete in the post phase is not retried:
+GitHub runs the post phase once, and a re-run of the job is a new attempt
+that cannot open the old checkpoint, so it creates and deletes a new
+environment and leaves the old one. Remove the old one with the
+[cleanup mode](#cleanup-mode-periodic-vpc-maintenance) (`action: cleanup`
+with its VPC ID in `vpc_ids`) or with
+[`holodeck cleanup <vpc-id>`](../commands/cleanup.md). The VPC ID is in
+`$GITHUB_WORKSPACE/.cache/holodeck.yaml`, which the main phase writes for
+later steps of the job.
 
 The action reads no state back from the workspace:
 
