@@ -48,9 +48,12 @@ func (p *Provider) Delete() error {
 		return fmt.Errorf("error retrieving cache: %w", err)
 	}
 
-	// Status updates written during the delete start from the cached status,
-	// so the status of the environment the provider was built with does not
-	// reach the cache file.
+	// Status updates written during the delete start from the cached name
+	// and status, so neither the name nor the status of the environment the
+	// provider was built with reaches the cache file. The GitHub action
+	// builds each delete provider under a new name, and a retry after a
+	// failed delete checks ownership against the name the cache file keeps.
+	p.ObjectMeta = *cacheEnv.ObjectMeta.DeepCopy()
 	p.Environment.Status = *cacheEnv.Status.DeepCopy()
 
 	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster)
