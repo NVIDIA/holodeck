@@ -29,6 +29,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
@@ -69,8 +70,10 @@ func (e *OwnershipError) Error() string {
 //     or an unattached recorded gateway without Name=owner, is not owned;
 //   - the recorded cluster is in that VPC, carries Name=owner and has no
 //     node group s does not record;
-//   - each recorded IAM role is under /holodeck/ and carries Name=owner,
-//     passed through internalaws.IAMTagValue as create tags it.
+//   - each recorded IAM role is under /holodeck/, carries Name=owner,
+//     passed through internalaws.IAMTagValue as create tags it, and is the
+//     cluster or node role of the recorded cluster by name and by its
+//     holodeck.nvidia.com/cluster tag (checkRoles).
 //
 // A recorded resource that is gone passes. It returns an *OwnershipError
 // listing every problem, or "check eks environment <owner>: <op>: <cause>"
@@ -384,39 +387,81 @@ func (o *ownershipCheck) checkNodegroups(ctx context.Context) error {
 	return nil
 }
 
-// checkRoles checks that each recorded IAM role is under /holodeck/ and
-// carries Name=owner as IAM stores it: create writes role tags through
-// internalaws.IAMTagValue.
+// checkRoles checks each recorded IAM role: it is under /holodeck/, carries
+// Name=owner as IAM stores it (create writes role tags through
+// internalaws.IAMTagValue), and belongs to the environment's cluster
+// (roleCluster): its name is the one create gives that cluster's cluster or
+// node role, and its holodeck.nvidia.com/cluster tag names that cluster.
+// The Name tag alone does not bind a role to the environment: two
+// environments can share a name, and IAMTagValue maps distinct names to one
+// value. A role name is unique in the account.
 func (o *ownershipCheck) checkRoles(ctx context.Context) error {
-	for _, role := range []string{o.s.ClusterRoleName, o.s.NodeRoleName} {
-		if role == "" {
+	cluster := o.roleCluster()
+	for _, r := range []struct{ kind, name, want string }{
+		{"cluster", o.s.ClusterRoleName, cluster + eksClusterRoleSuffix},
+		{"node", o.s.NodeRoleName, cluster + eksNodeRoleSuffix},
+	} {
+		if r.name == "" {
 			continue
 		}
-		out, err := o.c.iam.GetRole(ctx, &iam.GetRoleInput{RoleName: aws.String(role)})
+		out, err := o.c.iam.GetRole(ctx, &iam.GetRoleInput{RoleName: aws.String(r.name)})
 		switch {
 		case isIAMNotFound(err):
 			continue
 		case err != nil:
-			return fmt.Errorf("get iam role %s: %w", role, err)
+			return fmt.Errorf("get iam role %s: %w", r.name, err)
 		}
 		if out.Role == nil {
 			continue
 		}
 		if path := aws.ToString(out.Role.Path); path != eksRolePath {
-			o.problem("iam role %s has path %q, not %q", role, path, eksRolePath)
+			o.problem("iam role %s has path %q, not %q", r.name, path, eksRolePath)
 			continue
 		}
-		name := ""
-		for _, t := range out.Role.Tags {
-			if aws.ToString(t.Key) == nameTag {
-				name = aws.ToString(t.Value)
-			}
+		if name, want := iamTagValue(out.Role.Tags, nameTag), internalaws.IAMTagValue(o.owner); name != want {
+			o.problem("iam role %s is tagged Name=%q, not %q", r.name, name, want)
+			continue
 		}
-		if want := internalaws.IAMTagValue(o.owner); name != want {
-			o.problem("iam role %s is tagged Name=%q, not %q", role, name, want)
+		if cluster == "" {
+			o.problem("iam role %s belongs to no recorded cluster", r.name)
+			continue
+		}
+		if r.name != r.want {
+			o.problem("iam role %s is not %s, the %s role of eks cluster %s", r.name, r.want, r.kind, cluster)
+			continue
+		}
+		if tag, want := iamTagValue(out.Role.Tags, eksRoleTagCluster), internalaws.IAMTagValue(cluster); tag != want {
+			o.problem("iam role %s is tagged %s=%q, not %q", r.name, eksRoleTagCluster, tag, want)
 		}
 	}
 	return nil
+}
+
+// roleCluster returns the cluster the recorded roles must belong to: the
+// recorded cluster or, when the status records none, the cluster X whose
+// cluster role, X-eks-cluster, it records. Create makes the roles before it
+// records the cluster, and the cluster role before the node role, so a
+// create that stopped between them, or found the cluster name taken,
+// leaves roles and no cluster; it never leaves a node role without the
+// cluster role. roleCluster returns "" when neither names a cluster.
+func (o *ownershipCheck) roleCluster() string {
+	if o.s.ClusterName != "" {
+		return o.s.ClusterName
+	}
+	if cluster, ok := strings.CutSuffix(o.s.ClusterRoleName, eksClusterRoleSuffix); ok && cluster != "" {
+		return cluster
+	}
+	return ""
+}
+
+// iamTagValue returns the value of the tag key in tags, or "".
+func iamTagValue(tags []iamtypes.Tag, key string) string {
+	for _, t := range tags {
+		if aws.ToString(t.Key) == key {
+			return aws.ToString(t.Value)
+		}
+	}
+	return ""
 }
 
 // clusterVPC returns the ID of the VPC cluster is in, or "".
