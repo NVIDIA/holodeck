@@ -359,10 +359,14 @@ with read-only calls that the cache describes the environment exactly. The
 VPC, the cluster, the IAM roles and a detached internet gateway must carry
 the environment's name in their `Name` tag, and the roles must be under
 `/holodeck/`. The recorded subnets, route table and internet gateway must be
-in the recorded VPC. The VPC and the cluster must hold no subnet, route
-table, route table association, internet gateway, cluster
-(`eks:ListClusters`, `eks:DescribeCluster`) or node group the cache does not
-record. Any disagreement deletes nothing and fails with
+in the recorded VPC. The VPC and the cluster must hold no route table
+association, internet gateway, cluster (`eks:ListClusters`,
+`eks:DescribeCluster`) or node group the cache does not record, and no
+subnet or route table the cache does not record unless it carries the
+environment's name in its `Name` tag. `create` tags a subnet or route table
+in its create call but records it only once the call returns, so one whose
+response was lost is still deleted. Any disagreement deletes nothing and
+fails with
 `eks environment <name>: deleted nothing: <problems>`, which lists each one.
 `create` writes the cluster and node group names to the cache before it
 creates them, so a `CreateCluster` or `CreateNodegroup` call that failed on

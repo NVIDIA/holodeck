@@ -41,7 +41,8 @@ const nameTag = "Name"
 // because the status and the account disagree about what the environment
 // owns. Each problem names a resource that the status records but that is
 // not the environment's, or a resource in the environment's VPC or cluster
-// that the status does not record.
+// that the status does not record and that is not tagged as the
+// environment's.
 type OwnershipError struct {
 	// Owner is the environment name the resources were checked against.
 	Owner string
@@ -59,7 +60,10 @@ func (e *OwnershipError) Error() string {
 //
 //   - the VPC carries Name=owner; only then are its subnets, non-main route
 //     tables, route table associations, attached internet gateways and EKS
-//     clusters checked against s;
+//     clusters checked against s. A subnet or non-main route table s does
+//     not record is the environment's when it carries Name=owner: the
+//     create tags each in its create call but records it only once the call
+//     returns, so a lost response leaves it unrecorded;
 //   - a recorded subnet, route table or internet gateway outside that VPC,
 //     or an unattached recorded gateway without Name=owner, is not owned;
 //   - the recorded cluster is in that VPC, carries Name=owner and has no
@@ -86,9 +90,12 @@ func (c *Cleaner) checkEKSOwnership(ctx context.Context, s *v1alpha1.EKSStatus, 
 
 // ownershipCheck collects the problems checkEKSOwnership finds.
 type ownershipCheck struct {
-	c        *Cleaner
-	s        *v1alpha1.EKSStatus
-	owner    string
+	c     *Cleaner
+	s     *v1alpha1.EKSStatus
+	owner string
+	// subnets are the subnets in the VPC that are the environment's: the
+	// ones s records and the ones that carry Name=owner.
+	subnets  []string
 	problems []string
 }
 
@@ -138,25 +145,31 @@ func (o *ownershipCheck) checkVPC(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// checkSubnets finds the subnets in the VPC that s does not record, then
-// the recorded subnets that are in another VPC.
+// checkSubnets finds the subnets in the VPC that s does not record and
+// that do not carry Name=owner, then the recorded subnets that are in
+// another VPC.
 func (o *ownershipCheck) checkSubnets(ctx context.Context) error {
-	var inVPC []string
+	var subnets []ec2types.Subnet
 	p := ec2.NewDescribeSubnetsPaginator(o.c.ec2, &ec2.DescribeSubnetsInput{Filters: vpcFilter(o.s.VpcID)})
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
 			return fmt.Errorf("describe subnets in vpc %s: %w", o.s.VpcID, err)
 		}
-		for _, sn := range page.Subnets {
-			inVPC = append(inVPC, aws.ToString(sn.SubnetId))
-		}
+		subnets = append(subnets, page.Subnets...)
 	}
-	slices.Sort(inVPC)
-	for _, id := range inVPC {
-		if !slices.Contains(o.s.SubnetIDs, id) {
+	slices.SortFunc(subnets, func(a, b ec2types.Subnet) int {
+		return strings.Compare(aws.ToString(a.SubnetId), aws.ToString(b.SubnetId))
+	})
+	inVPC := make([]string, 0, len(subnets))
+	for _, sn := range subnets {
+		id := aws.ToString(sn.SubnetId)
+		inVPC = append(inVPC, id)
+		if !slices.Contains(o.s.SubnetIDs, id) && ec2TagValue(sn.Tags, nameTag) != o.owner {
 			o.problem("subnet %s in vpc %s is not recorded", id, o.s.VpcID)
+			continue
 		}
+		o.subnets = append(o.subnets, id)
 	}
 	for _, id := range o.s.SubnetIDs {
 		if slices.Contains(inVPC, id) {
@@ -177,8 +190,9 @@ func (o *ownershipCheck) checkSubnets(ctx context.Context) error {
 }
 
 // checkRouteTables finds the non-main route tables in the VPC that s does
-// not record, then a recorded route table in another VPC, then the
-// associations of the recorded table with subnets s does not record.
+// not record and that do not carry Name=owner, then a recorded route table
+// in another VPC, then the associations of the recorded table with subnets
+// that are not the environment's.
 func (o *ownershipCheck) checkRouteTables(ctx context.Context) error {
 	var rts []ec2types.RouteTable
 	p := ec2.NewDescribeRouteTablesPaginator(o.c.ec2, &ec2.DescribeRouteTablesInput{Filters: vpcFilter(o.s.VpcID)})
@@ -198,7 +212,7 @@ func (o *ownershipCheck) checkRouteTables(ctx context.Context) error {
 		switch {
 		case id == o.s.RouteTableID:
 			recorded = &rts[i]
-		case !isMainRouteTable(rt):
+		case !isMainRouteTable(rt) && ec2TagValue(rt.Tags, nameTag) != o.owner:
 			o.problem("route table %s in vpc %s is not recorded", id, o.s.VpcID)
 		}
 	}
@@ -220,7 +234,7 @@ func (o *ownershipCheck) checkRouteTables(ctx context.Context) error {
 	}
 	for _, a := range recorded.Associations {
 		subnet := aws.ToString(a.SubnetId)
-		if subnet != "" && !slices.Contains(o.s.SubnetIDs, subnet) {
+		if subnet != "" && !slices.Contains(o.subnets, subnet) {
 			o.problem("route table %s has association %s to subnet %s, which is not recorded",
 				o.s.RouteTableID, aws.ToString(a.RouteTableAssociationId), subnet)
 		}
