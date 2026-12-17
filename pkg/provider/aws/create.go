@@ -44,7 +44,14 @@ type cleanupFunc func() error
 // Create creates an EC2 instance with proper Network configuration
 // VPC, Subnet, Internet Gateway, Route Table, Security Group
 // If the environment specifies a cluster configuration, it delegates to CreateCluster()
+// It refuses an environment without metadata.name before any request: every
+// resource carries the name as its Name tag, and Delete acts only on
+// resources whose Name tag is the name the cache file records.
 func (p *Provider) Create() error {
+	if p.Environment.Name == "" {
+		return fmt.Errorf("create aws environment: the environment has no metadata.name")
+	}
+
 	// Check if this is a multinode cluster deployment
 	if p.IsMultinode() {
 		return p.CreateCluster()
