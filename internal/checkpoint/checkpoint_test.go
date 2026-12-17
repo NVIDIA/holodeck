@@ -25,6 +25,7 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -239,6 +240,68 @@ func TestMarkKubeconfigInstalled(t *testing.T) {
 	require.True(t, o.KubeconfigInstalled())
 	require.True(t, o.Deleted())
 	require.NoError(t, o.Close())
+}
+
+// TestReadFileReturnsOnlyTheCheckedFile: ReadFile returns the content of a
+// file that passed CheckFile, and of no other. A writer keeps renaming an
+// owner-only file and a 0644 file over the name while ReadFile runs; no
+// read may return the 0644 file's content.
+// Mutation: compare the opened file with a second Lstat that is not
+// checked -> some reads return the 0644 file -> RED.
+func TestReadFileReturnsOnlyTheCheckedFile(t *testing.T) {
+	s, base := newStore(t)
+	c, err := s.Create(binding())
+	require.NoError(t, err)
+	defer c.Close() //nolint:errcheck // closes the directory handle
+	dir := dirOf(base, handle)
+	const checked, unchecked = "owner-only\n", "readable by all\n"
+
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+			data, mode := checked, os.FileMode(0o600)
+			if i%2 == 1 {
+				data, mode = unchecked, 0o644
+			}
+			tmp := filepath.Join(dir, ".next")
+			if err := os.WriteFile(tmp, []byte(data), mode); err != nil {
+				done <- err
+				return
+			}
+			if err := os.Chmod(tmp, mode); err != nil {
+				done <- err
+				return
+			}
+			if err := os.Rename(tmp, filepath.Join(dir, EnvironmentFile)); err != nil {
+				done <- err
+				return
+			}
+		}
+	}()
+	var good, bad, refused int
+	for deadline := time.Now().Add(3 * time.Second); good+bad+refused < 20000 && bad == 0 && time.Now().Before(deadline); {
+		data, err := c.ReadFile(EnvironmentFile)
+		switch {
+		case err != nil:
+			refused++
+		case string(data) == checked:
+			good++
+		default:
+			bad++
+		}
+	}
+	close(stop)
+	require.NoError(t, <-done)
+
+	require.Zero(t, bad, "reads that returned the 0644 file (good=%d refused=%d)", good, refused)
+	require.NotZero(t, good, "no read returned the owner-only file (refused=%d)", refused)
 }
 
 func TestWriteFileAndCheckFile(t *testing.T) {
