@@ -186,6 +186,10 @@ type Store struct {
 	natDeleteScript *int
 	natDeleting     map[string]int
 	eniDraining     map[string]int
+
+	// retainDeletedNATs keeps a deleted NAT gateway in NatGateways in state
+	// deleted instead of removing it (RetainDeletedNatGateways).
+	retainDeletedNATs bool
 }
 
 // natScript is a one-shot directive for the next CreateNatGateway.
@@ -378,6 +382,17 @@ func (s *Store) SeedNextNatGatewayDeleteState(deletingPolls int) {
 	defer s.mu.Unlock()
 	polls := deletingPolls
 	s.natDeleteScript = &polls
+}
+
+// RetainDeletedNatGateways makes a deleted NAT gateway stay in NatGateways in
+// state deleted, with its tags, VPC and addresses, as EC2 reports a deleted
+// gateway for about an hour after the delete. DescribeNatGateways returns it;
+// Empty and ResourceCounts do not count it. Without it a deleted gateway is
+// removed.
+func (s *Store) RetainDeletedNatGateways() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retainDeletedNATs = true
 }
 
 // SeedDrainingENI adds an in-use network interface to vpcID that
@@ -610,6 +625,12 @@ func (s *Store) countsLocked() map[string]int {
 			liveInstances++
 		}
 	}
+	liveNATs := 0
+	for _, nat := range s.NatGateways {
+		if nat.State != ec2types.NatGatewayStateDeleted {
+			liveNATs++
+		}
+	}
 	return map[string]int{
 		"vpcs":              len(s.Vpcs),
 		"subnets":           len(s.Subnets),
@@ -617,7 +638,7 @@ func (s *Store) countsLocked() map[string]int {
 		"routetables":       len(s.RouteTables),
 		"securitygroups":    len(s.SecurityGroups),
 		"instances":         liveInstances,
-		"natgateways":       len(s.NatGateways),
+		"natgateways":       liveNATs,
 		"addresses":         len(s.Addresses),
 		"networkinterfaces": len(s.NetworkInterfaces),
 		"loadbalancers":     len(s.LoadBalancers),
