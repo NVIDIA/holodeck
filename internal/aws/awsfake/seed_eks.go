@@ -115,13 +115,15 @@ func (f *Fake) SeedEKSEnvironmentNamed(region, cluster, envName string) v1alpha1
 	}
 	s.RouteTables[rtID] = rt
 
+	// The role tags go through internalaws.IAMTagValue, as the eks
+	// provider's create writes them.
 	roleTags := make([]iamtypes.Tag, 0, len(std)+2)
 	for _, t := range std {
-		roleTags = append(roleTags, iamtypes.Tag{Key: aws.String(t.Key), Value: aws.String(t.Value)})
+		roleTags = append(roleTags, iamtypes.Tag{Key: aws.String(t.Key), Value: aws.String(internalaws.IAMTagValue(t.Value))})
 	}
 	roleTags = append(roleTags,
-		iamtypes.Tag{Key: aws.String("holodeck.nvidia.com/cluster"), Value: aws.String(cluster)},
-		iamtypes.Tag{Key: aws.String("holodeck.nvidia.com/region"), Value: aws.String(region)},
+		iamtypes.Tag{Key: aws.String("holodeck.nvidia.com/cluster"), Value: aws.String(internalaws.IAMTagValue(cluster))},
+		iamtypes.Tag{Key: aws.String("holodeck.nvidia.com/region"), Value: aws.String(internalaws.IAMTagValue(region))},
 	)
 	clusterRole := s.putRole(cluster+"-eks-cluster", "/holodeck/", eksClusterTrustPolicy, roleTags)
 	s.AttachedPolicies[cluster+"-eks-cluster"] = []string{"arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"}

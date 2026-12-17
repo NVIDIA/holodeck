@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -126,6 +128,63 @@ func TestDeleteChecksOwnershipByTheCachedName(t *testing.T) {
 				require.Regexp(t, `^(Describe|List|Get)`, m)
 			}
 			require.Equal(t, availableStates, conditionStates(readCache(t, cache).Status.Conditions))
+		})
+	}
+}
+
+// TestTeardownOfANameIAMTagsRewrite: IAM tag values allow fewer characters
+// than EC2 and EKS ones, so create tags the roles of an environment named
+// "gpu-test[a100]" with Name="gpu-test_a100_". Delete, and the rollback of
+// a failed create, compare each role with the name as IAM stores it and
+// delete the whole environment.
+// Mutation: compare the role tag with the name unchanged -> deleted
+// nothing -> both rows RED.
+func TestTeardownOfANameIAMTagsRewrite(t *testing.T) {
+	tests := []struct {
+		name string
+		// run creates and tears down the environment of p, whose cache is
+		// cache, and returns the error of the create.
+		run     func(t *testing.T, f *awsfake.Fake, p *Provider, cache string) error
+		wantErr string
+	}{
+		{
+			name: "delete",
+			run: func(t *testing.T, f *awsfake.Fake, p *Provider, cache string) error {
+				require.NoError(t, p.Create())
+				require.Contains(t, f.Store.Roles["ci7-cluster-eks-node"].Tags,
+					iamtypes.Tag{Key: aws.String("Name"), Value: aws.String("gpu-test_a100_")})
+				post, err := New(testLogger(), *renamedEnv(), cache, testOptions(f)...)
+				require.NoError(t, err)
+				require.NoError(t, post.Delete())
+				return nil
+			},
+		},
+		{
+			name: "rollback",
+			run: func(t *testing.T, f *awsfake.Fake, p *Provider, _ string) error {
+				f.Store.FailNext("CreateNodegroup", errors.New("injected"))
+				return p.Create()
+			},
+			wantErr: "create eks environment ci7-cluster: create node groups: create node group cpu: injected",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			env := testutil.ValidEKSEnvironment()
+			env.Name = "gpu-test[a100]"
+			p, cache := newTestProvider(t, env, f, WithClusterName("ci7-cluster"))
+
+			err := tc.run(t, f, p, cache)
+
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tc.wantErr)
+			}
+			require.True(t, f.Store.Empty(), "left after the teardown: %v", f.Store.ResourceCounts())
+			require.Equal(t, terminatedStates, conditionStates(readCache(t, cache).Status.Conditions))
 		})
 	}
 }

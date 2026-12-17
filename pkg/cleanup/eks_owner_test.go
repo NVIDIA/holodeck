@@ -26,6 +26,7 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -384,4 +385,25 @@ func TestTeardownEKSLeavesTheNeighbourIntact(t *testing.T) {
 
 	require.Equal(t, before, f.Store.ResourceCounts())
 	require.NoError(t, newTestCleaner(t, f).VerifyEKSTeardown(t.Context(), &s))
+}
+
+// TestTeardownEKSComparesRoleTagsAsIAMStoresThem: IAM tag values allow
+// fewer characters than EC2 and EKS ones, so the roles of an environment
+// named "gpu-test[a100]" carry Name="gpu-test_a100_" while its VPC and
+// cluster carry the name unchanged. The teardown compares each role with
+// the name as IAM stores it and deletes the whole environment.
+// Mutation: compare the role tag with the name unchanged -> deleted
+// nothing -> RED.
+func TestTeardownEKSComparesRoleTagsAsIAMStoresThem(t *testing.T) {
+	t.Parallel()
+	const owner = "gpu-test[a100]"
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	s := f.SeedEKSEnvironmentNamed(testRegion, "ci7-cluster", owner)
+	role := f.Store.Roles[s.ClusterRoleName]
+	require.Contains(t, role.Tags, iamtypes.Tag{Key: aws.String("Name"), Value: aws.String("gpu-test_a100_")})
+
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, owner))
+
+	require.True(t, f.Store.Empty(), "left after the teardown: %v", f.Store.ResourceCounts())
 }
