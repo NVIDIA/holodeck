@@ -646,28 +646,31 @@ func TestCreate_RejectsUnsupportedInstanceType(t *testing.T) {
 
 // TestCreate_RequiresEnvironmentName covers an environment without a name:
 // every resource Create makes would carry an empty Name tag, which no later
-// delete can tell apart from an untagged resource. Create must refuse it
-// before any request and before it writes the cache file.
+// delete can tell apart from an untagged resource. Create, and
+// CreateCluster, which is exported and can be called on its own, must
+// refuse it before any request and before they write the cache file.
 func TestCreate_RequiresEnvironmentName(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		env  v1alpha1.Environment
+		name   string
+		env    v1alpha1.Environment
+		create func(*Provider) error
 	}{
-		{"single node", singleNodeEnv("")},
-		{"HA cluster", haClusterEnv("")},
+		{"single node", singleNodeEnv(""), (*Provider).Create},
+		{"HA cluster", haClusterEnv(""), (*Provider).Create},
+		{"HA cluster through CreateCluster", haClusterEnv(""), (*Provider).CreateCluster},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := awsfake.New()
 			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
 
-			err := newDeleteTestProvider(t, f, tc.env, cacheFile).Create()
+			err := tc.create(newDeleteTestProvider(t, f, tc.env, cacheFile))
 
 			want := "create aws environment: the environment has no metadata.name"
 			if err == nil || err.Error() != want {
-				t.Fatalf("Create error = %v, want %q", err, want)
+				t.Errorf("create error = %v, want %q", err, want)
 			}
 			if n := f.Store.CallCount(); n != 0 {
-				t.Errorf("Create made %d requests, want none", n)
+				t.Errorf("create made %d requests, want none", n)
 			}
 			if _, err := os.Stat(cacheFile); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("cache file stat error = %v, want it absent", err)
