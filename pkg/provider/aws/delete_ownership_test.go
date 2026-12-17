@@ -487,6 +487,43 @@ func TestDelete_HAClusterRequests(t *testing.T) {
 	}
 }
 
+// TestDelete_RetryUnderAnotherName: the GitHub action builds each delete
+// provider under a new name. A delete that fails part way has written status
+// updates to the cache file, which must keep the environment's own name, so a
+// retry under yet another name deletes the rest.
+// Mutation: adopt only the cached status -> the first delete writes its
+// provider's name to the cache file and the retry is refused -> RED.
+func TestDelete_RetryUnderAnotherName(t *testing.T) {
+	f := awsfake.New()
+	createEnv(t, f, singleNodeEnv("foreign-single"))
+	foreign := liveResources(f)
+	own := singleNodeEnv("own-single")
+	ownCache := createEnv(t, f, own)
+	props := cacheProps(t, ownCache)
+	for range maxRetries {
+		f.Store.FailNext("DeleteSecurityGroup", errors.New("DependencyViolation: resource has a dependent object"))
+	}
+
+	first := own
+	first.Name = "ci1-01234567-firstrun"
+	err := newDeleteTestProvider(t, f, first, ownCache).Delete()
+	want := "error destroying AWS resources: failed to delete security groups: error deleting security group " +
+		props[SecurityGroupID] + ": DependencyViolation: resource has a dependent object"
+	if err == nil || err.Error() != want {
+		t.Fatalf("first Delete error = %v, want %q", err, want)
+	}
+	if got := readCache(t, ownCache).Name; got != "own-single" {
+		t.Errorf("cache file name after the failed delete = %q, want %q", got, "own-single")
+	}
+
+	second := own
+	second.Name = "ci1-01234567-secondrun"
+	if err := newDeleteTestProvider(t, f, second, ownCache).Delete(); err != nil {
+		t.Fatalf("retried Delete: %v", err)
+	}
+	assertLive(t, f, foreign, "after the retried delete")
+}
+
 // TestDelete_IgnoresStatusOfProviderEnvironment builds the provider from an
 // environment whose status names another environment's instance and
 // resources. Delete must act on the cache file alone, and must not copy that
