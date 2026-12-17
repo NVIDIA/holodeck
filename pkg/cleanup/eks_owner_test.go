@@ -237,6 +237,20 @@ func TestTeardownEKSDeletesNothingItDoesNotOwn(t *testing.T) {
 			},
 		},
 		{
+			// The recorded VPC being gone makes the check accept the VPC,
+			// so the recorded gateway, which the teardown deletes by ID,
+			// must still carry the environment's name.
+			name: "the recorded VPC is gone and the recorded internet gateway is another environment's",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
+				gone := *s
+				require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &gone, testCluster))
+				require.NotContains(t, f.Store.Vpcs, s.VpcID)
+				detachInternetGateway(t, f, other)
+				s.InternetGatewayID = other.InternetGatewayID
+				return []string{fmt.Sprintf(`internet gateway %s is tagged Name="ci2-other", not "ci1-abc"`, other.InternetGatewayID)}
+			},
+		},
+		{
 			name: "the status names another environment's role",
 			setup: func(t *testing.T, _ *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
 				s.NodeRoleName = other.NodeRoleName
