@@ -423,10 +423,11 @@ func TestDelete_SingleNodeRequests(t *testing.T) {
 
 // TestDelete_HAClusterRequests pins the requests an HA cluster delete makes,
 // load balancer and target group included, whether the provider is built from
-// the cache file's environment (holodeck delete) or from the configuration,
-// which carries no status (the GitHub action). The environment name is longer
-// than a load balancer name allows, so create truncates it; delete must find
-// the load balancer under the same truncated name.
+// the cache file's environment (holodeck delete) or from the configuration
+// under a new name and without a status (the GitHub action draws a new name
+// for every invocation). The environment name is longer than a load balancer
+// name allows, so create truncates it; delete must find the load balancer
+// under the same truncated name, derived from the name the cache records.
 func TestDelete_HAClusterRequests(t *testing.T) {
 	tests := []struct {
 		name string
@@ -440,8 +441,9 @@ func TestDelete_HAClusterRequests(t *testing.T) {
 			},
 		},
 		{
-			name: "provider built from the configuration",
+			name: "provider built from the configuration under a new name",
 			providerEnv: func(_ *testing.T, config v1alpha1.Environment, _ string) v1alpha1.Environment {
+				config.Name = "ci1-01234567-postphase"
 				return config
 			},
 		},
