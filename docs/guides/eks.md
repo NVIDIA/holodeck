@@ -359,7 +359,11 @@ with read-only calls that the cache describes the environment exactly, so
 `create` refuses an environment without `metadata.name` before any call. The
 VPC, the cluster, the IAM roles and a detached internet gateway must carry
 the environment's name in their `Name` tag, and the roles must be under
-`/holodeck/`. The recorded subnets, route table and internet gateway must be
+`/holodeck/`. Each recorded role must also be `<cluster>-eks-cluster` or
+`<cluster>-eks-node` of the recorded cluster and carry
+`holodeck.nvidia.com/cluster=<cluster>`; when the cache records no cluster,
+the roles must both belong to the cluster the recorded cluster role is
+named for. The recorded subnets, route table and internet gateway must be
 in the recorded VPC. The VPC and the cluster must hold no route table
 association, internet gateway, cluster (`eks:ListClusters`,
 `eks:DescribeCluster`) or node group the cache does not record, and no

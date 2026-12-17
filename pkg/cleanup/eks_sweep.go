@@ -35,12 +35,15 @@ import (
 // may delete it as an orphan: older than any create still in progress.
 const OrphanRoleFloor = 6 * time.Hour
 
-// The IAM path and role tags the eks provider sets (pkg/provider/eks
-// RolePath, TagCluster and TagRegion; that package imports this one).
+// The IAM path, role name suffixes and role tags the eks provider sets
+// (pkg/provider/eks RolePath, ClusterRoleName, NodeRoleName, TagCluster and
+// TagRegion; that package imports this one).
 const (
-	eksRolePath       = "/holodeck/"
-	eksRoleTagCluster = "holodeck.nvidia.com/cluster"
-	eksRoleTagRegion  = "holodeck.nvidia.com/region"
+	eksRolePath          = "/holodeck/"
+	eksClusterRoleSuffix = "-eks-cluster"
+	eksNodeRoleSuffix    = "-eks-node"
+	eksRoleTagCluster    = "holodeck.nvidia.com/cluster"
+	eksRoleTagRegion     = "holodeck.nvidia.com/region"
 )
 
 // eksCluster is what discovery found of one cluster in a VPC: a status for
