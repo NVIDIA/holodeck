@@ -54,16 +54,10 @@ func destructiveCalls(f *awsfake.Fake, from int) []string {
 	return calls
 }
 
-// associationTo returns the ID of route table rt's association with subnet.
-func associationTo(t *testing.T, f *awsfake.Fake, rt, subnet string) string {
-	t.Helper()
-	for _, a := range f.Store.RouteTables[rt].Associations {
-		if aws.ToString(a.SubnetId) == subnet {
-			return aws.ToString(a.RouteTableAssociationId)
-		}
-	}
-	t.Fatalf("route table %s has no association with %s", rt, subnet)
-	return ""
+// nameTagSpec is the tag specification of a resource of type rt that
+// carries Name=name.
+func nameTagSpec(rt ec2types.ResourceType, name string) []ec2types.TagSpecification {
+	return []ec2types.TagSpecification{{ResourceType: rt, Tags: []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String(name)}}}}
 }
 
 // refused is the error TeardownEKS returns for owner when it deletes nothing
@@ -179,27 +173,47 @@ func TestTeardownEKSDeletesNothingItDoesNotOwn(t *testing.T) {
 			},
 		},
 		{
+			// The subnet the status no longer names carries the
+			// environment's Name tag in its VPC, so it is the environment's.
 			name: "the status names another environment's subnet",
-			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
-				own := s.SubnetIDs[0]
+			setup: func(t *testing.T, _ *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
 				s.SubnetIDs = []string{other.SubnetIDs[0], s.SubnetIDs[1]}
 				return []string{
-					fmt.Sprintf("subnet %s in vpc %s is not recorded", own, s.VpcID),
 					fmt.Sprintf("subnet %s is in vpc %s, not %s", other.SubnetIDs[0], other.VpcID, s.VpcID),
-					fmt.Sprintf("route table %s has association %s to subnet %s, which is not recorded",
-						s.RouteTableID, associationTo(t, f, s.RouteTableID, own), own),
 				}
 			},
 		},
 		{
+			// The route table the status no longer names carries the
+			// environment's Name tag in its VPC, so it is the environment's.
 			name: "the status names another environment's route table",
 			setup: func(t *testing.T, _ *awsfake.Fake, s *v1alpha1.EKSStatus, other v1alpha1.EKSStatus) []string {
-				own := s.RouteTableID
 				s.RouteTableID = other.RouteTableID
 				return []string{
-					fmt.Sprintf("route table %s in vpc %s is not recorded", own, s.VpcID),
 					fmt.Sprintf("route table %s is in vpc %s, not %s", other.RouteTableID, other.VpcID, s.VpcID),
 				}
+			},
+		},
+		{
+			name: "a subnet in the VPC tagged for another environment",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
+				sn, err := f.EC2.CreateSubnet(t.Context(), &ec2.CreateSubnetInput{
+					VpcId: aws.String(s.VpcID), CidrBlock: aws.String("10.0.64.0/19"),
+					TagSpecifications: nameTagSpec(ec2types.ResourceTypeSubnet, otherCluster),
+				})
+				require.NoError(t, err)
+				return []string{fmt.Sprintf("subnet %s in vpc %s is not recorded", aws.ToString(sn.Subnet.SubnetId), s.VpcID)}
+			},
+		},
+		{
+			name: "a route table in the VPC tagged for another environment",
+			setup: func(t *testing.T, f *awsfake.Fake, s *v1alpha1.EKSStatus, _ v1alpha1.EKSStatus) []string {
+				rt, err := f.EC2.CreateRouteTable(t.Context(), &ec2.CreateRouteTableInput{
+					VpcId:             aws.String(s.VpcID),
+					TagSpecifications: nameTagSpec(ec2types.ResourceTypeRouteTable, otherCluster),
+				})
+				require.NoError(t, err)
+				return []string{fmt.Sprintf("route table %s in vpc %s is not recorded", aws.ToString(rt.RouteTable.RouteTableId), s.VpcID)}
 			},
 		},
 		{

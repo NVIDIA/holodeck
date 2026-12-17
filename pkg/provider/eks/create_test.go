@@ -17,6 +17,7 @@
 package eks
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
 	"github.com/NVIDIA/holodeck/pkg/testutil"
 )
@@ -209,6 +211,71 @@ func TestCreateRollsBackAtEveryStep(t *testing.T) {
 				recorded = fn(t, f)
 			}
 			require.Equal(t, recorded, got.Status.EKS.NodeGroups)
+		})
+	}
+}
+
+// lostResponse is the fake's EC2 client with a CreateSubnet and a
+// CreateRouteTable that, for the method named, make the resource and then
+// fail once, as a call whose response is lost: the resource exists, and the
+// create never learns its ID.
+type lostResponse struct {
+	internalaws.EC2Client
+	method string
+}
+
+func (c *lostResponse) lose(method string) bool {
+	if c.method != method {
+		return false
+	}
+	c.method = ""
+	return true
+}
+
+func (c *lostResponse) CreateSubnet(ctx context.Context, in *ec2.CreateSubnetInput,
+	opts ...func(*ec2.Options)) (*ec2.CreateSubnetOutput, error) {
+	out, err := c.EC2Client.CreateSubnet(ctx, in, opts...)
+	if err == nil && c.lose("CreateSubnet") {
+		return nil, errors.New("connection reset")
+	}
+	return out, err
+}
+
+func (c *lostResponse) CreateRouteTable(ctx context.Context, in *ec2.CreateRouteTableInput,
+	opts ...func(*ec2.Options)) (*ec2.CreateRouteTableOutput, error) {
+	out, err := c.EC2Client.CreateRouteTable(ctx, in, opts...)
+	if err == nil && c.lose("CreateRouteTable") {
+		return nil, errors.New("connection reset")
+	}
+	return out, err
+}
+
+// TestCreateRollsBackAfterALostResponse: a subnet or route table whose
+// create response is lost exists in the environment's VPC with the
+// environment's Name tag, but the cache never records it. The rollback
+// deletes it with the rest, so nothing is left.
+// Mutation: refuse every subnet or route table in the VPC that the status
+// does not record -> the rollback deletes nothing -> RED.
+func TestCreateRollsBackAfterALostResponse(t *testing.T) {
+	cases := []struct {
+		method  string
+		wantErr string
+	}{
+		{"CreateSubnet", "create eks environment test-eks: create network: create subnet in us-west-2a: connection reset"},
+		{"CreateRouteTable", "create eks environment test-eks: create network: create route table: connection reset"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			p, cache := newTestProvider(t, testutil.ValidEKSEnvironment(), f,
+				WithEC2Client(&lostResponse{EC2Client: f.EC2, method: tc.method}))
+
+			require.EqualError(t, p.Create(), tc.wantErr)
+
+			require.Equal(t, 1, f.Store.CallsTo(tc.method))
+			require.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
+			require.Equal(t, terminatedStates, conditionStates(readCache(t, cache).Status.Conditions))
 		})
 	}
 }
