@@ -681,6 +681,37 @@ func TestDelete_RefusesResourceOfAnotherEnvironment(t *testing.T) {
 	}
 }
 
+// TestDelete_RefusesClusterResourceOfAnotherEnvironment replaces one
+// recorded ID that only an HA cluster records with the matching resource of
+// another HA cluster. Delete must name that resource in a typed error and
+// change nothing.
+func TestDelete_RefusesClusterResourceOfAnotherEnvironment(t *testing.T) {
+	for _, prop := range []string{PublicSubnetID, PublicRouteTable, CPSecurityGroupID, WorkerSecurityGroupID} {
+		t.Run(prop+" of another environment", func(t *testing.T) {
+			f := awsfake.New()
+			foreignCache := createEnv(t, f, haClusterEnv("foreign-ha"))
+			own := haClusterEnv("own-ha")
+			ownCache := createEnv(t, f, own)
+
+			replacement := cacheProps(t, foreignCache)[prop]
+			if replacement == "" || replacement == cacheProps(t, ownCache)[prop] {
+				t.Fatalf("the clusters do not record distinct %s IDs: %q", prop, replacement)
+			}
+			setCacheProp(t, ownCache, prop, replacement)
+			before := liveResources(f)
+
+			mark := f.Store.CallCount()
+			err := newDeleteTestProvider(t, f, own, ownCache).Delete()
+			var named resourceIDError
+			if !errors.As(err, &named) || named.ResourceID() != replacement {
+				t.Fatalf("Delete error = %v, want an error naming %s", err, replacement)
+			}
+			assertRequests(t, requestsSince(f, mark), nil)
+			assertLive(t, f, before, "after refused delete")
+		})
+	}
+}
+
 // foreignProp returns the other environment's ID for prop.
 func foreignProp(prop string) func(*testing.T, *awsfake.Fake, map[string]string, map[string]string) string {
 	return func(_ *testing.T, _ *awsfake.Fake, _, foreign map[string]string) string {
