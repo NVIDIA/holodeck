@@ -19,6 +19,7 @@ package ci
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -272,9 +273,12 @@ func TestRunnerChownsTheOpenFileNotItsName(t *testing.T) {
 // one job, and <ws>/kubeconfig may be another step's. Main removes it only
 // in a phase whose checkpoint records that this invocation installed it: a
 // create that fails before any cloud write, an aws rollback of an
-// environment without Kubernetes, and the post phase of such an environment
-// leave it as it was.
-// Mutation: remove <ws>/kubeconfig in every finish -> every row RED.
+// environment without Kubernetes, the post phase of such an environment,
+// and the rollback of a create whose own kubeconfig install fails leave it
+// as it was.
+// Mutations: remove <ws>/kubeconfig in every finish -> every row RED;
+// record the install before reading the kubeconfig -> the install failure
+// row RED.
 func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 	const other = "the kubeconfig of another step\n"
 	tests := []struct {
@@ -283,8 +287,8 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 		// run runs the phases of the invocation and returns the error of
 		// the main phase.
 		run func(t *testing.T, a *actionRun) error
-		// wantErr is the error the main phase fails with, empty for none.
-		wantErr string
+		// wantErr returns the error the main phase fails with; nil for none.
+		wantErr func(t *testing.T, a *actionRun) string
 	}{
 		{
 			name: "a create that fails before any cloud write",
@@ -293,8 +297,10 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 				a.r.eksOpts = append(a.r.eksOpts, eksprovider.WithClusterName(strings.Repeat("a", 60)))
 				return a.create()
 			},
-			wantErr: `failed to create provider: eks provider: IAM role name "` + strings.Repeat("a", 60) +
-				`-eks-cluster" is 72 characters; the limit is 64`,
+			wantErr: func(*testing.T, *actionRun) string {
+				return `failed to create provider: eks provider: IAM role name "` + strings.Repeat("a", 60) +
+					`-eks-cluster" is 72 characters; the limit is 64`
+			},
 		},
 		{
 			name: "the rollback of an aws environment without Kubernetes",
@@ -305,7 +311,7 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 				}
 				return a.create()
 			},
-			wantErr: "injected: ssh handshake failed",
+			wantErr: func(*testing.T, *actionRun) string { return "injected: ssh handshake failed" },
 		},
 		{
 			name: "the post phase of an aws environment without Kubernetes",
@@ -314,6 +320,19 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 				err := a.create()
 				require.NoError(t, a.post())
 				return err
+			},
+		},
+		{
+			name: "the rollback of a create whose kubeconfig install fails",
+			env:  testutil.ValidEKSEnvironment,
+			run: func(t *testing.T, a *actionRun) error {
+				a.r.chown = func(*os.File, int, int) error { return errors.New("injected: operation not permitted") }
+				return a.create()
+			},
+			wantErr: func(t *testing.T, a *actionRun) string {
+				uid, gid := pathOwner(t, a.ws)
+				return fmt.Sprintf("chown kubeconfig %s to the workspace owner %d:%d: "+
+					"injected: operation not permitted", a.kubeconfig(), uid, gid)
 			},
 		},
 	}
@@ -325,10 +344,10 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 
 			err := tc.run(t, a)
 
-			if tc.wantErr == "" {
+			if tc.wantErr == nil {
 				require.NoError(t, err)
 			} else {
-				require.EqualError(t, err, tc.wantErr)
+				require.EqualError(t, err, tc.wantErr(t, a))
 			}
 			require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
 			data, err := os.ReadFile(a.kubeconfig())
