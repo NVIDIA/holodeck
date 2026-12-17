@@ -26,6 +26,7 @@ import (
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
+	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -102,6 +103,9 @@ type Provider struct {
 	amiResolver *ami.Resolver
 	cacheFile   string
 	sleep       func(time.Duration)
+	// callerCIDR returns the caller's public IP as a /32; nil means
+	// utils.GetIPAddress.
+	callerCIDR func() (string, error)
 
 	selectedAvailabilityZone     string
 	letAWSChooseAvailabilityZone bool
@@ -145,6 +149,15 @@ func WithELBv2Client(client internalaws.ELBv2Client) Option {
 	}
 }
 
+// WithCallerCIDR sets how the provider finds the caller's public IP, which
+// goes into the security group's ingress rules; the default is
+// utils.GetIPAddress. Tests pass a fixed address.
+func WithCallerCIDR(fn func() (string, error)) Option {
+	return func(p *Provider) {
+		p.callerCIDR = fn
+	}
+}
+
 // WithAMIResolver sets a custom AMI resolver for the Provider.
 // This is primarily used for testing.
 func WithAMIResolver(resolver *ami.Resolver) Option {
@@ -153,22 +166,32 @@ func WithAMIResolver(resolver *ami.Resolver) Option {
 	}
 }
 
+// Region returns the region a provider built for env acts in: AWS_REGION
+// when it is set, else spec.cluster.region for a cluster, else spec.region.
+func Region(env v1alpha1.Environment) string {
+	if region := os.Getenv("AWS_REGION"); region != "" {
+		return region
+	}
+	if env.Spec.Cluster != nil && env.Spec.Cluster.Region != "" {
+		return env.Spec.Cluster.Region
+	}
+	return env.Spec.Region
+}
+
+// callerIP returns the caller's public IP as a /32.
+func (p *Provider) callerIP() (string, error) {
+	if p.callerCIDR != nil {
+		return p.callerCIDR()
+	}
+	return utils.GetIPAddress()
+}
+
 // New creates a new AWS Provider with the given configuration.
 // Optional functional options can be provided to customize the provider,
 // such as injecting a mock EC2 client for testing.
 func New(log *logger.FunLogger, env v1alpha1.Environment, cacheFile string,
 	opts ...Option) (*Provider, error) {
-	// Create an AWS session and configure the EC2 client
-	// For cluster deployments, use cluster region; otherwise use instance region
-	var region string
-	if env.Spec.Cluster != nil && env.Spec.Cluster.Region != "" {
-		region = env.Spec.Cluster.Region
-	} else {
-		region = env.Spec.Region
-	}
-	if envRegion := os.Getenv("AWS_REGION"); envRegion != "" {
-		region = envRegion
-	}
+	region := Region(env)
 	standardTags := internalaws.StandardTags(env.Name)
 	tags := make([]types.Tag, 0, len(standardTags))
 	for _, t := range standardTags {

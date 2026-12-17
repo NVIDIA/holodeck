@@ -362,8 +362,11 @@ SDK finds no credentials.
 ### Kubeconfig output location
 
 When `kubernetes.install` is `true` in your config, or the provider is `eks`,
-the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent
-steps can reference it directly:
+the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`, mode
+`0600`, owned by the owner of the workspace. It writes the file under a new
+name and renames it into place, so a file or symbolic link already at that
+path is replaced, not written through. Subsequent steps can reference it
+directly:
 
 ```yaml
 - name: Run kubectl
@@ -372,11 +375,50 @@ steps can reference it directly:
 
 ### Post-entrypoint auto-cleanup
 
-The `action.yml` registers `holodeck` as both the `entrypoint` and the
-`post-entrypoint`. When the job finishes — whether it passes, fails, or is
-cancelled — GitHub Actions automatically invokes the post-entrypoint, which
-calls the cleanup path and destroys the provisioned infrastructure. You do
-not need a separate cleanup step in most workflows.
+The `action.yml` runs `holodeck` as the `entrypoint` (the main phase) and
+`holodeck-post` as the `post-entrypoint` (the post phase). When the job
+finishes, whether it passes, fails, or is cancelled, GitHub Actions runs the
+post phase, which destroys what the main phase of the same job created. You
+do not need a separate cleanup step in most workflows. In `cleanup` mode the
+post phase does nothing; the VPC cleanup runs once, in the main phase.
+
+The main phase records the environment it creates in a checkpoint in the
+runner's `HOME` (`.holodeck-action/<handle>/`, owner-only), outside the
+workspace, before its first cloud write. The checkpoint records the
+repository, run ID, attempt, job, the handle of this invocation, the
+provider, the generated name, the AWS account and the region. The main
+phase passes the handle to the post phase through `GITHUB_STATE`. The post
+phase deletes only the resources the checkpoint records, and only when the
+run, account and region still match; otherwise it fails without a delete
+call.
+
+When the main phase fails after it created resources, it deletes them. If
+that delete fails, the checkpoint stays active and the post phase of the
+same step retries it. A failed delete in the post phase is not retried:
+GitHub runs the post phase once, and a re-run of the job is a new attempt
+that cannot open the old checkpoint, so it creates and deletes a new
+environment and leaves the old one. Remove the old one with the
+[cleanup mode](#cleanup-mode-periodic-vpc-maintenance) (`action: cleanup`
+with its VPC ID in `vpc_ids`) or with
+[`holodeck cleanup <vpc-id>`](../commands/cleanup.md). The VPC ID is in
+`$GITHUB_WORKSPACE/.cache/holodeck.yaml`, which the main phase writes for
+later steps of the job.
+
+The action reads no state back from the workspace:
+
+- A `status` in the `holodeck_config` file is ignored.
+- `holodeck_config` must name a regular file inside the workspace: an
+  absolute path, `..`, or a symbolic link that leads out of the workspace is
+  refused.
+- `holodeck_ssh_key` in the workspace must be a regular file, not a
+  symbolic link. The SSH key is kept in the checkpoint, not in
+  `$GITHUB_WORKSPACE/.cache`.
+- `$GITHUB_WORKSPACE/.cache/holodeck.yaml` is a copy of the record for later
+  steps. Changing or deleting it does not change what the post phase deletes.
+
+This protects against workflow steps that can write the workspace. Anyone
+who can change the runner's `HOME` or `GITHUB_STATE`, or who holds the
+cloud role the action uses, is outside this protection.
 
 ### Pinning to a specific version
 
