@@ -31,6 +31,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 )
 
 // nameTag is the tag that carries the environment name on every resource
@@ -68,7 +69,8 @@ func (e *OwnershipError) Error() string {
 //     or an unattached recorded gateway without Name=owner, is not owned;
 //   - the recorded cluster is in that VPC, carries Name=owner and has no
 //     node group s does not record;
-//   - each recorded IAM role is under /holodeck/ and carries Name=owner.
+//   - each recorded IAM role is under /holodeck/ and carries Name=owner,
+//     passed through internalaws.IAMTagValue as create tags it.
 //
 // A recorded resource that is gone passes. It returns an *OwnershipError
 // listing every problem, or "check eks environment <owner>: <op>: <cause>"
@@ -383,7 +385,8 @@ func (o *ownershipCheck) checkNodegroups(ctx context.Context) error {
 }
 
 // checkRoles checks that each recorded IAM role is under /holodeck/ and
-// carries Name=owner.
+// carries Name=owner as IAM stores it: create writes role tags through
+// internalaws.IAMTagValue.
 func (o *ownershipCheck) checkRoles(ctx context.Context) error {
 	for _, role := range []string{o.s.ClusterRoleName, o.s.NodeRoleName} {
 		if role == "" {
@@ -409,8 +412,8 @@ func (o *ownershipCheck) checkRoles(ctx context.Context) error {
 				name = aws.ToString(t.Value)
 			}
 		}
-		if name != o.owner {
-			o.problem("iam role %s is tagged Name=%q, not %q", role, name, o.owner)
+		if want := internalaws.IAMTagValue(o.owner); name != want {
+			o.problem("iam role %s is tagged Name=%q, not %q", role, name, want)
 		}
 	}
 	return nil

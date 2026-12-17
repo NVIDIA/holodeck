@@ -67,12 +67,7 @@ const maxTagValue = 256
 // and a workflow file name may hold any of them. EC2 and EKS accept the
 // value either way, so every resource carries the same one.
 func WorkflowTagValue(path string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.Is(unicode.Z, r) || unicode.IsNumber(r) || strings.ContainsRune("_.:/=+-@", r) {
-			return r
-		}
-		return '_'
-	}, path)
+	return tagValue(path)
 }
 
 // workflowPath returns the path of the workflow file that ref, a
@@ -92,4 +87,28 @@ func workflowPath(ref, repository string) string {
 		return ""
 	}
 	return WorkflowTagValue(path)
+}
+
+// IAMTagValue returns v with every rune outside IAM's tag value pattern,
+// [\p{L}\p{Z}\p{N}_.:/=+\-@]*, replaced by '_'. IAM refuses a whole
+// CreateRole over one such value, and the standard tags carry free text
+// from the GitHub context: the GITHUB_ACTOR of a GitHub App is
+// "<app>[bot]". EC2 and EKS tag values have no such pattern, so only role
+// tags go through it, and a check of a role tag compares it with the
+// expected value passed through IAMTagValue. A valid cluster name or region
+// is unchanged.
+func IAMTagValue(v string) string {
+	return tagValue(v)
+}
+
+// tagValue returns v with every rune outside [\p{L}\p{Z}\p{N}_.:/=+\-@]*,
+// the tag value pattern Elastic Load Balancing and IAM share, replaced by
+// '_'.
+func tagValue(v string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.Is(unicode.Z, r) || unicode.IsNumber(r) || strings.ContainsRune("_.:/=+-@", r) {
+			return r
+		}
+		return '_'
+	}, v)
 }
