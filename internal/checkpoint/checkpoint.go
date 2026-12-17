@@ -393,25 +393,32 @@ func (c *Checkpoint) WriteFile(name string, data []byte) error {
 // regular file with one link, owned by the checkpoint's owner, mode 0600.
 // The error wraps fs.ErrNotExist when name does not exist.
 func (c *Checkpoint) CheckFile(name string) error {
+	_, err := c.checkFile(name)
+	return err
+}
+
+// checkFile is CheckFile, returning the information it checked.
+func (c *Checkpoint) checkFile(name string) (fs.FileInfo, error) {
 	if err := checkName(name); err != nil {
-		return err
+		return nil, err
 	}
 	info, err := c.root.Lstat(name)
 	if err != nil {
-		return fmt.Errorf("checkpoint file %s: %w", name, err)
+		return nil, fmt.Errorf("checkpoint file %s: %w", name, err)
 	}
-	return checkOwned("checkpoint file "+name, info, c.uid, false)
+	if err := checkOwned("checkpoint file "+name, info, c.uid, false); err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 // ReadFile returns the content of name in the checkpoint's directory after
-// CheckFile, reading the file it checked.
+// CheckFile, reading the file it checked: it fails when the file it opens
+// is not the one that passed the checks.
 func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
-	if err := c.CheckFile(name); err != nil {
-		return nil, err
-	}
-	checked, err := c.root.Lstat(name)
+	checked, err := c.checkFile(name)
 	if err != nil {
-		return nil, fmt.Errorf("checkpoint file %s: %w", name, err)
+		return nil, err
 	}
 	f, err := c.root.Open(name)
 	if err != nil {
