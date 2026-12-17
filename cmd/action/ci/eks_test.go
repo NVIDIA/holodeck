@@ -574,6 +574,39 @@ func TestActionRetryAfterDeniedDelete(t *testing.T) {
 	require.NoDirExists(t, a.checkpointDir())
 }
 
+// TestActionPostRetriesDeniedRollback: when the main phase fails after the
+// environment exists and the account denies its rollback, the checkpoint
+// stays active, and the post phase of the same step, the only retry GitHub
+// runs, deletes the environment.
+// Mutation: remove the checkpoint after a failed rollback in create -> the
+// post phase finds no checkpoint and the cluster stays -> RED.
+func TestActionPostRetriesDeniedRollback(t *testing.T) {
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	uid, gid := useWorkspaceGroup(t, a.ws)
+	a.r.chown = func(*os.File, int, int) error { return errors.New("injected: operation not permitted") }
+	a.f.Store.FailNext("DeleteCluster", &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"})
+
+	err := a.create()
+
+	st := a.recorded().Status.EKS
+	require.EqualError(t, err, fmt.Sprintf("chown kubeconfig %[1]s to the workspace owner %[2]d:%[3]d: "+
+		"injected: operation not permitted\n"+
+		"failed to delete environment: delete eks environment %[4]s: "+
+		"teardown eks cluster %[4]s: delete cluster: api error AccessDenied: denied",
+		a.kubeconfig(), uid, gid, st.ClusterName))
+	require.Contains(t, a.f.Store.Clusters, st.ClusterName)
+	cp, err := checkpoint.NewStore(a.home).Open(a.handle())
+	require.NoError(t, err)
+	require.False(t, cp.Deleted())
+	require.NoError(t, cp.Close())
+	require.NoFileExists(t, a.kubeconfig())
+
+	require.NoError(t, a.post())
+
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	require.NoDirExists(t, a.checkpointDir())
+}
+
 // chownCall is one call of the runner's chown.
 type chownCall struct {
 	uid, gid int
