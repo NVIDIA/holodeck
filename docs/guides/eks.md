@@ -373,9 +373,17 @@ fails with
 creates them, so a `CreateCluster` or `CreateNodegroup` call that failed on
 the client after AWS made the resource, or a `create` killed during that
 call, leaves a cache that names it. A cache written by an earlier Holodeck
-after such a failure records the VPC but not the cluster; `delete` then
-reports `eks cluster <name> in vpc <vpc> is not recorded`, and that cluster
-has to be deleted by hand first.
+after such a failure does not name the resource:
+
+- After a failed `CreateCluster` it records the VPC but not the cluster.
+  `delete` reports `eks cluster <name> in vpc <vpc> is not recorded`; delete
+  that cluster by hand (`aws eks delete-cluster --name <name>`), then run
+  `delete` again.
+- After a failed `CreateNodegroup` it records the cluster but not the node
+  group. `delete` reports `node group <cluster>/<nodegroup> is not
+  recorded`; delete that node group by hand (`aws eks delete-nodegroup
+  --cluster-name <cluster> --nodegroup-name <nodegroup>`), wait until it is
+  gone, then run `delete` again.
 
 Every step treats NotFound as done, so running `delete` again after a partial
 failure finishes the teardown. AccessDenied is never treated as NotFound. A
