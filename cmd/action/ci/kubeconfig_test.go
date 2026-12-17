@@ -85,18 +85,39 @@ func openCheckpointDir(t *testing.T, a *actionRun) string {
 }
 
 // useWorkspaceGroup gives ws a group of the user's other than the
-// process's when there is one, and returns the owner and group of ws.
+// process's when chown accepts one, and returns the owner and group of ws.
+// When it accepts none, ws keeps the process's group, and an owner check
+// still compares the kubeconfig with the workspace but cannot tell a
+// skipped chown.
 func useWorkspaceGroup(t *testing.T, ws string) (int, int) {
+	t.Helper()
+	if _, ok := otherGroup(t, ws); !ok {
+		t.Log("chown accepts no group of the user's other than the process's: " +
+			"the owner checks cannot tell a skipped chown")
+	}
+	return pathOwner(t, ws)
+}
+
+// otherGroup gives path the first group of the user's, other than the
+// process's, that chown accepts, and returns it; it returns false when
+// chown accepts none. In a user namespace a supplementary group that is
+// not mapped reads as the overflow gid, which chown refuses with EINVAL.
+func otherGroup(t *testing.T, path string) (int, bool) {
 	t.Helper()
 	groups, err := os.Getgroups()
 	require.NoError(t, err)
 	for _, g := range groups {
-		if g != os.Getegid() {
-			require.NoError(t, os.Chown(ws, -1, g))
-			break
+		if g != os.Getegid() && os.Chown(path, -1, g) == nil {
+			return g, true
 		}
 	}
-	info, err := os.Stat(ws)
+	return 0, false
+}
+
+// pathOwner returns the owner and group of path.
+func pathOwner(t *testing.T, path string) (int, int) {
+	t.Helper()
+	info, err := os.Stat(path)
 	require.NoError(t, err)
 	st, ok := info.Sys().(*syscall.Stat_t)
 	require.True(t, ok)
