@@ -365,7 +365,8 @@ func saveState(file, name, value string) error {
 // link among them, so the file is written through os.Root under a new
 // random name, created exclusively, chowned and synced through its
 // descriptor, and renamed over kubeconfig: whatever was there is replaced,
-// never followed.
+// never followed. Once it is in place, cp records that this invocation
+// installed it, so that the delete removes it, and no other.
 func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 	data, err := cp.ReadFile(kubeconfigFile)
 	if err != nil {
@@ -408,6 +409,9 @@ func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 	if err := ws.Rename(tmp, kubeconfigFile); err != nil {
 		_ = ws.Remove(tmp)
 		return fmt.Errorf("install kubeconfig %s: %w", r.kubeconfig(), err)
+	}
+	if err := cp.MarkKubeconfigInstalled(); err != nil {
+		return fmt.Errorf("record the installed kubeconfig: %w", err)
 	}
 	return nil
 }

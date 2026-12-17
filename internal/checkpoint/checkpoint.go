@@ -187,6 +187,9 @@ type record struct {
 	Version int     `json:"version"`
 	State   string  `json:"state"`
 	Binding Binding `json:"binding"`
+	// Kubeconfig is set once the invocation installed a kubeconfig in the
+	// workspace.
+	Kubeconfig bool `json:"kubeconfig,omitempty"`
 }
 
 // Store creates and opens checkpoints under a base directory.
@@ -428,6 +431,18 @@ func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// MarkKubeconfigInstalled records that the invocation installed a
+// kubeconfig in the workspace, so that the phase that deletes the
+// environment removes it, and does not remove one it did not install.
+func (c *Checkpoint) MarkKubeconfigInstalled() error {
+	c.rec.Kubeconfig = true
+	return c.writeRecord()
+}
+
+// KubeconfigInstalled reports whether the checkpoint records that its
+// invocation installed a kubeconfig in the workspace.
+func (c *Checkpoint) KubeconfigInstalled() bool { return c.rec.Kubeconfig }
 
 // MarkDeleted records that the checkpoint's environment was deleted, so a
 // later Open sees Deleted and acts on nothing.

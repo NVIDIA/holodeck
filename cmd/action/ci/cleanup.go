@@ -77,9 +77,10 @@ func (r *runner) post() error {
 // it completes current, whose run and invocation fields the caller sets,
 // with the recorded environment's provider, name and region and the
 // caller's account, and checks it against the checkpoint's binding. On
-// success it marks the checkpoint deleted and removes it with the workspace
-// kubeconfig. A failed delete keeps the checkpoint active, so that a later
-// post phase retries.
+// success it marks the checkpoint deleted and removes it, with the
+// workspace kubeconfig when this invocation installed it. A failed delete
+// in the main phase keeps the checkpoint active, so that the post phase of
+// the same step retries.
 func (r *runner) deleteRecorded(cp *checkpoint.Checkpoint, current checkpoint.Binding) error {
 	data, err := cp.ReadFile(checkpoint.EnvironmentFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -122,13 +123,17 @@ func (r *runner) deleteRecorded(cp *checkpoint.Checkpoint, current checkpoint.Bi
 }
 
 // finish marks the checkpoint deleted, so that a replay of its handle
-// deletes nothing, then removes the workspace kubeconfig and the checkpoint.
+// deletes nothing, then removes the workspace kubeconfig, when the
+// checkpoint records that this invocation installed it, and the
+// checkpoint. Another Holodeck step of the job may own a kubeconfig there.
 func (r *runner) finish(cp *checkpoint.Checkpoint) error {
 	if err := cp.MarkDeleted(); err != nil {
 		return fmt.Errorf("mark checkpoint deleted: %w", err)
 	}
-	if err := removeWorkspaceFile(r.workspace, "kubeconfig"); err != nil {
-		r.log.Warning("Could not remove the kubeconfig: %v", err)
+	if cp.KubeconfigInstalled() {
+		if err := removeWorkspaceFile(r.workspace, kubeconfigFile); err != nil {
+			r.log.Warning("Could not remove the kubeconfig: %v", err)
+		}
 	}
 	if err := cp.Remove(); err != nil {
 		r.log.Warning("%v", err)
