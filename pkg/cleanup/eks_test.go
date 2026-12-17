@@ -348,7 +348,10 @@ func TestTeardownEKSPartialStatus(t *testing.T) {
 				_, err := f.IAM.CreateRole(ctx, &iam.CreateRoleInput{
 					RoleName: aws.String(role), Path: aws.String("/holodeck/"),
 					AssumeRolePolicyDocument: aws.String(`{"Version":"2012-10-17"}`),
-					Tags:                     []iamtypes.Tag{{Key: aws.String("Name"), Value: aws.String(testCluster)}},
+					Tags: []iamtypes.Tag{
+						{Key: aws.String("Name"), Value: aws.String(testCluster)},
+						{Key: aws.String("holodeck.nvidia.com/cluster"), Value: aws.String(testCluster)},
+					},
 				})
 				require.NoError(t, err)
 				_, err = f.IAM.AttachRolePolicy(ctx, &iam.AttachRolePolicyInput{
