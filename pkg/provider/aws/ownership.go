@@ -332,11 +332,20 @@ func (c *ownershipCheck) natGateway(id string) (bool, error) {
 		}
 		return false, fmt.Errorf("error describing NAT Gateway %s: %w", id, err)
 	}
-	if len(out.NatGateways) == 0 || out.NatGateways[0].State == types.NatGatewayStateDeleted {
+	if len(out.NatGateways) == 0 {
 		return false, nil
 	}
 	nat := out.NatGateways[0]
-	if err := c.match("NAT Gateway", id, nat.Tags, nameIs(c.env), nat.VpcId); err != nil {
+	err = c.match("NAT Gateway", id, nat.Tags, nameIs(c.env), nat.VpcId)
+	// EC2 reports a deleted NAT Gateway with its tags, VPC and addresses for
+	// about an hour. A delete that failed after the gateway was gone left its
+	// Elastic IP, so a deleted gateway that passes the check still names the
+	// IP to release. A deleted gateway counts as gone either way.
+	deleted := nat.State == types.NatGatewayStateDeleted
+	if err != nil {
+		if deleted {
+			return false, nil
+		}
 		return true, err
 	}
 	for _, address := range nat.NatGatewayAddresses {
@@ -344,7 +353,7 @@ func (c *ownershipCheck) natGateway(id string) (bool, error) {
 			c.natAllocationIDs = append(c.natAllocationIDs, aws.ToString(address.AllocationId))
 		}
 	}
-	return true, nil
+	return !deleted, nil
 }
 
 // instance treats a terminated instance as gone.
