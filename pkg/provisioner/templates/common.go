@@ -131,16 +131,6 @@ if command -v cloud-init &>/dev/null; then
     echo "[holodeck] cloud-init completed, proceeding with provisioning"
 fi
 
-# Configure package manager for non-interactive use
-case "${HOLODECK_PKG_MGR}" in
-    apt)
-        echo "APT::Get::AllowUnauthenticated 1;" | sudo tee /etc/apt/apt.conf.d/99allow-unauthenticated > /dev/null
-        ;;
-    dnf|yum)
-        # DNF/YUM are already non-interactive by default with -y flag
-        ;;
-esac
-
 # === HOLODECK IDEMPOTENCY FRAMEWORK ===
 
 export HOLODECK_STATE_DIR="/var/lib/holodeck/state"
@@ -331,11 +321,74 @@ holodeck_verify_kubernetes() {
 
 # === PACKAGE MANAGER ABSTRACTION ===
 
+# holodeck_remove_apt_unauthenticated_override FILE
+# Earlier holodeck versions wrote FILE with "APT::Get::AllowUnauthenticated 1;",
+# which lets every APT install on the host accept unauthenticated packages.
+# Remove FILE when it holds exactly that line. Keep a FILE with any other
+# content, or a link, for its owner to review; holodeck's own APT calls turn
+# the setting off on the command line either way.
+holodeck_remove_apt_unauthenticated_override() {
+    local file="$1"
+    if [[ ! -e "$file" ]] && [[ ! -L "$file" ]]; then
+        return 0
+    fi
+    if [[ ! -L "$file" ]] && [[ -f "$file" ]] && \
+       printf 'APT::Get::AllowUnauthenticated 1;\n' | cmp -s - "$file"; then
+        sudo rm -f "$file"
+        holodeck_log "INFO" "apt" "Removed ${file}, written by an earlier holodeck version"
+        return 0
+    fi
+    holodeck_log "WARN" "apt" \
+        "Keeping ${file}: it differs from the file earlier holodeck versions wrote; holodeck still installs only authenticated packages"
+}
+
+holodeck_remove_apt_unauthenticated_override /etc/apt/apt.conf.d/99allow-unauthenticated
+
+# holodeck_rpm_repo_requires_signed_metadata FILE
+# Stops unless every enabled section of the DNF repository FILE sets
+# repo_gpgcheck, so DNF checks the repository's signed metadata and, through
+# it, each package digest.
+holodeck_rpm_repo_requires_signed_metadata() {
+    local file="$1" unsigned
+    unsigned=$(awk '
+        function bool(v) {
+            v = tolower(v)
+            gsub(/[[:space:]]/, "", v)
+            return (v == "1" || v == "true" || v == "yes" || v == "on") ? 1 : 0
+        }
+        function value(line) {
+            sub(/^[^=]*=/, "", line)
+            return line
+        }
+        function flush() {
+            if (section != "" && enabled && !signed) {
+                out = out (out == "" ? "" : " ") section
+            }
+        }
+        /^[[:space:]]*\[/ {
+            flush()
+            section = $0
+            gsub(/^[[:space:]]*\[|\][[:space:]]*$/, "", section)
+            enabled = 1
+            signed = 0
+            next
+        }
+        /^[[:space:]]*enabled[[:space:]]*=/ { enabled = bool(value($0)); next }
+        /^[[:space:]]*repo_gpgcheck[[:space:]]*=/ { signed = bool(value($0)); next }
+        END { flush(); print out }
+    ' "$file")
+    if [[ -n "$unsigned" ]]; then
+        holodeck_error 5 "$COMPONENT" \
+            "${file} enables repositories without signed metadata: ${unsigned}" \
+            "Set repo_gpgcheck=1 in each enabled section of ${file}; earlier holodeck versions wrote repo_gpgcheck=0"
+    fi
+}
+
 # Update package cache
 pkg_update() {
     case "${HOLODECK_PKG_MGR}" in
         apt)
-            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
             ;;
         dnf)
             sudo dnf makecache --refresh
@@ -356,7 +409,7 @@ pkg_install() {
     case "${HOLODECK_PKG_MGR}" in
         apt)
             sudo DEBIAN_FRONTEND=noninteractive \
-                apt-get install -y --no-install-recommends "${packages[@]}"
+                apt-get -o APT::Get::AllowUnauthenticated=false install -y --no-install-recommends "${packages[@]}"
             ;;
         dnf)
             sudo dnf install -y --allowerasing "${packages[@]}"
@@ -378,7 +431,7 @@ pkg_install_version() {
     case "${HOLODECK_PKG_MGR}" in
         apt)
             sudo DEBIAN_FRONTEND=noninteractive \
-                apt-get install -y --no-install-recommends "${package}=${version}"
+                apt-get -o APT::Get::AllowUnauthenticated=false install -y --no-install-recommends "${package}=${version}"
             ;;
         dnf)
             sudo dnf install -y --allowerasing "${package}-${version}"

@@ -342,7 +342,7 @@ if [[ "${DOCKER_ALREADY_INSTALLED}" != "true" ]]; then
 
 holodeck_progress "$COMPONENT" 2 6 "Installing build dependencies"
 
-holodeck_retry 3 "$COMPONENT" sudo apt-get update
+holodeck_retry 3 "$COMPONENT" pkg_update
 holodeck_retry 3 "$COMPONENT" install_packages_with_retry \
     build-essential ca-certificates curl git libseccomp-dev pkg-config
 

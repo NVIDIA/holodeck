@@ -79,7 +79,7 @@ case "${HOLODECK_OS_FAMILY}" in
         sudo rm -rf /boot/*.old 2>/dev/null || true
 
         # Install new kernel and related packages
-        holodeck_retry 3 "$COMPONENT" sudo apt-get install --allow-downgrades -y \
+        holodeck_retry 3 "$COMPONENT" sudo apt-get install --allow-downgrades -o APT::Get::AllowUnauthenticated=false -y \
             "linux-image-${KERNEL_VERSION}" \
             "linux-headers-${KERNEL_VERSION}" \
             "linux-modules-${KERNEL_VERSION}"
