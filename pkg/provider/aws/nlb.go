@@ -169,12 +169,6 @@ func (p *Provider) createTargetGroup(cache *ClusterCache) error {
 	cache.TargetGroupArn = aws.ToString(tg.TargetGroupArn)
 
 	p.log.Info("Created target group: %s", cache.TargetGroupArn)
-
-	// Create listener to forward traffic from NLB to target group
-	if err := p.createListener(cache); err != nil {
-		return fmt.Errorf("error creating listener: %w", err)
-	}
-
 	cancelLoading(nil)
 	return nil
 }
@@ -264,9 +258,11 @@ func (p *Provider) registerTargets(cache *ClusterCache) error {
 	return nil
 }
 
-// deleteNLB deletes the Network Load Balancer and associated resources
+// deleteNLB deletes the listeners of the Network Load Balancer, its target
+// group, then the load balancer. It stops at the first error, so the load
+// balancer stays recorded until its target group is gone.
 func (p *Provider) deleteNLB(cache *ClusterCache) error {
-	if cache.LoadBalancerArn == "" {
+	if cache.LoadBalancerArn == "" && cache.TargetGroupArn == "" {
 		// No load balancer to delete
 		return nil
 	}
@@ -276,15 +272,22 @@ func (p *Provider) deleteNLB(cache *ClusterCache) error {
 	// Delete listener first (if exists)
 	if cache.TargetGroupArn != "" {
 		if err := p.deleteListener(cache); err != nil {
-			p.log.Warning("Error deleting listener: %v", err)
+			cancelLoading(logger.ErrLoadingFailed)
+			return fmt.Errorf("error deleting listener: %w", err)
 		}
 	}
 
 	// Delete target group
 	if cache.TargetGroupArn != "" {
 		if err := p.deleteTargetGroup(cache); err != nil {
-			p.log.Warning("Error deleting target group: %v", err)
+			cancelLoading(logger.ErrLoadingFailed)
+			return fmt.Errorf("error deleting target group: %w", err)
 		}
+	}
+
+	if cache.LoadBalancerArn == "" {
+		cancelLoading(nil)
+		return nil
 	}
 
 	// Delete load balancer

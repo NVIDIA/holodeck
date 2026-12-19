@@ -63,7 +63,8 @@ func (p *Provider) Delete() error {
 	p.ObjectMeta = *cacheEnv.ObjectMeta.DeepCopy()
 	p.Environment.Status = *cacheEnv.Status.DeepCopy()
 
-	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster)
+	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster,
+		propertyValue(&cacheEnv.Status, TargetGroupArn))
 	if err != nil {
 		return fmt.Errorf("error verifying AWS resources recorded in the cache: %w", err)
 	}

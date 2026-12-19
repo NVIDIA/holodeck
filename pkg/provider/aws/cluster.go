@@ -20,7 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
+	"slices"
 	"time"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -30,6 +30,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"golang.org/x/sync/errgroup"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // ClusterCache extends AWS cache with multinode-specific resources
@@ -104,7 +105,11 @@ func (p *Provider) IsMultinode() bool {
 // It refuses an environment without metadata.name before any request
 // (requireName), as Create does: it is exported and can be called on its
 // own.
-func (p *Provider) CreateCluster() error {
+//
+// Each step records the resources it made in the cache file before the next
+// step starts. When a step or a cache file write fails, rollbackCluster
+// deletes what the create made.
+func (p *Provider) CreateCluster() (err error) {
 	if err := p.requireName(); err != nil {
 		return err
 	}
@@ -118,107 +123,163 @@ func (p *Provider) CreateCluster() error {
 	}
 
 	cache := &ClusterCache{AWS: AWS{AvailabilityZone: p.selectedAvailabilityZone}}
-
+	// No resource exists yet, so a failed record needs no rollback.
 	if err := p.recordTarget(&cache.AWS, "Creating multinode cluster resources"); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = p.rollbackCluster(cache, err)
+		}
+	}()
 
-	// Phase 1: Create VPC and networking (reuse existing functions)
-	if err := p.createVPC(&cache.AWS); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating VPC")
-		return fmt.Errorf("error creating VPC: %w", err)
+	if err := p.recordCluster(cache, "Creating multinode cluster resources"); err != nil {
+		return err
 	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "VPC created")
 
-	if err := p.createSubnet(&cache.AWS); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating subnet")
-		return fmt.Errorf("error creating subnet: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Subnet created")
-
-	if err := p.createInternetGateway(&cache.AWS); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating Internet Gateway")
-		return fmt.Errorf("error creating Internet Gateway: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Internet Gateway created")
-
-	// Phase 1b: Create public subnet and route table for cluster instances.
 	// Cluster instances are placed in the public subnet with AssociatePublicIpAddress=true,
 	// so they have direct internet access via the IGW. NAT Gateway and private route table
-	// are NOT needed — skipping them avoids consuming scarce EIP quota (AWS limit: 5 per
+	// are NOT needed: skipping them avoids consuming scarce EIP quota (AWS limit: 5 per
 	// region), which caused CI failures when multiple jobs ran concurrently.
-	// The private subnet (created above) is retained for future SSM endpoint use.
-	if err := p.createPublicSubnet(&cache.AWS); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating public subnet")
-		return fmt.Errorf("error creating public subnet: %w", err)
+	// The private subnet is retained for future SSM endpoint use.
+	steps := []clusterStep{
+		{"error creating VPC", "VPC created", func() error { return p.createVPC(&cache.AWS) }},
+		{"error creating subnet", "Subnet created", func() error { return p.createSubnet(&cache.AWS) }},
+		{"error creating Internet Gateway", "Internet Gateway created", func() error { return p.createInternetGateway(&cache.AWS) }},
+		{"error creating public subnet", "Public subnet created", func() error { return p.createPublicSubnet(&cache.AWS) }},
+		{"error creating public route table", "Public route table created", func() error { return p.createPublicRouteTable(&cache.AWS) }},
+		{"error creating control-plane security group", "Control-plane Security Group created", func() error { return p.createControlPlaneSecurityGroup(cache) }},
+		{"error creating worker security group", "Worker Security Group created", func() error { return p.createWorkerSecurityGroup(cache) }},
 	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Public subnet created")
-
-	if err := p.createPublicRouteTable(&cache.AWS); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating public route table")
-		return fmt.Errorf("error creating public route table: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Public route table created")
-
-	// Phase 2: Create separate CP and Worker security groups
-	if err := p.createControlPlaneSecurityGroup(cache); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating control-plane security group")
-		return fmt.Errorf("error creating control-plane security group: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Control-plane Security Group created")
-
-	if err := p.createWorkerSecurityGroup(cache); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating worker security group")
-		return fmt.Errorf("error creating worker security group: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Worker Security Group created")
-
-	// Phase 3: Create load balancer for HA (if enabled)
 	if p.isHAEnabled() {
-		if err := p.createLoadBalancer(cache); err != nil {
-			_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating load balancer")
-			return fmt.Errorf("error creating load balancer: %w", err)
-		}
-		_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Load Balancer created")
+		steps = append(steps,
+			clusterStep{"error creating load balancer", "Load Balancer created", func() error { return p.createNLB(cache) }},
+			clusterStep{"error creating target group", "Target group created", func() error { return p.createTargetGroup(cache) }},
+			clusterStep{"error creating listener", "Listener created", func() error { return p.createListener(cache) }},
+		)
 	}
-
-	// Phase 4: Create control-plane instances
-	if err := p.createControlPlaneInstances(cache); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating control-plane instances")
-		return fmt.Errorf("error creating control-plane instances: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Control-plane instances created")
-
-	// Phase 5: Register control-plane instances with load balancer (if HA)
+	steps = append(steps, clusterStep{"error creating control-plane instances", "Control-plane instances created", func() error { return p.createControlPlaneInstances(cache) }})
 	if p.isHAEnabled() {
-		if err := p.registerTargets(cache); err != nil {
-			_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error registering targets")
-			return fmt.Errorf("error registering load balancer targets: %w", err)
-		}
+		steps = append(steps, clusterStep{"error registering load balancer targets", "Load balancer targets registered", func() error { return p.registerTargets(cache) }})
 	}
-
-	// Phase 6: Create worker instances (if any)
 	if p.Spec.Cluster.Workers != nil && p.Spec.Cluster.Workers.Count > 0 {
-		if err := p.createWorkerInstances(cache); err != nil {
-			_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error creating worker instances")
-			return fmt.Errorf("error creating worker instances: %w", err)
+		steps = append(steps, clusterStep{"error creating worker instances", "Worker instances created", func() error { return p.createWorkerInstances(cache) }})
+	}
+	// Calico networking requires the Source/Destination Check off on every instance.
+	steps = append(steps, clusterStep{"error disabling source/destination check", "Source/Destination Check disabled", func() error { return p.disableSourceDestCheck(cache) }})
+
+	for _, step := range steps {
+		if err := step.run(); err != nil {
+			return fmt.Errorf("%s: %w", step.fail, err)
 		}
-		_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Worker instances created")
+		if err := p.recordCluster(cache, step.done); err != nil {
+			return err
+		}
 	}
 
-	// Phase 7: Disable Source/Destination Check on all instances (required for Calico)
-	if err := p.disableSourceDestCheck(cache); err != nil {
-		_ = p.updateDegradedCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Error disabling source/dest check")
-		return fmt.Errorf("error disabling source/destination check: %w", err)
-	}
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Source/Destination Check disabled")
-
-	// Update status with cluster information
 	if err := p.updateClusterStatus(cache); err != nil {
 		return fmt.Errorf("error updating cluster status: %w", err)
 	}
 
 	return nil
+}
+
+// clusterStep is one step of CreateCluster.
+type clusterStep struct {
+	// fail prefixes the error of run.
+	fail string
+	// done is the Progressing message recorded once run succeeded.
+	done string
+	run  func() error
+}
+
+// recordCluster records in the cache file the resources the create made so
+// far, with a Progressing condition that carries message.
+func (p *Provider) recordCluster(cache *ClusterCache, message string) error {
+	p.setClusterRecord(cache, "Creating", "Pending")
+	return p.writeClusterRecord(getProgressingConditions("v1alpha1.Creating", message))
+}
+
+// setClusterRecord sets the environment status to record the resources in
+// cache: their IDs and the target group in the status properties, the nodes
+// and the load balancer in status.cluster. phase is the cluster phase,
+// nodePhase the phase of every node.
+func (p *Provider) setClusterRecord(cache *ClusterCache, phase, nodePhase string) {
+	p.Environment.Status.Properties = append(awsProperties(&cache.AWS),
+		v1alpha1.Properties{Name: TargetGroupArn, Value: cache.TargetGroupArn})
+
+	var nodes []v1alpha1.NodeStatus
+	for _, inst := range slices.Concat(cache.ControlPlaneInstances, cache.WorkerInstances) {
+		nodes = append(nodes, v1alpha1.NodeStatus{
+			Name:        inst.Name,
+			Role:        inst.Role,
+			InstanceID:  inst.InstanceID,
+			PublicIP:    inst.PublicIP,
+			PrivateIP:   inst.PrivateIP,
+			SSHUsername: inst.SSHUsername,
+			Phase:       nodePhase,
+		})
+	}
+	// #nosec G115 -- node count is bounded by cluster spec, will never overflow int32
+	nodeCount := int32(len(nodes))
+	status := &v1alpha1.ClusterStatus{
+		Nodes:                nodes,
+		TotalNodes:           nodeCount,
+		Phase:                phase,
+		ControlPlaneEndpoint: cache.PublicDnsName,
+		LoadBalancerDNS:      cache.LoadBalancerDNS,
+	}
+	if nodePhase == "Ready" {
+		status.ReadyNodes = nodeCount
+	}
+	if cache.LoadBalancerDNS != "" {
+		status.ControlPlaneEndpoint = cache.LoadBalancerDNS
+	}
+	p.Environment.Status.Cluster = status
+}
+
+// writeClusterRecord writes the environment status to the cache file with
+// conditions.
+func (p *Provider) writeClusterRecord(conditions []metav1.Condition) error {
+	env := p.DeepCopy()
+	env.Status.Conditions = conditions
+	if err := p.writeCacheFile(env); err != nil {
+		return fmt.Errorf("error recording cluster resources in the cache file: %w", err)
+	}
+	return nil
+}
+
+// rollbackCluster deletes the resources a failed create made, in reverse
+// dependency order, once they passed the ownership checks Delete makes. It
+// acts on the IDs the create's own requests returned, recorded or not. It
+// returns createErr when the rollback completes. Otherwise the cache file
+// keeps the record of every resource and a Degraded condition with both
+// errors, so holodeck delete can finish, and it returns both errors.
+func (p *Provider) rollbackCluster(cache *ClusterCache, createErr error) error {
+	p.log.Warning("Creation failed, rolling back created resources...")
+	p.setClusterRecord(cache, "Failed", "Failed")
+	if err := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", createErr.Error())); err != nil {
+		p.log.Warning("Failed to record the failed create: %v", err)
+	}
+
+	owned, err := p.verifyRecordedResources(p.ObjectMeta.Name, &cache.AWS, p.Environment.Status.Cluster, cache.TargetGroupArn)
+	if err == nil {
+		err = p.delete(&owned.cache, owned.instanceIDs, owned.nlb)
+	}
+	if err == nil {
+		message := fmt.Sprintf("%v; the resources the create made are deleted", createErr)
+		if err := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", message)); err != nil {
+			p.log.Warning("Failed to record the rollback: %v", err)
+		}
+		return createErr
+	}
+
+	err = fmt.Errorf("%w; error rolling back the create, the cache file %s records the resources that may remain: %w",
+		createErr, p.cacheFile, err)
+	if werr := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", err.Error())); werr != nil {
+		return fmt.Errorf("%w; %w", err, werr)
+	}
+	return err
 }
 
 // isHAEnabled returns true if HA is enabled for the cluster
@@ -545,17 +606,23 @@ func (p *Provider) createControlPlaneInstances(cache *ClusterCache) error {
 
 	cancel := p.log.Loading("Creating %d control-plane instance(s)", count)
 
-	instances, err := p.createInstances(
+	instances, err := p.launchInstances(
 		cache, count, NodeRoleControlPlane,
 		cpSpec.InstanceType, cpSpec.RootVolumeSizeGB,
 		cpSpec.OS, cpSpec.Image,
+		func(info InstanceInfo) error {
+			cache.ControlPlaneInstances = append(cache.ControlPlaneInstances, info)
+			return p.recordCluster(cache, fmt.Sprintf("Instance %s launched", info.Name))
+		},
 	)
+	// Keep every instance that launched, failed or not, so a rollback
+	// terminates it.
+	cache.ControlPlaneInstances = instances
 	if err != nil {
 		cancel(logger.ErrLoadingFailed)
 		return err
 	}
 
-	cache.ControlPlaneInstances = instances
 	// Set the first control-plane as the primary instance for backward compatibility
 	if len(instances) > 0 {
 		cache.Instanceid = instances[0].InstanceID
@@ -576,17 +643,23 @@ func (p *Provider) createWorkerInstances(cache *ClusterCache) error {
 	count := int(wSpec.Count)
 	cancel := p.log.Loading("Creating %d worker instance(s)", count)
 
-	instances, err := p.createInstances(
+	instances, err := p.launchInstances(
 		cache, count, NodeRoleWorker,
 		wSpec.InstanceType, wSpec.RootVolumeSizeGB,
 		wSpec.OS, wSpec.Image,
+		func(info InstanceInfo) error {
+			cache.WorkerInstances = append(cache.WorkerInstances, info)
+			return p.recordCluster(cache, fmt.Sprintf("Instance %s launched", info.Name))
+		},
 	)
+	// Keep every instance that launched, failed or not, so a rollback
+	// terminates it.
+	cache.WorkerInstances = instances
 	if err != nil {
 		cancel(logger.ErrLoadingFailed)
 		return err
 	}
 
-	cache.WorkerInstances = instances
 	cancel(nil)
 	return nil
 }
@@ -600,6 +673,38 @@ func (p *Provider) createInstances(
 	rootVolumeSizeGB *int32,
 	os string,
 	image *v1alpha1.Image,
+) ([]InstanceInfo, error) {
+	return p.launchInstances(cache, count, role, instanceType, rootVolumeSizeGB, os, image, nil)
+}
+
+// instanceEvent reports on one instance launchInstances starts: once
+// RunInstances returned its ID (done false), then once it is running and
+// described, or failed (done true).
+type instanceEvent struct {
+	index int
+	info  InstanceInfo
+	done  bool
+	err   error
+	// recorded, on a launch event, is closed once the instance is recorded.
+	recorded chan struct{}
+}
+
+// launchInstances creates count EC2 instances with the specified role in
+// parallel. It calls launched, when not nil, on the calling goroutine for
+// each instance as soon as RunInstances returns its ID; the wait for the
+// instance to run starts once launched returned. It returns every instance
+// that launched, in index order, even when it also returns an error; the
+// instances whose wait or describe failed carry only their ID, role, name
+// and SSH username.
+func (p *Provider) launchInstances(
+	cache *ClusterCache,
+	count int,
+	role NodeRole,
+	instanceType string,
+	rootVolumeSizeGB *int32,
+	os string,
+	image *v1alpha1.Image,
+	launched func(InstanceInfo) error,
 ) ([]InstanceInfo, error) {
 	// Resolve AMI for this node pool
 	// Determine architecture: prefer explicit spec, then infer from instance type
@@ -643,20 +748,16 @@ func (p *Provider) createInstances(
 		return nil, fmt.Errorf("error getting root device name: %w", err)
 	}
 
-	// Create instances in parallel
-	var wg sync.WaitGroup
-	instancesChan := make(chan InstanceInfo, count)
-	errorsChan := make(chan error, count)
+	// Create instances in parallel. Each goroutine sends one event once
+	// RunInstances returned, and one final event.
+	events := make(chan instanceEvent, 2*count)
 
 	// Copy tags to avoid data race if p.Tags is modified during creation
 	tagsCopy := make([]types.Tag, len(p.Tags))
 	copy(tagsCopy, p.Tags)
 
 	for i := 0; i < count; i++ {
-		wg.Add(1)
 		go func(index int) {
-			defer wg.Done()
-
 			instanceName := fmt.Sprintf("%s-%s-%d", p.ObjectMeta.Name, role, index)
 			// Filter out the Name tag from p.Tags to avoid duplicates
 			var tags []types.Tag
@@ -716,11 +817,23 @@ func (p *Provider) createInstances(
 			instanceOut, err := p.ec2.RunInstances(ctxRun, instanceIn)
 			cancelRun()
 			if err != nil {
-				errorsChan <- fmt.Errorf("error creating instance %s: %w", instanceName, err)
+				events <- instanceEvent{index: index, done: true, err: fmt.Errorf("error creating instance %s: %w", instanceName, err)}
 				return
 			}
 
 			instanceID := *instanceOut.Instances[0].InstanceId
+			info := InstanceInfo{
+				InstanceID:  instanceID,
+				Role:        string(role),
+				Name:        instanceName,
+				SSHUsername: resolved.SSHUsername,
+			}
+			recorded := make(chan struct{})
+			events <- instanceEvent{index: index, info: info, recorded: recorded}
+			<-recorded
+			fail := func(err error) {
+				events <- instanceEvent{index: index, info: info, done: true, err: err}
+			}
 
 			// Wait for instance to be running
 			waiterOptions := []func(*ec2.InstanceRunningWaiterOptions){
@@ -736,7 +849,7 @@ func (p *Provider) createInstances(
 			if err = waiter.Wait(ctxWait, &ec2.DescribeInstancesInput{
 				InstanceIds: []string{instanceID},
 			}, 5*time.Minute, waiterOptions...); err != nil {
-				errorsChan <- fmt.Errorf("error waiting for instance %s: %w", instanceName, err)
+				fail(fmt.Errorf("error waiting for instance %s: %w", instanceName, err))
 				return
 			}
 
@@ -745,20 +858,14 @@ func (p *Provider) createInstances(
 				InstanceIds: []string{instanceID},
 			})
 			if err != nil {
-				errorsChan <- fmt.Errorf("error describing instance %s: %w", instanceName, err)
+				fail(fmt.Errorf("error describing instance %s: %w", instanceName, err))
 				return
 			}
 
 			inst := instanceRunning.Reservations[0].Instances[0]
-			info := InstanceInfo{
-				InstanceID:  instanceID,
-				PublicDNS:   aws.ToString(inst.PublicDnsName),
-				PublicIP:    aws.ToString(inst.PublicIpAddress),
-				PrivateIP:   aws.ToString(inst.PrivateIpAddress),
-				Role:        string(role),
-				Name:        instanceName,
-				SSHUsername: resolved.SSHUsername,
-			}
+			info.PublicDNS = aws.ToString(inst.PublicDnsName)
+			info.PublicIP = aws.ToString(inst.PublicIpAddress)
+			info.PrivateIP = aws.ToString(inst.PrivateIpAddress)
 
 			if len(inst.NetworkInterfaces) > 0 {
 				info.NetworkInterface = aws.ToString(inst.NetworkInterfaces[0].NetworkInterfaceId)
@@ -777,29 +884,40 @@ func (p *Provider) createInstances(
 				}
 			}
 
-			instancesChan <- info
+			events <- instanceEvent{index: index, info: info, done: true}
 		}(i)
 	}
 
-	wg.Wait()
-	close(instancesChan)
-	close(errorsChan)
-
-	// Collect errors
+	// Collect events until every goroutine sent its final one.
+	infos := make([]InstanceInfo, count)
 	var errs []error
-	for err := range errorsChan {
-		errs = append(errs, err)
+	for pending := count; pending > 0; {
+		ev := <-events
+		if !ev.done {
+			if launched != nil {
+				if err := launched(ev.info); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			close(ev.recorded)
+			continue
+		}
+		pending--
+		if ev.err != nil {
+			errs = append(errs, ev.err)
+		}
+		infos[ev.index] = ev.info
+	}
+
+	var instances []InstanceInfo
+	for _, info := range infos {
+		if info.InstanceID != "" {
+			instances = append(instances, info)
+		}
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("errors creating instances: %w", errors.Join(errs...))
+		return instances, fmt.Errorf("errors creating instances: %w", errors.Join(errs...))
 	}
-
-	// Collect instances
-	var instances []InstanceInfo
-	for info := range instancesChan {
-		instances = append(instances, info)
-	}
-
 	return instances, nil
 }
 
@@ -845,67 +963,11 @@ func (p *Provider) disableSourceDestCheck(cache *ClusterCache) error {
 	return nil
 }
 
-// createLoadBalancer creates an NLB for HA control plane
-func (p *Provider) createLoadBalancer(cache *ClusterCache) error {
-	// Create Network Load Balancer
-	if err := p.createNLB(cache); err != nil {
-		return fmt.Errorf("error creating NLB: %w", err)
-	}
-
-	// Create target group for Kubernetes API (port 6443)
-	if err := p.createTargetGroup(cache); err != nil {
-		return fmt.Errorf("error creating target group: %w", err)
-	}
-
-	return nil
-}
-
-// updateClusterStatus updates the environment status with cluster information
+// updateClusterStatus records the cluster as Ready and the environment as
+// Available in the cache file.
 func (p *Provider) updateClusterStatus(cache *ClusterCache) error {
-	// Build node status list
-	var nodes []v1alpha1.NodeStatus
-
-	for _, inst := range cache.ControlPlaneInstances {
-		nodes = append(nodes, v1alpha1.NodeStatus{
-			Name:        inst.Name,
-			Role:        inst.Role,
-			InstanceID:  inst.InstanceID,
-			PublicIP:    inst.PublicIP,
-			PrivateIP:   inst.PrivateIP,
-			SSHUsername: inst.SSHUsername,
-			Phase:       "Ready",
-		})
-	}
-
-	for _, inst := range cache.WorkerInstances {
-		nodes = append(nodes, v1alpha1.NodeStatus{
-			Name:        inst.Name,
-			Role:        inst.Role,
-			InstanceID:  inst.InstanceID,
-			PublicIP:    inst.PublicIP,
-			PrivateIP:   inst.PrivateIP,
-			SSHUsername: inst.SSHUsername,
-			Phase:       "Ready",
-		})
-	}
-
-	// Update environment status
-	// #nosec G115 -- node count is bounded by cluster spec, will never overflow int32
-	nodeCount := int32(len(nodes))
-	p.Environment.Status.Cluster = &v1alpha1.ClusterStatus{
-		Nodes:                nodes,
-		TotalNodes:           nodeCount,
-		ReadyNodes:           nodeCount,
-		Phase:                "Ready",
-		ControlPlaneEndpoint: cache.PublicDnsName,
-	}
-
-	if cache.LoadBalancerDNS != "" {
-		p.Environment.Status.Cluster.LoadBalancerDNS = cache.LoadBalancerDNS
-		p.Environment.Status.Cluster.ControlPlaneEndpoint = cache.LoadBalancerDNS
-	}
-
-	return p.updateAvailableCondition(*p.Environment, &cache.AWS)
+	p.setClusterRecord(cache, "Ready", "Ready")
+	return p.writeClusterRecord(getAvailableConditions())
 }
 
 // TODO: Add ELBv2 support for HA load balancer

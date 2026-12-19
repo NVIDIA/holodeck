@@ -87,11 +87,12 @@ func recordedInstanceIDs(cache *AWS, cluster *v1alpha1.ClusterStatus) []string {
 
 // verifyRecordedResources describes every resource the cache file records
 // and checks it belongs to the environment named envName: its Name tag is the
-// one Create gives it and it is in the recorded VPC. It makes no request that
-// changes a resource. A resource that is gone counts as deleted. A resource
-// that exists and fails the check makes it return an *OwnershipError; an
-// error describing a resource is returned as is.
-func (p *Provider) verifyRecordedResources(envName string, cache *AWS, cluster *v1alpha1.ClusterStatus) (*ownedResources, error) {
+// one Create gives it and it is in the recorded VPC. tgArn is the recorded
+// target group of an HA cluster, "" when none is recorded. It makes no
+// request that changes a resource. A resource that is gone counts as
+// deleted. A resource that exists and fails the check makes it return an
+// *OwnershipError; an error describing a resource is returned as is.
+func (p *Provider) verifyRecordedResources(envName string, cache *AWS, cluster *v1alpha1.ClusterStatus, tgArn string) (*ownedResources, error) {
 	owned := &ownedResources{cache: *cache}
 	c := &ownershipCheck{p: p, env: envName, vpcID: cache.Vpcid}
 	o := &owned.cache
@@ -152,6 +153,29 @@ func (p *Provider) verifyRecordedResources(envName string, cache *AWS, cluster *
 			return nil, err
 		}
 		owned.nlb = nlb
+	}
+
+	// A recorded target group is the one to delete, whether or not a
+	// listener attaches it to the load balancer: a create that failed
+	// before its listener leaves it unattached.
+	if tgArn != "" {
+		lbArn := ""
+		if owned.nlb != nil {
+			lbArn = owned.nlb.LoadBalancerArn
+			owned.nlb.TargetGroupArn = ""
+		}
+		exists, err := c.targetGroup(tgArn, lbArn)
+		if err != nil {
+			return nil, err
+		}
+		if !exists {
+			p.log.Info("Target group %s is already deleted", tgArn)
+		} else {
+			if owned.nlb == nil {
+				owned.nlb = &ClusterCache{}
+			}
+			owned.nlb.TargetGroupArn = tgArn
+		}
 	}
 
 	return owned, nil
@@ -354,6 +378,46 @@ func (c *ownershipCheck) natGateway(id string) (bool, error) {
 		}
 	}
 	return !deleted, nil
+}
+
+// targetGroup checks the recorded target group: its name is the one Create
+// gives it, it is in the recorded VPC, and no load balancer other than
+// lbArn, the recorded one, uses it. ELBv2 target group names are unique in
+// an account and region.
+func (c *ownershipCheck) targetGroup(arn, lbArn string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), elbv2APITimeout)
+	defer cancel()
+	out, err := c.p.elbv2.DescribeTargetGroups(ctx, &elasticloadbalancingv2.DescribeTargetGroupsInput{
+		TargetGroupArns: []string{arn},
+	})
+	if err != nil {
+		if isTargetGroupNotFoundError(err.Error()) {
+			return false, nil
+		}
+		return false, fmt.Errorf("error describing target group %s: %w", arn, err)
+	}
+	if len(out.TargetGroups) == 0 {
+		return false, nil
+	}
+	tg := out.TargetGroups[0]
+	fail := func(format string, args ...any) error {
+		return &OwnershipError{Environment: c.env, Resource: "target group", ID: arn, Reason: fmt.Sprintf(format, args...)}
+	}
+	if c.env == "" {
+		return true, fail("the cache file records no environment name")
+	}
+	if name := aws.ToString(tg.TargetGroupName); name != targetGroupName(c.env) {
+		return true, fail("its name is %q", name)
+	}
+	if vpcID := aws.ToString(tg.VpcId); vpcID != c.vpcID {
+		return true, fail("it is in VPC %q, the cache file records VPC %q", vpcID, c.vpcID)
+	}
+	for _, used := range tg.LoadBalancerArns {
+		if used != lbArn {
+			return true, fail("load balancer %s uses it", used)
+		}
+	}
+	return true, nil
 }
 
 // instance treats a terminated instance as gone.

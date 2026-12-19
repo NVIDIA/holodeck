@@ -58,6 +58,9 @@ const (
 	WorkerSecurityGroupID string = "worker-security-group-id"
 	EIPAllocationID       string = "eip-allocation-id"
 	IAMInstanceProfileArn string = "iam-instance-profile-arn"
+	// TargetGroupArn records the target group of an HA cluster's load
+	// balancer.
+	TargetGroupArn string = "target-group-arn"
 )
 
 // Status properties that record where an environment lives. Create writes
