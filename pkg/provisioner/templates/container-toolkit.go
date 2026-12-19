@@ -607,6 +607,7 @@ type ContainerToolkit struct {
 	GitRepo     string
 	GitRef      string
 	GitCommit   string // Resolved short SHA
+	ImageDigest string // Packaging image digest for git source
 	TrackBranch string // For latest source
 }
 

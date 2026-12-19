@@ -1053,6 +1053,13 @@ type CTKGitSpec struct {
 	// Examples: "v1.17.3", "refs/tags/v1.17.3", "refs/heads/main", "abc123"
 	// +required
 	Ref string `json:"ref"`
+
+	// ImageDigest is the digest (sha256:<64 lowercase hex digits>) of a
+	// ghcr.io/nvidia/container-toolkit packaging image built from Ref.
+	// When set, the packages are installed from the image with this
+	// digest. When empty, the toolkit is built from source.
+	// +optional
+	ImageDigest string `json:"imageDigest,omitempty"`
 }
 
 // CTKLatestSpec defines configuration for latest branch tracking.
