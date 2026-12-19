@@ -213,6 +213,78 @@ holodeck_mark_installed "$COMPONENT" "$FINAL_VERSION"
 holodeck_log "INFO" "$COMPONENT" "Successfully installed containerd ${FINAL_VERSION}"
 `
 
+// containerdSourceRuntimeFuncs defines the shell helpers the source-build
+// templates use to install runc and to point containerd at it.
+const containerdSourceRuntimeFuncs = `
+# holodeck_install_runc URL SHA256 PREVIOUS_SHA256 DEST WORK_DIR
+# Installs the runc binary at URL to DEST once its SHA-256 matches SHA256.
+# An existing DEST is kept when it matches SHA256 with root ownership and
+# mode 0755. It is replaced only when it matches SHA256 or PREVIOUS_SHA256,
+# the release earlier holodeck versions installed. Any other file stops the
+# install, so a runtime holodeck did not install is never overwritten.
+holodeck_install_runc() {
+    local url="$1" want="$2" prev="$3" dest="$4" work="$5"
+    local have staged
+    if [[ -L "$dest" ]] || { [[ -e "$dest" ]] && [[ ! -f "$dest" ]]; }; then
+        holodeck_error 5 "$COMPONENT" "${dest} exists and is not a regular file" \
+            "Remove ${dest}, then rerun the installer"
+    fi
+    if [[ -f "$dest" ]]; then
+        have=$(sha256sum "$dest" | awk '{print $1}')
+        if [[ "$have" == "$want" ]] && \
+           [[ "$(stat -c '%u:%g:%a' "$dest")" == "$(sudo id -u):$(sudo id -g):755" ]]; then
+            holodeck_log "INFO" "$COMPONENT" "runc at ${dest} matches sha256 ${want}"
+            return 0
+        fi
+        if [[ "$have" != "$want" ]] && [[ "$have" != "$prev" ]]; then
+            holodeck_error 5 "$COMPONENT" "Unexpected runc at ${dest} (sha256 ${have})" \
+                "Holodeck replaces only runc binaries it installed; move ${dest} aside, then rerun"
+        fi
+        holodeck_log "INFO" "$COMPONENT" "Replacing runc at ${dest} (sha256 ${have})"
+    fi
+    staged="${work}/runc.download"
+    rm -f "$staged"
+    if ! curl -fsSL --proto '=https' --proto-redir '=https' -o "$staged" "$url"; then
+        holodeck_error 3 "$COMPONENT" "Failed to download ${url}"
+    fi
+    have=$(sha256sum "$staged" | awk '{print $1}')
+    if [[ "$have" != "$want" ]]; then
+        holodeck_error 5 "$COMPONENT" "runc download ${url} has sha256 ${have}, expected ${want}"
+    fi
+    sudo install -d -m 0755 "$(dirname "$dest")"
+    sudo install -m 0755 "$staged" "${dest}.holodeck-new"
+    sudo mv -f "${dest}.holodeck-new" "$dest"
+    holodeck_log "INFO" "$COMPONENT" "Installed runc at ${dest} (sha256 ${want})"
+}
+
+# holodeck_pin_runc_handler CONFIG RUNC
+# Sets BinaryName of the default CRI runc handler in CONFIG to RUNC, so the
+# handler runs that binary whatever the service's search path holds.
+holodeck_pin_runc_handler() {
+    local config="$1" runc="$2"
+    sudo sed -i -E \
+        '/containerd\.runtimes\.runc\.options\]/,/^[[:space:]]*\[/{s|^([[:space:]]*)BinaryName = .*|\1BinaryName = "'"${runc}"'"|}' \
+        "$config"
+    if ! sudo grep -qxE '[[:space:]]*BinaryName = "'"${runc}"'"' "$config"; then
+        holodeck_error 5 "$COMPONENT" "Could not point the default runc handler at ${runc}" \
+            "Check the runc options table in ${config}"
+    fi
+}
+`
+
+// containerdSourceRuncInstall installs the pinned runc release. The digests
+// come from the signed runc.sha256sum of each release. RUNC_PREVIOUS_SHA256
+// is runc 1.2.3, which earlier holodeck versions installed.
+const containerdSourceRuncInstall = `
+RUNC_VERSION="1.6.1"
+case "${GO_ARCH}" in
+    amd64) RUNC_SHA256="6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"; RUNC_PREVIOUS_SHA256="e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d" ;;
+    arm64) RUNC_SHA256="ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"; RUNC_PREVIOUS_SHA256="4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451" ;;
+    *) holodeck_error 2 "$COMPONENT" "No pinned runc release for ${GO_ARCH}" ;;
+esac
+holodeck_install_runc "https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.${GO_ARCH}" "${RUNC_SHA256}" "${RUNC_PREVIOUS_SHA256}" /usr/local/sbin/runc "${WORK_DIR}"
+`
+
 // containerdGitTemplate builds and installs containerd from source.
 const containerdGitTemplate = `
 COMPONENT="containerd"
@@ -220,7 +292,7 @@ SOURCE="git"
 GIT_REPO="{{.GitRepo}}"
 GIT_REF="{{.GitRef}}"
 GIT_COMMIT="{{.GitCommit}}"
-
+` + containerdSourceRuntimeFuncs + `
 holodeck_progress "$COMPONENT" 1 6 "Checking existing installation"
 
 # Check if already installed with this commit
@@ -285,16 +357,10 @@ fi
 
 holodeck_progress "$COMPONENT" 5 6 "Installing binaries"
 
+# Install the pinned runc release before containerd, so a failed or
+# tampered download stops the install before containerd is replaced.
+` + containerdSourceRuncInstall + `
 sudo make install
-
-# Install runc if not present
-RUNC_VERSION="1.2.3"
-if [[ ! -f /usr/local/sbin/runc ]]; then
-    ARCH="${GO_ARCH}"
-    curl -fsSL -o "runc.${ARCH}" \
-        "https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.${ARCH}"
-    sudo install -m 755 "runc.${ARCH}" /usr/local/sbin/runc
-fi
 
 # Install CNI plugins if not present
 CNI_VERSION="v1.6.2"
@@ -312,6 +378,7 @@ sudo mkdir -p /etc/containerd
 containerd config default | sudo tee /etc/containerd/config.toml > /dev/null
 sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/g' /etc/containerd/config.toml
 sudo sed -i '/\[plugins.*cri.*\.cni\]/,/^\[/{s|conf_dir = .*|conf_dir = "/etc/cni/net.d"|; s|bin_dir = .*|bin_dir = "/opt/cni/bin"|}' /etc/containerd/config.toml
+holodeck_pin_runc_handler /etc/containerd/config.toml /usr/local/sbin/runc
 
 # Disable the image-verifier bindir plugin if present (containerd 2.x feature)
 if grep -q 'io.containerd.image-verifier.v1.bindir' /etc/containerd/config.toml 2>/dev/null; then
@@ -325,6 +392,7 @@ if [[ ! -f /etc/systemd/system/containerd.service ]]; then
 Description=containerd container runtime
 After=network.target local-fs.target
 [Service]
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/usr/local/bin/containerd
 Type=notify
 Delegate=yes
@@ -377,7 +445,7 @@ COMPONENT="containerd"
 SOURCE="latest"
 GIT_REPO="{{.GitRepo}}"
 TRACK_BRANCH="{{.TrackBranch}}"
-
+` + containerdSourceRuntimeFuncs + `
 holodeck_progress "$COMPONENT" 1 6 "Resolving latest commit on ${TRACK_BRANCH}"
 
 if [[ -z "${GIT_REPO}" ]]; then
@@ -449,16 +517,12 @@ fi
 
 holodeck_progress "$COMPONENT" 5 6 "Installing binaries"
 
+# Install the pinned runc release before containerd, so a failed or
+# tampered download stops the install before containerd is replaced.
+` + containerdSourceRuncInstall + `
 sudo make install
 
-# Install runc and CNI if not present (same as git template)
-RUNC_VERSION="1.2.3"
-if [[ ! -f /usr/local/sbin/runc ]]; then
-    ARCH="${GO_ARCH}"
-    curl -fsSL -o "runc.${ARCH}" \
-        "https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.${ARCH}"
-    sudo install -m 755 "runc.${ARCH}" /usr/local/sbin/runc
-fi
+# Install CNI plugins if not present (same as git template)
 CNI_VERSION="v1.6.2"
 if [[ ! -f /opt/cni/bin/bridge ]]; then
     ARCH="${GO_ARCH}"
@@ -474,6 +538,7 @@ sudo mkdir -p /etc/containerd
 containerd config default | sudo tee /etc/containerd/config.toml > /dev/null
 sudo sed -i 's/SystemdCgroup = false/SystemdCgroup = true/g' /etc/containerd/config.toml
 sudo sed -i '/\[plugins.*cri.*\.cni\]/,/^\[/{s|conf_dir = .*|conf_dir = "/etc/cni/net.d"|; s|bin_dir = .*|bin_dir = "/opt/cni/bin"|}' /etc/containerd/config.toml
+holodeck_pin_runc_handler /etc/containerd/config.toml /usr/local/sbin/runc
 
 # Disable the image-verifier bindir plugin if present (containerd 2.x feature)
 if grep -q 'io.containerd.image-verifier.v1.bindir' /etc/containerd/config.toml 2>/dev/null; then
@@ -486,6 +551,7 @@ if [[ ! -f /etc/systemd/system/containerd.service ]]; then
 Description=containerd container runtime
 After=network.target local-fs.target
 [Service]
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/usr/local/bin/containerd
 Type=notify
 Delegate=yes
