@@ -558,6 +558,8 @@ type Containerd struct {
 	GitRef    string
 	GitCommit string // Resolved short SHA
 
+	GitCommitSHA string // Resolved full SHA, the commit the git source builds
+
 	// Latest source fields
 	TrackBranch string
 }
