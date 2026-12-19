@@ -295,7 +295,7 @@ func (nct *NVIDIAContainerToolkit) Validate() error {
 		if nct.Git.Ref == "" {
 			return fmt.Errorf("CTK git source requires 'ref' to be specified")
 		}
-		return nil
+		return nct.Git.ValidateImageDigest()
 
 	case CTKSourceLatest:
 		// Latest source is valid with or without explicit config
@@ -304,6 +304,18 @@ func (nct *NVIDIAContainerToolkit) Validate() error {
 	default:
 		return fmt.Errorf("unknown CTK source: %s", source)
 	}
+}
+
+// ctkImageDigestPattern matches an OCI sha256 content digest.
+var ctkImageDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ValidateImageDigest checks that ImageDigest is empty or a sha256 digest,
+// the only form the provisioner pulls a packaging image by.
+func (g *CTKGitSpec) ValidateImageDigest() error {
+	if g.ImageDigest == "" || ctkImageDigestPattern.MatchString(g.ImageDigest) {
+		return nil
+	}
+	return fmt.Errorf("CTK git imageDigest %q is not sha256:<64 lowercase hex digits>", g.ImageDigest)
 }
 
 // Validate validates the Kubernetes configuration.
