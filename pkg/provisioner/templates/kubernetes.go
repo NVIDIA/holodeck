@@ -33,6 +33,8 @@ COMPONENT="kubernetes-kubeadm"
 K8S_VERSION="{{.Version}}"
 CNI_PLUGINS_VERSION="{{.CniPluginsVersion}}"
 CALICO_VERSION="{{.CalicoVersion}}"
+CALICO_OPERATOR_SHA256="{{.CalicoOperatorSHA256}}"
+CALICO_CUSTOM_RESOURCES_SHA256="{{.CalicoCustomResourcesSHA256}}"
 CRICTL_VERSION="{{.CrictlVersion}}"
 {{if .Arch}}ARCH="{{.Arch}}"{{else}}ARCH="$(dpkg --print-architecture 2>/dev/null || (uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'))"{{end}}
 KUBELET_RELEASE_VERSION="{{.KubeletReleaseVersion}}"
@@ -312,11 +314,21 @@ holodeck_retry 10 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" version
 
 holodeck_progress "$COMPONENT" 7 8 "Installing Calico CNI"
 
+# Download both Calico manifests and check their SHA-256 digests before
+# submitting either of them.
+CALICO_MANIFESTS=$(mktemp -d)
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml" \
+    "${CALICO_OPERATOR_SHA256}" "${CALICO_MANIFESTS}/tigera-operator.yaml"
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml" \
+    "${CALICO_CUSTOM_RESOURCES_SHA256}" "${CALICO_MANIFESTS}/custom-resources.yaml"
+
 # Install Calico (idempotent)
 if ! kubectl --kubeconfig "$KUBECONFIG" get namespace tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico ${CALICO_VERSION}"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" create -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml"
+        "${CALICO_MANIFESTS}/tigera-operator.yaml"
 else
     holodeck_log "INFO" "$COMPONENT" "Tigera operator already installed"
 fi
@@ -379,8 +391,9 @@ if ! kubectl --kubeconfig "$KUBECONFIG" get installations.operator.tigera.io def
     -n tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico custom resources"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" apply -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml"
+        "${CALICO_MANIFESTS}/custom-resources.yaml"
 fi
+rm -rf "${CALICO_MANIFESTS}"
 
 # Wait for Calico
 holodeck_log "INFO" "$COMPONENT" "Waiting for Calico"
@@ -996,6 +1009,8 @@ GIT_REF="{{.GitRef}}"
 GIT_COMMIT="{{.GitCommit}}"
 CNI_PLUGINS_VERSION="{{.CniPluginsVersion}}"
 CALICO_VERSION="{{.CalicoVersion}}"
+CALICO_OPERATOR_SHA256="{{.CalicoOperatorSHA256}}"
+CALICO_CUSTOM_RESOURCES_SHA256="{{.CalicoCustomResourcesSHA256}}"
 CRICTL_VERSION="{{.CrictlVersion}}"
 {{if .Arch}}ARCH="{{.Arch}}"{{else}}ARCH="$(dpkg --print-architecture 2>/dev/null || (uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'))"{{end}}
 KUBELET_RELEASE_VERSION="{{.KubeletReleaseVersion}}"
@@ -1296,11 +1311,21 @@ holodeck_retry 10 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" get --raw /hea
 
 holodeck_progress "$COMPONENT" 11 11 "Installing CNI and finalizing"
 
+# Download both Calico manifests and check their SHA-256 digests before
+# submitting either of them.
+CALICO_MANIFESTS=$(mktemp -d)
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml" \
+    "${CALICO_OPERATOR_SHA256}" "${CALICO_MANIFESTS}/tigera-operator.yaml"
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml" \
+    "${CALICO_CUSTOM_RESOURCES_SHA256}" "${CALICO_MANIFESTS}/custom-resources.yaml"
+
 # Install Calico CNI
 if ! kubectl --kubeconfig "$KUBECONFIG" get namespace tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico ${CALICO_VERSION}"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" create -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml"
+        "${CALICO_MANIFESTS}/tigera-operator.yaml"
 fi
 
 # Patch Tigera operator for host networking (see comment in package template above)
@@ -1334,8 +1359,9 @@ done
 if ! kubectl --kubeconfig "$KUBECONFIG" get installations.operator.tigera.io default \
     -n tigera-operator &>/dev/null; then
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" apply -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml"
+        "${CALICO_MANIFESTS}/custom-resources.yaml"
 fi
+rm -rf "${CALICO_MANIFESTS}"
 
 holodeck_log "INFO" "$COMPONENT" "Waiting for Calico pods..."
 holodeck_retry 20 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" wait \
@@ -1379,6 +1405,8 @@ GIT_REPO="{{.GitRepo}}"
 TRACK_BRANCH="{{.TrackBranch}}"
 CNI_PLUGINS_VERSION="{{.CniPluginsVersion}}"
 CALICO_VERSION="{{.CalicoVersion}}"
+CALICO_OPERATOR_SHA256="{{.CalicoOperatorSHA256}}"
+CALICO_CUSTOM_RESOURCES_SHA256="{{.CalicoCustomResourcesSHA256}}"
 CRICTL_VERSION="{{.CrictlVersion}}"
 {{if .Arch}}ARCH="{{.Arch}}"{{else}}ARCH="$(dpkg --print-architecture 2>/dev/null || (uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'))"{{end}}
 KUBELET_RELEASE_VERSION="{{.KubeletReleaseVersion}}"
@@ -1632,10 +1660,20 @@ holodeck_retry 10 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" get --raw /hea
 
 holodeck_progress "$COMPONENT" 11 11 "Installing CNI and finalizing"
 
+# Download both Calico manifests and check their SHA-256 digests before
+# submitting either of them.
+CALICO_MANIFESTS=$(mktemp -d)
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml" \
+    "${CALICO_OPERATOR_SHA256}" "${CALICO_MANIFESTS}/tigera-operator.yaml"
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml" \
+    "${CALICO_CUSTOM_RESOURCES_SHA256}" "${CALICO_MANIFESTS}/custom-resources.yaml"
+
 if ! kubectl --kubeconfig "$KUBECONFIG" get namespace tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico ${CALICO_VERSION}"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" create -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml"
+        "${CALICO_MANIFESTS}/tigera-operator.yaml"
 fi
 
 # Patch Tigera operator for host networking (see comment in package template above)
@@ -1667,8 +1705,9 @@ done
 if ! kubectl --kubeconfig "$KUBECONFIG" get installations.operator.tigera.io default \
     -n tigera-operator &>/dev/null; then
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" apply -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml"
+        "${CALICO_MANIFESTS}/custom-resources.yaml"
 fi
+rm -rf "${CALICO_MANIFESTS}"
 
 holodeck_retry 20 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" wait \
     --for=condition=ready --timeout=300s pod -l k8s-app=calico-node -n calico-system
@@ -1716,6 +1755,13 @@ const (
 	defaultCNIPluginsVersion     = "v1.9.1"
 	defaultCRIVersion            = "v1.36.0"
 	defaultCalicoVersion         = "v3.31.5"
+)
+
+// SHA-256 digests of manifests/tigera-operator.yaml and
+// manifests/custom-resources.yaml at projectcalico/calico defaultCalicoVersion.
+const (
+	defaultCalicoOperatorSHA256        = "02e1d5fe06735a8cb6bd2e4716e10186ff4f7ead10390a72fdf44af5694a9b42"
+	defaultCalicoCustomResourcesSHA256 = "4fb598a7fce1ad1f8bbfb9004f5efcdb835082e92e06323cb7b8ce60260ed891"
 )
 
 // Kubernetes holds configuration for Kubernetes installation templates.
@@ -1841,6 +1887,14 @@ func NewKubernetes(env v1alpha1.Environment) (*Kubernetes, error) {
 	} else {
 		kubernetes.CalicoVersion = defaultCalicoVersion
 	}
+	if installer := env.Spec.Kubernetes.KubernetesInstaller; installer == "" || installer == "kubeadm" {
+		operator, resources, err := calicoManifestDigests(env.Spec.Kubernetes, kubernetes.CalicoVersion)
+		if err != nil {
+			return nil, err
+		}
+		kubernetes.CalicoOperatorSHA256 = operator
+		kubernetes.CalicoCustomResourcesSHA256 = resources
+	}
 	if env.Spec.Kubernetes.CrictlVersion != "" {
 		kubernetes.CrictlVersion = env.Spec.Kubernetes.CrictlVersion
 	} else {
@@ -1864,6 +1918,29 @@ func NewKubernetes(env v1alpha1.Environment) (*Kubernetes, error) {
 	kubernetes.CriSocket = criSocket
 
 	return kubernetes, nil
+}
+
+// calicoManifestDigests returns the SHA-256 digests the kubeadm templates
+// check tigera-operator.yaml and custom-resources.yaml against: the
+// configured digests, or the compiled ones for defaultCalicoVersion.
+func calicoManifestDigests(k v1alpha1.Kubernetes, version string) (string, string, error) {
+	if err := k.ValidateCalicoDigests(); err != nil {
+		return "", "", err
+	}
+	if k.CalicoOperatorSHA256 != "" {
+		return normalizeSHA256(k.CalicoOperatorSHA256), normalizeSHA256(k.CalicoCustomResourcesSHA256), nil
+	}
+	if version == defaultCalicoVersion {
+		return defaultCalicoOperatorSHA256, defaultCalicoCustomResourcesSHA256, nil
+	}
+	return "", "", fmt.Errorf(
+		"kubernetes CalicoVersion %s requires CalicoOperatorSHA256 and CalicoCustomResourcesSHA256", version)
+}
+
+// normalizeSHA256 returns a SHA-256 digest as lower-case hex without a
+// "sha256:" prefix.
+func normalizeSHA256(digest string) string {
+	return strings.ToLower(strings.TrimPrefix(digest, "sha256:"))
 }
 
 // SetResolvedCommit sets the resolved git commit SHA.

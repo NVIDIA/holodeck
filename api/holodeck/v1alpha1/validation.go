@@ -322,6 +322,10 @@ func (k *Kubernetes) Validate() error {
 		installer = "kubeadm"
 	}
 
+	if err := k.ValidateCalicoDigests(); err != nil {
+		return err
+	}
+
 	switch source {
 	case K8sSourceRelease:
 		// Release source is valid; version can come from Release.Version or
@@ -358,4 +362,25 @@ func (k *Kubernetes) Validate() error {
 	default:
 		return fmt.Errorf("unknown Kubernetes source: %s", source)
 	}
+}
+
+// calicoDigestPattern matches a SHA-256 digest, with or without a
+// "sha256:" prefix.
+var calicoDigestPattern = regexp.MustCompile(`^(sha256:)?[0-9a-fA-F]{64}$`)
+
+// ValidateCalicoDigests checks that each Calico manifest digest is empty or
+// a SHA-256 digest, and that both are set or neither is.
+func (k *Kubernetes) ValidateCalicoDigests() error {
+	for _, d := range []struct{ field, value string }{
+		{"CalicoOperatorSHA256", k.CalicoOperatorSHA256},
+		{"CalicoCustomResourcesSHA256", k.CalicoCustomResourcesSHA256},
+	} {
+		if d.value != "" && !calicoDigestPattern.MatchString(d.value) {
+			return fmt.Errorf("kubernetes %s %q is not a SHA-256 digest (64 hex digits)", d.field, d.value)
+		}
+	}
+	if (k.CalicoOperatorSHA256 == "") != (k.CalicoCustomResourcesSHA256 == "") {
+		return fmt.Errorf("kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together")
+	}
+	return nil
 }

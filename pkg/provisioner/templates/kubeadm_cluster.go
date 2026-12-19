@@ -31,6 +31,8 @@ COMPONENT="kubernetes-kubeadm-init"
 K8S_VERSION="{{.Version}}"
 CNI_PLUGINS_VERSION="{{.CniPluginsVersion}}"
 CALICO_VERSION="{{.CalicoVersion}}"
+CALICO_OPERATOR_SHA256="{{.CalicoOperatorSHA256}}"
+CALICO_CUSTOM_RESOURCES_SHA256="{{.CalicoCustomResourcesSHA256}}"
 CRICTL_VERSION="{{.CrictlVersion}}"
 {{if .Arch}}ARCH="{{.Arch}}"{{else}}ARCH="$(dpkg --print-architecture 2>/dev/null || (uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'))"{{end}}
 KUBELET_RELEASE_VERSION="{{.KubeletReleaseVersion}}"
@@ -188,11 +190,21 @@ holodeck_retry 10 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" \
 
 holodeck_progress "$COMPONENT" 7 8 "Installing Calico CNI"
 
+# Download both Calico manifests and check their SHA-256 digests before
+# submitting either of them.
+CALICO_MANIFESTS=$(mktemp -d)
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml" \
+    "${CALICO_OPERATOR_SHA256}" "${CALICO_MANIFESTS}/tigera-operator.yaml"
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml" \
+    "${CALICO_CUSTOM_RESOURCES_SHA256}" "${CALICO_MANIFESTS}/custom-resources.yaml"
+
 # Install Calico (idempotent)
 if ! kubectl --kubeconfig "$KUBECONFIG" get namespace tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico ${CALICO_VERSION}"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" create -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml"
+        "${CALICO_MANIFESTS}/tigera-operator.yaml"
 else
     holodeck_log "INFO" "$COMPONENT" "Tigera operator already installed"
 fi
@@ -254,8 +266,9 @@ if ! kubectl --kubeconfig "$KUBECONFIG" get installations.operator.tigera.io def
     -n tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico custom resources"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" apply -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml"
+        "${CALICO_MANIFESTS}/custom-resources.yaml"
 fi
+rm -rf "${CALICO_MANIFESTS}"
 
 # Wait for Calico
 holodeck_log "INFO" "$COMPONENT" "Waiting for Calico"
