@@ -180,12 +180,20 @@ func (p *Provider) updateStatus(env v1alpha1.Environment, cache *AWS, condition 
 		return nil
 	}
 
-	return update(envCopy, p.cacheFile)
+	return p.writeCacheFile(envCopy)
 }
 
 // update the status of the aws object into a cache file
 func update(env *v1alpha1.Environment, cachePath string) error {
 	return envcache.Write(env, cachePath)
+}
+
+// writeCacheFile writes env to the provider's cache file.
+func (p *Provider) writeCacheFile(env *v1alpha1.Environment) error {
+	if p.writeCache != nil {
+		return p.writeCache(env, p.cacheFile)
+	}
+	return update(env, p.cacheFile)
 }
 
 // updateCondition is used to update the condition of a given resource.

@@ -122,6 +122,9 @@ type Provider struct {
 	// callerCIDR returns the caller's public IP as a /32; nil means
 	// utils.GetIPAddress.
 	callerCIDR func() (string, error)
+	// writeCache writes env to the cache file at path; nil means
+	// envcache.Write. Tests set it to fail a chosen write.
+	writeCache func(env *v1alpha1.Environment, path string) error
 
 	selectedAvailabilityZone     string
 	letAWSChooseAvailabilityZone bool
