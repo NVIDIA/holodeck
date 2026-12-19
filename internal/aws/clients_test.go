@@ -57,7 +57,7 @@ func TestEKSClientInterfaces(t *testing.T) {
 		{
 			name:  "ELBClient",
 			iface: reflect.TypeFor[internalaws.ELBClient](),
-			want:  []string{"DeleteLoadBalancer", "DescribeLoadBalancers"},
+			want:  []string{"DeleteLoadBalancer", "DescribeLoadBalancers", "DescribeTags"},
 		},
 	}
 	for _, tc := range tests {

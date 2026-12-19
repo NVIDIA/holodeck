@@ -121,7 +121,7 @@ func TestDeleteVPCResourcesTearsDownEKS(t *testing.T) {
 	require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 	assert.Equal(t, []string{eni}, inputIDs(f, "DeleteNetworkInterface",
 		func(in *ec2.DeleteNetworkInterfaceInput) *string { return in.NetworkInterfaceId }))
-	assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+	assert.LessOrEqual(t, f.Store.CallsTo("DescribeInstances"), 1, "the legacy steps ran")
 	log := f.Store.CallLog()
 	assertCalledBefore(t, log, "DeleteNodegroup", "DeleteCluster")
 	assertCalledBefore(t, log, "DeleteCluster", "DeleteSubnet")
@@ -148,7 +148,7 @@ func TestDeleteVPCResourcesDeletesLeakedENIsAfterCluster(t *testing.T) {
 
 	require.NoError(t, c.DeleteVPCResources(t.Context(), s.VpcID))
 
-	assert.NotZero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps did not run")
+	assert.Equal(t, 2, f.Store.CallsTo("DescribeInstances"), "the legacy steps did not run")
 	assert.Equal(t, []string{leaked}, inputIDs(f, "DeleteNetworkInterface",
 		func(in *ec2.DeleteNetworkInterfaceInput) *string { return in.NetworkInterfaceId }))
 	assert.Equal(t, counts(map[string]int{"networkinterfaces": 2}), f.Store.ResourceCounts())
@@ -222,7 +222,7 @@ func TestDeleteVPCResourcesFailsClosedOnEKSError(t *testing.T) {
 			// deletes through.
 			name: "delete an extra node role",
 			prepare: func(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus) {
-				addNodegroup(t, f, s, "gpu", seedRole(t, f, time.Now(), testRole{name: "ci1-abc-eks-gpu-node", path: "/holodeck/"}))
+				addNodegroup(t, f, s, "gpu", seedRole(t, f, time.Now(), testRole{name: "ci1-abc-eks-gpu-node", path: "/holodeck/", cluster: testCluster}))
 			},
 			fail: func(f *awsfake.Fake) {
 				f.Store.FailNext("DeleteRole", nil)
@@ -277,7 +277,7 @@ func TestDeleteVPCResourcesFailsClosedOnEKSError(t *testing.T) {
 			} else {
 				assert.Equal(t, counts(tc.counts), f.Store.ResourceCounts())
 			}
-			assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+			assert.LessOrEqual(t, f.Store.CallsTo("DescribeInstances"), 1, "the legacy steps ran")
 			if tc.counts == nil || tc.counts["subnets"] > 0 {
 				assert.Zero(t, f.Store.CallsTo("DeleteSubnet"), "DeleteSubnet")
 			}
@@ -286,24 +286,26 @@ func TestDeleteVPCResourcesFailsClosedOnEKSError(t *testing.T) {
 }
 
 // TestDeleteVPCResourcesNodegroupGoneDuringDiscovery: a node group that is
-// listed and then reported NotFound by its describe was deleted during the
-// sweep; discovery skips it, as it skips a cluster that is gone, and the VPC
-// is still cleaned. The cluster's teardown lists and deletes the node group
-// itself. Only the node role is left: discovery learns a node role from the
-// node group's describe, and the orphan-role sweep is what deletes it later.
-// Mutation: return the NotFound as an error, as before -> DeleteVPCResources
-// fails with "describe node group ng" and nothing is deleted -> RED.
+// listed and then reported NotFound by its describe is skipped by discovery,
+// as a cluster that is gone is skipped, so discovery does not fail. A node
+// group that discovery could not describe is not verified, so when the
+// cluster's teardown lists it again, its delete is refused and nothing is
+// deleted. (A node group that is really gone is not listed again.)
+// Mutation: return the NotFound as an error, as before -> the error reads
+// "describe node group ng" -> RED.
 func TestDeleteVPCResourcesNodegroupGoneDuringDiscovery(t *testing.T) {
 	t.Parallel()
 	f := awsfake.New()
 	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	before := f.Store.ResourceCounts()
 	f.Store.FailNext("DescribeNodegroup", &ekstypes.ResourceNotFoundException{Message: aws.String("gone")})
 
-	require.NoError(t, newTestCleaner(t, f).DeleteVPCResources(t.Context(), s.VpcID))
+	err := newTestCleaner(t, f).DeleteVPCResources(t.Context(), s.VpcID)
 
-	assert.Equal(t, counts(map[string]int{"roles": 1}), f.Store.ResourceCounts())
-	assert.Equal(t, []string{s.NodeRoleName}, roleNames(f))
-	assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+	require.EqualError(t, err, "find and tear down eks clusters in "+s.VpcID+": teardown eks cluster "+testCluster+
+		": delete node group ng: node group "+testCluster+"/ng was not verified as part of vpc "+s.VpcID)
+	assert.Equal(t, before, f.Store.ResourceCounts())
+	assert.Zero(t, f.Store.CallsTo("DeleteNodegroup"))
 }
 
 // addNodegroup adds to s's cluster an ACTIVE node group name whose node role
@@ -314,6 +316,7 @@ func addNodegroup(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus, name, nod
 	_, err := f.EKS.CreateNodegroup(t.Context(), &eks.CreateNodegroupInput{
 		ClusterName: aws.String(s.ClusterName), NodegroupName: aws.String(name),
 		NodeRole: aws.String(nodeRoleARN), Subnets: s.SubnetIDs,
+		Tags: f.Store.Clusters[s.ClusterName].Tags,
 	})
 	require.NoError(t, err)
 	f.Store.SeedEKSTransitions(1, 1)
@@ -345,7 +348,11 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 	}{
 		{
 			name: "describe load balancers",
-			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeLoadBalancers", accessDenied()) },
+			// The nil entry lets the ownership check's describe through.
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DescribeLoadBalancers", nil)
+				f.Store.FailNext("DescribeLoadBalancers", accessDenied())
+			},
 			want: func(v1alpha1.EKSStatus, workload, *awsfake.Fake) string {
 				return "teardown eks cluster ci1-abc: delete load balancers: failed to describe load balancers" + denied
 			},
@@ -355,7 +362,7 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 		},
 		{
 			name: "delete load balancer",
-			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteLoadBalancer", accessDenied()) },
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteLoadBalancer", errors.New("injected")) },
 			want: func(_ v1alpha1.EKSStatus, w workload, _ *awsfake.Fake) string {
 				return "leak check failed: load balancer " + w.nlbARN + " still exists"
 			},
@@ -396,7 +403,10 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 		},
 		{
 			name: "describe subnets",
-			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeSubnets", accessDenied()) },
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DescribeSubnets", nil)
+				f.Store.FailNext("DescribeSubnets", accessDenied())
+			},
 			want: func(s v1alpha1.EKSStatus, _ workload, _ *awsfake.Fake) string {
 				return "teardown eks vpc " + s.VpcID + ": delete subnets: failed to describe subnets" + denied
 			},
@@ -406,7 +416,7 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 		},
 		{
 			name: "delete subnet",
-			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteSubnet", accessDenied()) },
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteSubnet", errors.New("injected")) },
 			want: func(_ v1alpha1.EKSStatus, _ workload, f *awsfake.Fake) string {
 				// The one subnet left, whichever the fake listed first.
 				var left string
@@ -421,7 +431,10 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 		},
 		{
 			name: "describe security groups",
-			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeSecurityGroups", accessDenied()) },
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DescribeSecurityGroups", nil)
+				f.Store.FailNext("DescribeSecurityGroups", accessDenied())
+			},
 			want: func(s v1alpha1.EKSStatus, _ workload, _ *awsfake.Fake) string {
 				return "teardown eks vpc " + s.VpcID + ": delete security groups: failed to describe security groups" + denied
 			},
@@ -433,7 +446,7 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 			name: "delete vpc",
 			fail: func(f *awsfake.Fake) {
 				for range 3 {
-					f.Store.FailNext("DeleteVpc", accessDenied())
+					f.Store.FailNext("DeleteVpc", errors.New("DependencyViolation: injected"))
 				}
 			},
 			want: func(s v1alpha1.EKSStatus, _ workload, _ *awsfake.Fake) string {
@@ -458,7 +471,7 @@ func TestDeleteVPCResourcesTeardownErrorPaths(t *testing.T) {
 
 			require.EqualError(t, err, "find and tear down eks clusters in "+s.VpcID+": "+tc.want(s, w, f))
 			tc.check(t, s, w, f, before)
-			assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+			assert.LessOrEqual(t, f.Store.CallsTo("DescribeInstances"), 1, "the legacy steps ran")
 		})
 	}
 }

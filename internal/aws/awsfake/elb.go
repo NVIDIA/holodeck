@@ -41,11 +41,12 @@ type FakeELB struct {
 var _ internalaws.ELBClient = (*FakeELB)(nil)
 
 // SeedClassicLoadBalancer adds a Classic Load Balancer named name in vpcID,
-// as the Kubernetes AWS cloud provider creates for a Service of type
-// LoadBalancer.
-func (s *Store) SeedClassicLoadBalancer(vpcID, name string) {
+// with tags, as the Kubernetes AWS cloud provider creates for a Service of
+// type LoadBalancer.
+func (s *Store) SeedClassicLoadBalancer(vpcID, name string, tags ...elbtypes.Tag) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.ClassicLoadBalancerTags[name] = slices.Clone(tags)
 	s.ClassicLoadBalancers[name] = &elbtypes.LoadBalancerDescription{
 		LoadBalancerName: aws.String(name),
 		VPCId:            aws.String(vpcID),
@@ -94,5 +95,31 @@ func (f *FakeELB) DeleteLoadBalancer(ctx context.Context, params *elasticloadbal
 		return nil, err
 	}
 	delete(f.store.ClassicLoadBalancers, aws.ToString(params.LoadBalancerName))
+	delete(f.store.ClassicLoadBalancerTags, aws.ToString(params.LoadBalancerName))
 	return &elasticloadbalancing.DeleteLoadBalancerOutput{}, nil
+}
+
+// DescribeTags returns the tags of each load balancer in LoadBalancerNames,
+// in that order. It records its calls under "DescribeClassicTags". A name
+// that does not exist fails the call with AccessPointNotFoundException.
+func (f *FakeELB) DescribeTags(ctx context.Context, params *elasticloadbalancing.DescribeTagsInput, optFns ...func(*elasticloadbalancing.Options)) (*elasticloadbalancing.DescribeTagsOutput, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.record("DescribeClassicTags", params)
+	if err := f.store.failure("DescribeClassicTags"); err != nil {
+		return nil, err
+	}
+	out := make([]elbtypes.TagDescription, 0, len(params.LoadBalancerNames))
+	for _, name := range params.LoadBalancerNames {
+		if _, ok := f.store.ClassicLoadBalancers[name]; !ok {
+			return nil, &elbtypes.AccessPointNotFoundException{
+				Message: aws.String(fmt.Sprintf("There is no ACTIVE Load Balancer named '%s'", name)),
+			}
+		}
+		out = append(out, elbtypes.TagDescription{
+			LoadBalancerName: aws.String(name),
+			Tags:             slices.Clone(f.store.ClassicLoadBalancerTags[name]),
+		})
+	}
+	return &elasticloadbalancing.DescribeTagsOutput{TagDescriptions: out}, nil
 }

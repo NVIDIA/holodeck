@@ -1,0 +1,856 @@
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package cleanup_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing/types"
+	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
+	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
+	"github.com/aws/smithy-go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
+	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
+	"github.com/NVIDIA/holodeck/pkg/cleanup"
+)
+
+const (
+	runPath     = "/repos/" + sweepRepo + "/actions/runs/" + sweepRunID
+	noProof     = "no proof that its GitHub Actions run finished: "
+	mainEnvName = "ci-main"
+)
+
+// jobsPath is the path and query of page of attempt's jobs.
+func jobsPath(attempt, page int) string {
+	return fmt.Sprintf("%s/attempts/%d/jobs?per_page=100&page=%d", runPath, attempt, page)
+}
+
+// answer returns an Override that answers every request with status and
+// body.
+func answer(status int, contentType, body string) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+		return true
+	}
+}
+
+// seedSweep seeds the environment under test, made by attempt 1 of the run
+// with tags edited by edit, and a foreign one made by another run in the
+// same account, VPC and subnet layout aside.
+func seedSweep(t *testing.T, f *awsfake.Fake, edit func([]ec2types.Tag) []ec2types.Tag) (env, foreign sweepEnv) {
+	t.Helper()
+	tags := sweepTags(mainEnvName, "1")
+	if edit != nil {
+		tags = edit(tags)
+	}
+	env = seedSweepEnv(t, f, tags)
+	foreign = seedSweepEnv(t, f, withTag(sweepTags("ci-other", "1"), "GitHubRunId", "5151"))
+	return env, foreign
+}
+
+// TestCleanupVPCRefusesWithoutRunProof: a VPC whose GitHub Actions run is
+// not proven finished, whatever the reason, is refused with the reason and
+// gets no write at all; the environment of another run stays intact.
+func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
+	tests := []struct {
+		name   string
+		tags   func([]ec2types.Tag) []ec2types.Tag
+		run    func(*ghRun)
+		opts   []cleanup.CleanerOption
+		reason string
+	}{
+		{
+			name:   "HTTP 403",
+			run:    func(r *ghRun) { r.Override = answer(http.StatusForbidden, "application/json", `{"message":"denied"}`) },
+			reason: "GET " + runPath + ": HTTP 403",
+		},
+		{
+			name: "HTTP 404",
+			run: func(r *ghRun) {
+				r.Override = answer(http.StatusNotFound, "application/json", `{"message":"Not Found"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 404",
+		},
+		{
+			name:   "no GitHub token",
+			opts:   []cleanup.CleanerOption{cleanup.WithGitHubToken("")},
+			reason: "no GitHub token",
+		},
+		{
+			name:   "running job on the second page",
+			run:    func(r *ghRun) { r.Jobs[1][2].Status = "in_progress" },
+			reason: `attempt 1 of run 4242: job 103 is "in_progress"`,
+		},
+		{
+			name:   "token the API refuses",
+			opts:   []cleanup.CleanerOption{cleanup.WithGitHubToken("other-token")},
+			reason: "GET " + runPath + ": HTTP 401",
+		},
+		{
+			name: "server error on a later page",
+			run: func(r *ghRun) {
+				r.Override = func(w http.ResponseWriter, req *http.Request) bool {
+					if req.URL.Query().Get("page") == "2" {
+						w.WriteHeader(http.StatusInternalServerError)
+						return true
+					}
+					return false
+				}
+			},
+			reason: "GET " + jobsPath(1, 2) + ": HTTP 500",
+		},
+		{
+			name: "redirect",
+			run: func(r *ghRun) {
+				r.Override = func(w http.ResponseWriter, req *http.Request) bool {
+					if req.URL.Path == runPath {
+						http.Redirect(w, req, "/repos/someone/else/actions/runs/1", http.StatusFound)
+						return true
+					}
+					return false
+				}
+			},
+			reason: "GET " + runPath + ": HTTP 302",
+		},
+		{
+			name:   "malformed run",
+			run:    func(r *ghRun) { r.Override = answer(http.StatusOK, "application/json", `{"id":`) },
+			reason: "GET " + runPath + ": malformed response",
+		},
+		{
+			name: "data after the run",
+			run: func(r *ghRun) {
+				r.Override = answer(http.StatusOK, "application/json",
+					`{"id":4242,"run_number":77,"run_attempt":1,"status":"completed"}{"status":"in_progress"}`)
+			},
+			reason: "GET " + runPath + ": malformed response",
+		},
+		{
+			name:   "run that is not JSON",
+			run:    func(r *ghRun) { r.Override = answer(http.StatusOK, "text/html", `<html></html>`) },
+			reason: "GET " + runPath + `: content type "text/html", not JSON`,
+		},
+		{
+			name:   "run in progress",
+			run:    func(r *ghRun) { r.Status = "in_progress" },
+			reason: `run 4242 is "in_progress"`,
+		},
+		{
+			name: "rerun queued",
+			run: func(r *ghRun) {
+				r.Attempt, r.Status = 2, "queued"
+				r.Jobs[2] = []ghJob{{ID: 201, RunID: 4242, Attempt: 2, Status: "queued"}}
+			},
+			reason: `run 4242 is "queued"`,
+		},
+		{
+			name: "rerun with a job still running",
+			run: func(r *ghRun) {
+				r.Attempt = 2
+				r.Jobs[2] = append(completedJobs(2, 201, 1), ghJob{ID: 202, RunID: 4242, Attempt: 2, Status: "in_progress"})
+			},
+			reason: `attempt 2 of run 4242: job 202 is "in_progress"`,
+		},
+		{
+			name: "tagged attempt still lists a running job",
+			run: func(r *ghRun) {
+				r.Attempt = 2
+				r.Jobs[1][0].Status = "in_progress"
+				r.Jobs[2] = completedJobs(2, 201, 1)
+			},
+			reason: `attempt 1 of run 4242: job 101 is "in_progress"`,
+		},
+		{
+			name:   "run of another workflow",
+			run:    func(r *ghRun) { r.Path = ".github/workflows/other.yaml" },
+			reason: `run 4242 is of workflow ".github/workflows/other.yaml", not ".github/workflows/e2e.yaml"`,
+		},
+		{
+			name:   "run of another repository",
+			run:    func(r *ghRun) { r.Repo = "someone/holodeck" },
+			reason: `run 4242 is of repository "someone/holodeck", not "NVIDIA/holodeck"`,
+		},
+		{
+			name:   "run that reports another id",
+			run:    func(r *ghRun) { r.ID = 4243 },
+			reason: "run 4242 reports id 4243",
+		},
+		{
+			name:   "run of another number",
+			run:    func(r *ghRun) { r.Number = 78 },
+			reason: "run 4242 has number 78, not 77",
+		},
+		{
+			name:   "run of another commit",
+			run:    func(r *ghRun) { r.HeadSHA = "fedcba9876543210fedcba9876543210fedcba98" },
+			reason: `run 4242 is of commit "fedcba9876543210fedcba9876543210fedcba98", not "0123abcd"`,
+		},
+		{
+			name:   "run older than the tagged attempt",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withTag(tags, "GitHubRunAttempt", "2") },
+			reason: "run 4242 reports attempt 1, older than attempt 2",
+		},
+		{
+			name:   "job listed twice",
+			run:    func(r *ghRun) { r.Jobs[1][2].ID = 101 },
+			reason: "attempt 1 of run 4242: job 101 is listed twice",
+		},
+		{
+			name:   "job of another run",
+			run:    func(r *ghRun) { r.Jobs[1][0].RunID = 4243 },
+			reason: "attempt 1 of run 4242: job 101 belongs to run 4243 attempt 1",
+		},
+		{
+			name:   "job of another attempt",
+			run:    func(r *ghRun) { r.Jobs[1][1].Attempt = 2 },
+			reason: "attempt 1 of run 4242: job 102 belongs to run 4242 attempt 2",
+		},
+		{
+			name:   "fewer jobs than total_count",
+			run:    func(r *ghRun) { r.Totals = map[int][]int{1: {4, 4, 4}} },
+			reason: "attempt 1 of run 4242: 3 of 4 jobs listed",
+		},
+		{
+			name:   "total_count that changes between pages",
+			run:    func(r *ghRun) { r.Totals = map[int][]int{1: {3, 4}} },
+			reason: "attempt 1 of run 4242: total_count changed from 3 to 4",
+		},
+		{
+			name:   "more jobs than total_count",
+			run:    func(r *ghRun) { r.Totals = map[int][]int{1: {1}} },
+			reason: "attempt 1 of run 4242: 2 jobs listed, total_count is 1",
+		},
+		{
+			name:   "no jobs",
+			run:    func(r *ghRun) { r.Jobs[1] = []ghJob{} },
+			reason: "attempt 1 of run 4242: no jobs",
+		},
+		{
+			name:   "too many jobs",
+			run:    func(r *ghRun) { r.Totals = map[int][]int{1: {1001}} },
+			reason: "attempt 1 of run 4242: total_count 1001 is over 1000",
+		},
+		{
+			name:   "no GitHubRepository tag",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "GitHubRepository") },
+			reason: "tag GitHubRepository is not set",
+		},
+		{
+			name: "GitHubRepository tag that is not owner/name",
+			tags: func(tags []ec2types.Tag) []ec2types.Tag {
+				return withTag(tags, "GitHubRepository", "NVIDIA/holodeck/../x")
+			},
+			reason: `tag GitHubRepository is "NVIDIA/holodeck/../x", not owner/name`,
+		},
+		{
+			name:   "GitHubRepository tag with a dot segment",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withTag(tags, "GitHubRepository", "../holodeck") },
+			reason: `tag GitHubRepository is "../holodeck", not owner/name`,
+		},
+		{
+			name:   "no GitHubRunId tag",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "GitHubRunId") },
+			reason: "tag GitHubRunId is not set",
+		},
+		{
+			name:   "GitHubRunId tag that is not a number",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withTag(tags, "GitHubRunId", "42a") },
+			reason: `tag GitHubRunId is "42a", not a number`,
+		},
+		{
+			name:   "no GitHubRunAttempt tag",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "GitHubRunAttempt") },
+			reason: "tag GitHubRunAttempt is not set",
+		},
+		{
+			name:   "no GitHubRunNumber tag",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "GitHubRunNumber") },
+			reason: "tag GitHubRunNumber is not set",
+		},
+		{
+			name:   "no GitHubWorkflow tag",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "GitHubWorkflow") },
+			reason: "tag GitHubWorkflow is not set",
+		},
+		{
+			name:   "no CommitSHA tag",
+			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "CommitSHA") },
+			reason: "tag CommitSHA is not set",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			env, foreign := seedSweep(t, f, tc.tags)
+			run := finishedRun()
+			if tc.run != nil {
+				tc.run(run)
+			}
+			c := newSweepCleaner(t, f, serveGitHub(t, run), tc.opts...)
+			from := len(f.Store.CallLog())
+
+			err := c.CleanupVPC(t.Context(), env.vpc)
+
+			assert.EqualError(t, err, "vpc "+env.vpc+" was not deleted: "+noProof+tc.reason)
+			assert.Equal(t, []string{}, writesSince(f, from))
+			requireIntact(t, f, env)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// TestCleanupVPCDeletesWithRunProof: with the run proven finished, the VPC
+// and every resource in it are deleted, and nothing of the other run's
+// environment is.
+func TestCleanupVPCDeletesWithRunProof(t *testing.T) {
+	tests := []struct {
+		name string
+		tags func([]ec2types.Tag) []ec2types.Tag
+		run  func(*ghRun)
+		opts []cleanup.CleanerOption
+	}{
+		{name: "finished run"},
+		{name: "jobs on three pages", run: func(r *ghRun) { r.Jobs[1] = completedJobs(1, 101, 5) }},
+		{
+			name: "finished rerun",
+			run: func(r *ghRun) {
+				r.Attempt = 2
+				r.Jobs[2] = completedJobs(2, 201, 3)
+			},
+		},
+		{
+			name: "made by the rerun",
+			tags: func(tags []ec2types.Tag) []ec2types.Tag { return withTag(tags, "GitHubRunAttempt", "2") },
+			run: func(r *ghRun) {
+				r.Attempt = 2
+				r.Jobs = map[int][]ghJob{2: completedJobs(2, 201, 3)}
+			},
+		},
+		{name: "repository name in another case", run: func(r *ghRun) { r.Repo = "nvidia/Holodeck" }},
+		{name: "pinned account", opts: []cleanup.CleanerOption{cleanup.WithAccount(sweepAccount)}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			env, foreign := seedSweep(t, f, tc.tags)
+			run := finishedRun()
+			if tc.run != nil {
+				tc.run(run)
+			}
+			c := newSweepCleaner(t, f, serveGitHub(t, run), tc.opts...)
+			from := len(f.Store.CallLog())
+
+			require.NoError(t, c.CleanupVPC(t.Context(), env.vpc))
+
+			assert.Equal(t, fullDelete(env), writesSince(f, from))
+			assert.NotContains(t, f.Store.Vpcs, env.vpc)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// ownershipCase is a fixture that one resource the cleanup would write to,
+// or the context it runs in, cannot be proven to belong to the environment
+// under test. setup returns the VPC to clean and the expected problem.
+type ownershipCase struct {
+	name string
+	// region is the cleaner's region: "" means testRegion, "none" none.
+	region string
+	opts   []cleanup.CleanerOption
+	setup  func(t *testing.T, f *awsfake.Fake, e sweepEnv) (vpc, problem string)
+}
+
+func elbv2Tags(tags []ec2types.Tag) []elbv2types.Tag {
+	out := make([]elbv2types.Tag, 0, len(tags))
+	for _, t := range tags {
+		out = append(out, elbv2types.Tag{Key: t.Key, Value: t.Value})
+	}
+	return out
+}
+
+func tagMap(tags []ec2types.Tag) map[string]string {
+	out := make(map[string]string, len(tags))
+	for _, t := range tags {
+		out[aws.ToString(t.Key)] = aws.ToString(t.Value)
+	}
+	return out
+}
+
+// createLoadBalancer creates a network load balancer tagged tags in e's
+// subnet and returns its ARN.
+func createLoadBalancer(t *testing.T, f *awsfake.Fake, e sweepEnv, name string, tags []ec2types.Tag) string {
+	t.Helper()
+	lb, err := f.ELBv2.CreateLoadBalancer(t.Context(), &elasticloadbalancingv2.CreateLoadBalancerInput{
+		Name: aws.String(name), Subnets: []string{e.subnet}, Type: elbv2types.LoadBalancerTypeEnumNetwork,
+		Tags: elbv2Tags(tags),
+	})
+	require.NoError(t, err)
+	arn := aws.ToString(lb.LoadBalancers[0].LoadBalancerArn)
+	// The real API derives the VPC from the subnets; the fake leaves it unset.
+	f.Store.LoadBalancers[arn].VpcId = aws.String(e.vpc)
+	return arn
+}
+
+// putLoadBalancer stores a network load balancer with ARN arn and tags
+// owned by e in e's VPC.
+func putLoadBalancer(f *awsfake.Fake, e sweepEnv, arn string) {
+	f.Store.LoadBalancers[arn] = &elbv2types.LoadBalancer{
+		LoadBalancerArn: aws.String(arn), LoadBalancerName: aws.String("ci-main-nlb"), VpcId: aws.String(e.vpc),
+		Type: elbv2types.LoadBalancerTypeEnumNetwork,
+	}
+	f.Store.ELBv2Tags[arn] = elbv2Tags(sweepTags(mainEnvName, "1"))
+}
+
+// putCluster stores an ACTIVE EKS cluster named name in e's VPC with ARN
+// arn and tags.
+func putCluster(f *awsfake.Fake, e sweepEnv, name, arn string, tags []ec2types.Tag) {
+	f.Store.Clusters[name] = &ekstypes.Cluster{
+		Name: aws.String(name), Arn: aws.String(arn), Status: ekstypes.ClusterStatusActive,
+		ResourcesVpcConfig: &ekstypes.VpcConfigResponse{VpcId: aws.String(e.vpc), SubnetIds: []string{e.subnet}},
+		Tags:               tagMap(tags),
+	}
+}
+
+func ownershipCases() []ownershipCase {
+	owned := sweepTags(mainEnvName, "1")
+	foreignTags := withTag(owned, "GitHubRunId", "5151")
+	return []ownershipCase{
+		{
+			name: "unknown vpc",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				return "vpc-0missing", "describe vpc: InvalidVpcID.NotFound: resource vpc-0missing not found"
+			},
+		},
+		{
+			name:   "no region",
+			region: "none",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				return e.vpc, "no region set"
+			},
+		},
+		{
+			name: "caller identity denied",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.FailNext("GetCallerIdentity", accessDenied())
+				return e.vpc, "get caller identity: api error AccessDeniedException: denied"
+			},
+		},
+		{
+			name: "credentials of another account than the pinned one",
+			opts: []cleanup.CleanerOption{cleanup.WithAccount("111111111111")},
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				return e.vpc, `credentials are for account "123456789012", not "111111111111"`
+			},
+		},
+		{
+			name: "vpc of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Vpcs[e.vpc].OwnerId = aws.String(foreignAccount)
+				return e.vpc, "vpc " + e.vpc + `: owner account is "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "vpc of another project",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Vpcs[e.vpc].Tags = withTag(owned, "Project", "other")
+				return e.vpc, "vpc " + e.vpc + `: tag Project is "other", not "holodeck"`
+			},
+		},
+		{
+			name: "vpc without a name",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Vpcs[e.vpc].Tags = withoutTag(owned, "Name")
+				return e.vpc, "vpc " + e.vpc + ": tag Name is not set"
+			},
+		},
+		{
+			name: "vpc with a tag set twice",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Vpcs[e.vpc].Tags = append(withoutTag(owned, ""), ec2types.Tag{Key: aws.String("GitHubRunId"), Value: aws.String("5151")})
+				return e.vpc, "vpc " + e.vpc + ": tag GitHubRunId is set twice"
+			},
+		},
+		{
+			name: "subnet of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].OwnerId = aws.String(foreignAccount)
+				return e.vpc, "subnet " + e.subnet + `: owner account is "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "subnet of another run",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].Tags = foreignTags
+				return e.vpc, "subnet " + e.subnet + `: tag GitHubRunId is "5151", not "4242"`
+			},
+		},
+		{
+			name: "subnet of another attempt",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].Tags = withTag(owned, "GitHubRunAttempt", "2")
+				return e.vpc, "subnet " + e.subnet + `: tag GitHubRunAttempt is "2", not "1"`
+			},
+		},
+		{
+			name: "subnet of another workflow",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].Tags = withTag(owned, "GitHubWorkflow", ".github/workflows/other.yaml")
+				return e.vpc, "subnet " + e.subnet + `: tag GitHubWorkflow is ".github/workflows/other.yaml", not ".github/workflows/e2e.yaml"`
+			},
+		},
+		{
+			name: "subnet of another repository",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].Tags = withTag(owned, "GitHubRepository", "someone/holodeck")
+				return e.vpc, "subnet " + e.subnet + `: tag GitHubRepository is "someone/holodeck", not "NVIDIA/holodeck"`
+			},
+		},
+		{
+			name: "subnet with a tag set twice",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].Tags = append(withoutTag(owned, ""), ec2types.Tag{Key: aws.String("GitHubRunId"), Value: aws.String(sweepRunID)})
+				return e.vpc, "subnet " + e.subnet + ": tag GitHubRunId is set twice"
+			},
+		},
+		{
+			name: "subnet in another region",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Subnets[e.subnet].AvailabilityZone = aws.String("us-east-1a")
+				return e.vpc, "subnet " + e.subnet + `: availability zone "us-east-1a" is not in region us-west-2`
+			},
+		},
+		{
+			name:   "cleaner in another region",
+			region: "us-east-1",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				return e.vpc, "subnet " + e.subnet + `: availability zone "us-west-2a" is not in region us-east-1`
+			},
+		},
+		{
+			name: "route table of another run",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.RouteTables[e.rtb].Tags = foreignTags
+				return e.vpc, "route table " + e.rtb + `: tag GitHubRunId is "5151", not "4242"`
+			},
+		},
+		{
+			name: "main route table of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.RouteTables[e.mainRtb].OwnerId = aws.String(foreignAccount)
+				return e.vpc, "route table " + e.mainRtb + `: owner account is "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "internet gateway without tags",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.InternetGateways[e.igw].Tags = nil
+				return e.vpc, "internet gateway " + e.igw + `: tag Project is "", not "holodeck"`
+			},
+		},
+		{
+			name: "internet gateway of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.InternetGateways[e.igw].OwnerId = aws.String(foreignAccount)
+				return e.vpc, "internet gateway " + e.igw + `: owner account is "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "security group without tags",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.SecurityGroups[e.sg].Tags = nil
+				return e.vpc, "security group " + e.sg + `: tag Project is "", not "holodeck"`
+			},
+		},
+		{
+			name: "default security group of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.SecurityGroups[e.defaultSG].OwnerId = aws.String(foreignAccount)
+				return e.vpc, "security group " + e.defaultSG + `: owner account is "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "instance of another run",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.Instances[e.instance].Tags = foreignTags
+				return e.vpc, "instance " + e.instance + `: tag GitHubRunId is "5151", not "4242"`
+			},
+		},
+		{
+			name: "network interface of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.NetworkInterfaces["eni-foreign"] = &ec2types.NetworkInterface{
+					NetworkInterfaceId: aws.String("eni-foreign"), VpcId: aws.String(e.vpc), SubnetId: aws.String(e.subnet),
+					Status: ec2types.NetworkInterfaceStatusAvailable, OwnerId: aws.String(foreignAccount),
+				}
+				return e.vpc, `network interface eni-foreign: owner account is "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "load balancer without tags",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				arn := createLoadBalancer(t, f, e, "ci-main-nlb", nil)
+				return e.vpc, "load balancer " + arn + `: tag Project is "", not "holodeck"`
+			},
+		},
+		{
+			name: "load balancer of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				arn := "arn:aws:elasticloadbalancing:us-west-2:999999999999:loadbalancer/net/ci-main-nlb/abc"
+				putLoadBalancer(f, e, arn)
+				return e.vpc, "load balancer " + arn + `: ARN is in account "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "load balancer of another region",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				arn := "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/net/ci-main-nlb/abc"
+				putLoadBalancer(f, e, arn)
+				return e.vpc, "load balancer " + arn + `: ARN is in region "us-east-1", not "us-west-2"`
+			},
+		},
+		{
+			name: "target group of another run",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				lb := createLoadBalancer(t, f, e, "ci-main-nlb", owned)
+				tg, err := f.ELBv2.CreateTargetGroup(t.Context(), &elasticloadbalancingv2.CreateTargetGroupInput{
+					Name: aws.String("ci-other-tg"), VpcId: aws.String(e.vpc), Tags: elbv2Tags(foreignTags),
+				})
+				require.NoError(t, err)
+				tgARN := aws.ToString(tg.TargetGroups[0].TargetGroupArn)
+				_, err = f.ELBv2.CreateListener(t.Context(), &elasticloadbalancingv2.CreateListenerInput{
+					LoadBalancerArn: aws.String(lb),
+					DefaultActions:  []elbv2types.Action{{Type: elbv2types.ActionTypeEnumForward, TargetGroupArn: aws.String(tgARN)}},
+				})
+				require.NoError(t, err)
+				return e.vpc, "target group " + tgARN + `: tag GitHubRunId is "5151", not "4242"`
+			},
+		},
+		{
+			name: "classic load balancer without tags",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.SeedClassicLoadBalancer(e.vpc, "ci-main-classic")
+				return e.vpc, `classic load balancer ci-main-classic: tag Project is "", not "holodeck"`
+			},
+		},
+		{
+			name: "classic load balancer of another cluster",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.SeedClassicLoadBalancer(e.vpc, "ci-main-classic",
+					elbtypes.Tag{Key: aws.String("kubernetes.io/cluster/ci-other"), Value: aws.String("owned")})
+				return e.vpc, `classic load balancer ci-main-classic: tag Project is "", not "holodeck"`
+			},
+		},
+		{
+			name: "eks cluster of another run",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				putCluster(f, e, "ci-intruder", "arn:aws:eks:us-west-2:123456789012:cluster/ci-intruder", foreignTags)
+				return e.vpc, `eks cluster ci-intruder: tag GitHubRunId is "5151", not "4242"`
+			},
+		},
+		{
+			name: "eks cluster of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				putCluster(f, e, mainEnvName, "arn:aws:eks:us-west-2:999999999999:cluster/ci-main", owned)
+				return e.vpc, `eks cluster ci-main: ARN is in account "999999999999", not "123456789012"`
+			},
+		},
+	}
+}
+
+// newRegionCleaner returns a sweep cleaner in region ("" testRegion, "none"
+// no region).
+func newRegionCleaner(t *testing.T, f *awsfake.Fake, region string, opts ...cleanup.CleanerOption) *cleanup.Cleaner {
+	t.Helper()
+	gh := serveGitHub(t, finishedRun())
+	switch region {
+	case "":
+		return newSweepCleaner(t, f, gh, opts...)
+	case "none":
+		region = ""
+	}
+	t.Setenv("GITHUB_TOKEN", "")
+	all := append(fakeClients(f), cleanup.WithSleep(noSleep), cleanup.WithEKSWaiterDelay(time.Millisecond),
+		cleanup.WithClock(steppingClock()), cleanup.WithSTSClient(f.STS), cleanup.WithGitHubToken(sweepToken), cleanup.WithGitHubAPI(gh.URL, gh.Client().Transport))
+	c, err := cleanup.New(testLogger(), region, append(all, opts...)...)
+	require.NoError(t, err)
+	return c
+}
+
+// TestCleanupRefusesUnprovenOwnership: whether forced or not, a cleanup
+// whose region, account, VPC or any resource it would write to is not
+// proven to belong to the environment refuses with the problem before its
+// first write, and the other run's environment stays intact.
+func TestCleanupRefusesUnprovenOwnership(t *testing.T) {
+	entries := map[string]func(c *cleanup.Cleaner, ctx context.Context, vpc string) error{
+		"CleanupVPC":         (*cleanup.Cleaner).CleanupVPC,
+		"DeleteVPCResources": (*cleanup.Cleaner).DeleteVPCResources,
+	}
+	for entry, clean := range entries {
+		for _, tc := range ownershipCases() {
+			t.Run(entry+"/"+tc.name, func(t *testing.T) {
+				f := awsfake.New()
+				env, foreign := seedSweep(t, f, nil)
+				vpc, problem := tc.setup(t, f, env)
+				c := newRegionCleaner(t, f, tc.region, tc.opts...)
+				from := len(f.Store.CallLog())
+
+				err := clean(c, t.Context(), vpc)
+
+				assert.EqualError(t, err, "vpc "+vpc+" was not deleted: "+problem)
+				assert.Equal(t, []string{}, writesSince(f, from))
+				requireIntact(t, f, env)
+				requireIntact(t, f, foreign)
+			})
+		}
+	}
+}
+
+// TestCleanupStopsAtDeniedWriteAndResumes: a write AWS denies stops the
+// cleanup at that write, and a later cleanup, forced or not, deletes only
+// what is left of the environment and nothing of the other run's.
+func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
+	entries := map[string]func(c *cleanup.Cleaner, ctx context.Context, vpc string) error{
+		"CleanupVPC":         (*cleanup.Cleaner).CleanupVPC,
+		"DeleteVPCResources": (*cleanup.Cleaner).DeleteVPCResources,
+	}
+	for entry, resume := range entries {
+		t.Run(entry, func(t *testing.T) {
+			f := awsfake.New()
+			env, foreign := seedSweep(t, f, nil)
+			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()))
+			denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
+			f.Store.FailNext("RevokeSecurityGroupEgress", denied)
+			from := len(f.Store.CallLog())
+
+			err := c.CleanupVPC(t.Context(), env.vpc)
+
+			require.EqualError(t, err, fmt.Sprintf(
+				"failed to delete security groups: revoke egress rules of security group %s: %v", env.sg, denied))
+			assert.Equal(t, fullDelete(env)[:3], writesSince(f, from))
+			assert.Contains(t, f.Store.Vpcs, env.vpc)
+
+			from = len(f.Store.CallLog())
+			require.NoError(t, resume(c, t.Context(), env.vpc))
+
+			assert.Equal(t, fullDelete(env)[2:], writesSince(f, from))
+			assert.NotContains(t, f.Store.Vpcs, env.vpc)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// plantingEC2 runs plant after the first TerminateInstances call, which
+// comes after the cleanup has checked what it will delete.
+type plantingEC2 struct {
+	internalaws.EC2Client
+	plant   func()
+	planted *bool
+}
+
+func (c plantingEC2) TerminateInstances(ctx context.Context, in *ec2.TerminateInstancesInput,
+	opts ...func(*ec2.Options)) (*ec2.TerminateInstancesOutput, error) {
+	out, err := c.EC2Client.TerminateInstances(ctx, in, opts...)
+	if !*c.planted {
+		*c.planted = true
+		c.plant()
+	}
+	return out, err
+}
+
+// TestDeleteVPCResourcesRefusesUnverifiedTarget: a resource that appears in
+// the VPC after the cleanup checked it is not written to: the cleanup stops
+// at it, before deleting the VPC.
+func TestDeleteVPCResourcesRefusesUnverifiedTarget(t *testing.T) {
+	tests := []struct {
+		name   string
+		target string
+		plant  func(f *awsfake.Fake, e sweepEnv)
+		want   func(e sweepEnv) string
+	}{
+		{
+			name:   "security group",
+			target: "sg-planted",
+			plant: func(f *awsfake.Fake, e sweepEnv) {
+				f.Store.SecurityGroups["sg-planted"] = &ec2types.SecurityGroup{
+					GroupId: aws.String("sg-planted"), GroupName: aws.String("planted"), VpcId: aws.String(e.vpc),
+					Tags: withTag(sweepTags(mainEnvName, "1"), "GitHubRunId", "5151"),
+					IpPermissions: []ec2types.IpPermission{{
+						IpProtocol: aws.String("tcp"), FromPort: aws.Int32(443), ToPort: aws.Int32(443),
+						IpRanges: []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+					}},
+				}
+			},
+			want: func(e sweepEnv) string {
+				return "failed to delete security groups: revoke ingress rules of security group sg-planted: " +
+					"security group sg-planted was not verified as part of vpc " + e.vpc
+			},
+		},
+		{
+			name:   "network interface",
+			target: "eni-planted",
+			plant: func(f *awsfake.Fake, e sweepEnv) {
+				f.Store.NetworkInterfaces["eni-planted"] = &ec2types.NetworkInterface{
+					NetworkInterfaceId: aws.String("eni-planted"), VpcId: aws.String(e.vpc), SubnetId: aws.String(e.subnet),
+					Status: ec2types.NetworkInterfaceStatusAvailable, OwnerId: aws.String(foreignAccount),
+				}
+			},
+			want: func(e sweepEnv) string {
+				return "failed to delete network interfaces: delete network interface eni-planted: " +
+					`network interface eni-planted: owner account is "999999999999", not "123456789012"`
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			env, foreign := seedSweep(t, f, nil)
+			planted := false
+			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()), cleanup.WithEC2Client(plantingEC2{
+				EC2Client: f.EC2, plant: func() { tc.plant(f, env) }, planted: &planted,
+			}))
+			from := len(f.Store.CallLog())
+
+			err := c.DeleteVPCResources(t.Context(), env.vpc)
+
+			require.EqualError(t, err, tc.want(env))
+			writes := writesSince(f, from)
+			require.NotEmpty(t, writes)
+			assert.Equal(t, "TerminateInstances "+env.instance, writes[0])
+			for _, w := range writes {
+				assert.NotContains(t, w, tc.target)
+			}
+			assert.NotContains(t, writes, "DeleteVpc "+env.vpc)
+			assert.Contains(t, f.Store.Vpcs, env.vpc)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
