@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -224,6 +225,11 @@ func (m command) copyFileToRemote(client *sftp.Client, localPath, remotePath str
 	}
 	defer localFile.Close() //nolint:errcheck
 
+	return m.upload(client, localFile, localPath, remotePath)
+}
+
+// upload writes src to remotePath, creating the remote parent directory first.
+func (m command) upload(client *sftp.Client, src io.Reader, localName, remotePath string) error {
 	// Ensure remote directory exists (use path, not filepath, for POSIX remote paths)
 	remoteDir := path.Dir(remotePath)
 	if err := client.MkdirAll(remoteDir); err != nil {
@@ -238,35 +244,64 @@ func (m command) copyFileToRemote(client *sftp.Client, localPath, remotePath str
 	defer remoteFile.Close() //nolint:errcheck
 
 	// Copy content
-	bytes, err := io.Copy(remoteFile, localFile)
+	bytes, err := io.Copy(remoteFile, src)
 	if err != nil {
 		return fmt.Errorf("failed to copy file: %w", err)
 	}
 
-	m.log.Info("Copied %s -> %s (%d bytes)", localPath, remotePath, bytes)
+	m.log.Info("Copied %s -> %s (%d bytes)", localName, remotePath, bytes)
 	return nil
 }
 
+// copyDirToRemote uploads the tree under localPath. Entries are opened through
+// an os.Root, so a symlink is followed only while it resolves inside localPath;
+// a symlink that leads outside it stops the copy with an error.
 func (m command) copyDirToRemote(client *sftp.Client, localPath, remotePath string) error {
-	return filepath.Walk(localPath, func(walkPath string, info os.FileInfo, err error) error {
+	root, err := os.OpenRoot(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open local directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck
+
+	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read local directory %s: %w", filepath.Join(localPath, filepath.FromSlash(rel)), err)
 		}
 
-		// Calculate relative path
-		relPath, err := filepath.Rel(localPath, walkPath)
-		if err != nil {
-			return err
+		// rel is a clean slash-separated path inside the root, so the remote
+		// target stays under remotePath.
+		remoteTarget := path.Join(remotePath, rel)
+
+		if d.IsDir() {
+			if err := client.MkdirAll(remoteTarget); err != nil {
+				return fmt.Errorf("failed to create remote directory %s: %w", remoteTarget, err)
+			}
+			return nil
 		}
 
-		remoteTarget := path.Join(remotePath, relPath)
-
-		if info.IsDir() {
-			return client.MkdirAll(remoteTarget)
-		}
-
-		return m.copyFileToRemote(client, walkPath, remoteTarget)
+		return m.copyRootFileToRemote(client, root, filepath.FromSlash(rel), remoteTarget)
 	})
+}
+
+// copyRootFileToRemote uploads the regular file name, resolved inside root.
+func (m command) copyRootFileToRemote(client *sftp.Client, root *os.Root, name, remotePath string) error {
+	localName := filepath.Join(root.Name(), name)
+
+	info, err := root.Stat(name)
+	if err != nil {
+		return fmt.Errorf("failed to stat local file %s: %w", localName, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", localName)
+	}
+
+	localFile, err := root.Open(name)
+	if err != nil {
+		return fmt.Errorf("failed to open local file %s: %w", localName, err)
+	}
+	defer localFile.Close() //nolint:errcheck
+
+	return m.upload(client, localFile, localName, remotePath)
 }
 
 func (m command) copyFromRemote(client *sftp.Client, remotePath, localPath string) error {
@@ -286,6 +321,18 @@ func (m command) copyFromRemote(client *sftp.Client, remotePath, localPath strin
 }
 
 func (m command) copyFileFromRemote(client *sftp.Client, remotePath, localPath string) error {
+	return m.download(client, remotePath, localPath, func() (*os.File, error) {
+		// Ensure local directory exists
+		if err := os.MkdirAll(filepath.Dir(localPath), 0750); err != nil {
+			return nil, fmt.Errorf("failed to create local directory: %w", err)
+		}
+		return os.Create(localPath) //nolint:gosec // localPath is user-provided CLI arg
+	})
+}
+
+// download copies remotePath into the local file that create opens. The remote
+// file is opened first, so a missing source creates no local file.
+func (m command) download(client *sftp.Client, remotePath, localName string, create func() (*os.File, error)) error {
 	// Open remote file
 	remoteFile, err := client.Open(remotePath)
 	if err != nil {
@@ -293,16 +340,10 @@ func (m command) copyFileFromRemote(client *sftp.Client, remotePath, localPath s
 	}
 	defer remoteFile.Close() //nolint:errcheck
 
-	// Ensure local directory exists
-	localDir := filepath.Dir(localPath)
-	if err := os.MkdirAll(localDir, 0750); err != nil {
-		return fmt.Errorf("failed to create local directory: %w", err)
-	}
-
 	// Create local file
-	localFile, err := os.Create(localPath) //nolint:gosec // localPath is user-provided CLI arg
+	localFile, err := create()
 	if err != nil {
-		return fmt.Errorf("failed to create local file: %w", err)
+		return fmt.Errorf("failed to create local file %s: %w", localName, err)
 	}
 	defer localFile.Close() //nolint:errcheck
 
@@ -312,36 +353,68 @@ func (m command) copyFileFromRemote(client *sftp.Client, remotePath, localPath s
 		return fmt.Errorf("failed to copy file: %w", err)
 	}
 
-	m.log.Info("Copied %s -> %s (%d bytes)", remotePath, localPath, bytes)
+	m.log.Info("Copied %s -> %s (%d bytes)", remotePath, localName, bytes)
 	return nil
 }
 
+// copyDirFromRemote downloads the tree under remotePath into localPath. Each
+// name in a remote listing must be a single path element, so every remote path
+// stays under remotePath. Local files are created through an os.Root, so a
+// link that already exists under localPath cannot redirect a write outside it.
 func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath string) error {
-	walker := client.Walk(remotePath)
+	if err := os.MkdirAll(localPath, 0750); err != nil {
+		return fmt.Errorf("failed to create local directory: %w", err)
+	}
+	root, err := os.OpenRoot(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open local directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck
 
-	for walker.Step() {
-		if walker.Err() != nil {
-			m.log.Warning("Skipping %s: %v", walker.Path(), walker.Err())
+	// Directories still to list, as slash-separated paths relative to both roots.
+	pending := []string{"."}
+	for len(pending) > 0 {
+		dir := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+
+		remoteDir := path.Join(remotePath, dir)
+		entries, err := client.ReadDir(remoteDir)
+		if err != nil {
+			m.log.Warning("Skipping %s: %v", remoteDir, err)
 			continue
 		}
 
-		// Calculate relative path (remote paths are POSIX)
-		relPath := strings.TrimPrefix(walker.Path(), remotePath)
-		relPath = strings.TrimPrefix(relPath, "/")
+		for _, entry := range entries {
+			name := entry.Name()
+			if !isEntryName(name) {
+				return fmt.Errorf("remote directory %s lists an invalid entry name %q", remoteDir, name)
+			}
+			rel := path.Join(dir, name)
+			localName := filepath.FromSlash(rel)
 
-		localTarget := filepath.Join(localPath, relPath)
+			if entry.IsDir() {
+				if err := root.Mkdir(localName, 0750); err != nil && !errors.Is(err, fs.ErrExist) {
+					return fmt.Errorf("failed to create local directory %s: %w", filepath.Join(localPath, localName), err)
+				}
+				pending = append(pending, rel)
+				continue
+			}
 
-		if walker.Stat().IsDir() {
-			if err := os.MkdirAll(localTarget, 0750); err != nil {
+			create := func() (*os.File, error) { return root.Create(localName) }
+			if err := m.download(client, path.Join(remotePath, rel), filepath.Join(localPath, localName), create); err != nil {
 				return err
 			}
-			continue
-		}
-
-		if err := m.copyFileFromRemote(client, walker.Path(), localTarget); err != nil {
-			return err
 		}
 	}
 
 	return nil
+}
+
+// isEntryName reports whether name, taken from a directory listing, is a single
+// path element that names a child of that directory.
+func isEntryName(name string) bool {
+	return name != "." &&
+		!strings.ContainsRune(name, '/') &&
+		!strings.ContainsRune(name, filepath.Separator) &&
+		filepath.IsLocal(name)
 }
