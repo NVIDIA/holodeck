@@ -19,6 +19,7 @@ package templates
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -103,7 +104,11 @@ func fetchURL(url, name string, verified bool) ([]byte, error) {
 
 // fetchURLWith is fetchURL over the given transport.
 func fetchURLWith(transport http.RoundTripper, url, name string, verified bool) ([]byte, error) {
-	client := &http.Client{Timeout: 60 * time.Second, Transport: transport}
+	client := &http.Client{
+		Timeout:       60 * time.Second,
+		Transport:     transport,
+		CheckRedirect: checkTemplateRedirect(verified),
+	}
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("custom template %q: failed to fetch %q: %w", name, url, err)
@@ -124,6 +129,26 @@ func fetchURLWith(transport http.RoundTripper, url, name string, verified bool) 
 	}
 
 	return content, nil
+}
+
+// checkTemplateRedirect refuses a redirect from HTTPS to another scheme, and,
+// when no checksum verifies the content, a redirect to another host.
+func checkTemplateRedirect(verified bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		prev := via[len(via)-1].URL
+		if prev.Scheme == "https" && req.URL.Scheme != "https" {
+			return fmt.Errorf("refusing redirect from %s to %s: the redirect leaves HTTPS",
+				prev.Redacted(), req.URL.Redacted())
+		}
+		if !verified && !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
+			return fmt.Errorf("refusing redirect from %s to %s: another host, and no checksum to verify the content",
+				prev.Redacted(), req.URL.Redacted())
+		}
+		return nil
+	}
 }
 
 // CustomTemplateExecutor generates the bash script for a custom template.
