@@ -710,3 +710,78 @@ func TestCreateCluster_RollbackLeavesWhatItDidNotCreate(t *testing.T) {
 	assertRequests(t, requestsSince(f, mark), rollbackRequests(t, w, with(haGroups, "target-group", "load-balancer")...))
 	assertLive(t, f, append(controls, unknown...), "after the rollback")
 }
+
+// recordTargetGroup sets the target group an HA cluster's cache file
+// records.
+func recordTargetGroup(t *testing.T, cacheFile, arn string) {
+	t.Helper()
+	env := readCache(t, cacheFile)
+	env.Status.Properties = slices.DeleteFunc(env.Status.Properties, func(prop v1alpha1.Properties) bool {
+		return prop.Name == "target-group-arn"
+	})
+	env.Status.Properties = append(env.Status.Properties, v1alpha1.Properties{Name: "target-group-arn", Value: arn})
+	if err := update(&env, cacheFile); err != nil {
+		t.Fatalf("write cache %s: %v", cacheFile, err)
+	}
+}
+
+// TestDelete_RefusesRecordedTargetGroupOfAnotherEnvironment: Delete checks
+// the target group the cache file records as it checks the other recorded
+// resources. A recorded target group with another name, in another VPC, or
+// used by another load balancer stops the delete before any request.
+func TestDelete_RefusesRecordedTargetGroupOfAnotherEnvironment(t *testing.T) {
+	const own, other = "tg-record-own", "tg-record-other"
+	// decoy creates a target group named like the own cluster's in vpcID,
+	// used by the load balancer usedBy when it is not "".
+	decoy := func(t *testing.T, f *awsfake.Fake, vpcID, usedBy string) string {
+		out, err := f.ELBv2.CreateTargetGroup(context.Background(), &elasticloadbalancingv2.CreateTargetGroupInput{
+			Name: aws.String(targetGroupName(own)), VpcId: aws.String(vpcID),
+		})
+		if err != nil {
+			t.Fatalf("CreateTargetGroup: %v", err)
+		}
+		arn := aws.ToString(out.TargetGroups[0].TargetGroupArn)
+		if usedBy != "" {
+			f.Store.TargetGroups[arn].LoadBalancerArns = []string{usedBy}
+		}
+		return arn
+	}
+	tests := []struct {
+		name string
+		// record returns the target group to record and the reason Delete
+		// gives for refusing it.
+		record func(t *testing.T, f *awsfake.Fake, ownCache, otherCache string) (arn, reason string)
+	}{
+		{"target group of another environment", func(t *testing.T, f *awsfake.Fake, ownCache, otherCache string) (string, string) {
+			return findClusterNLB(t, f, otherCache).tgArn, fmt.Sprintf("its name is %q", targetGroupName(other))
+		}},
+		{"target group with this name in another VPC", func(t *testing.T, f *awsfake.Fake, ownCache, otherCache string) (string, string) {
+			ownVPC, otherVPC := cacheProps(t, ownCache)[VpcID], cacheProps(t, otherCache)[VpcID]
+			return decoy(t, f, otherVPC, ""), fmt.Sprintf("it is in VPC %q, the cache file records VPC %q", otherVPC, ownVPC)
+		}},
+		{"target group with this name used by another load balancer", func(t *testing.T, f *awsfake.Fake, ownCache, otherCache string) (string, string) {
+			otherLB := findClusterNLB(t, f, otherCache).lbArn
+			return decoy(t, f, cacheProps(t, ownCache)[VpcID], otherLB), fmt.Sprintf("load balancer %s uses it", otherLB)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := awsfake.New()
+			otherCache := createEnv(t, f, haClusterEnv(other))
+			ownCache := createEnv(t, f, haClusterEnv(own))
+			arn, reason := tt.record(t, f, ownCache, otherCache)
+			recordTargetGroup(t, ownCache, arn)
+			before := liveResources(f)
+
+			mark := f.Store.CallCount()
+			err := newDeleteTestProvider(t, f, readCache(t, ownCache), ownCache).Delete()
+			want := fmt.Sprintf("error verifying AWS resources recorded in the cache: target group %s does not belong to environment %q: %s; no resources were deleted",
+				arn, own, reason)
+			if err == nil || err.Error() != want {
+				t.Fatalf("Delete error = %v, want %q", err, want)
+			}
+			assertRequests(t, requestsSince(f, mark), nil)
+			assertLive(t, f, before, "after the refused delete")
+		})
+	}
+}
