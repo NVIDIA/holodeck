@@ -260,7 +260,7 @@ export PATH="/usr/local/go/bin:$PATH"
 export GOTOOLCHAIN=auto
 
 holodeck_progress "$COMPONENT" 3 6 "Cloning repository"
-
+` + containerdGitCheckoutFunc + `
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -269,16 +269,11 @@ if [[ -z "${GIT_REPO}" ]]; then
     exit 1
 fi
 
-if ! git clone --depth 1 "${GIT_REPO}" "${WORK_DIR}/src"; then
-    holodeck_log "ERROR" "$COMPONENT" "Failed to clone ${GIT_REPO}"
-    exit 1
-fi
+# Build the commit GIT_REF resolved to when this script was rendered, even
+# if GIT_REF has moved since.
+GIT_COMMIT_SHA="{{.GitCommitSHA}}"
+holodeck_git_checkout_commit "${GIT_REPO}" "${GIT_COMMIT_SHA}" "${WORK_DIR}/src"
 cd "${WORK_DIR}/src" || exit 1
-if ! git fetch --depth 1 origin "${GIT_REF}"; then
-    holodeck_log "ERROR" "$COMPONENT" "Failed to fetch ref ${GIT_REF}"
-    exit 1
-fi
-git checkout FETCH_HEAD
 
 holodeck_progress "$COMPONENT" 4 6 "Building from source"
 
@@ -436,14 +431,12 @@ export PATH="/usr/local/go/bin:$PATH"
 export GOTOOLCHAIN=auto
 
 holodeck_progress "$COMPONENT" 3 6 "Cloning repository at ${TRACK_BRANCH}"
-
+` + containerdGitCheckoutFunc + `
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-if ! git clone --depth 1 --branch "${TRACK_BRANCH}" "${GIT_REPO}" "${WORK_DIR}/src"; then
-    holodeck_log "ERROR" "$COMPONENT" "Failed to clone ${GIT_REPO} branch ${TRACK_BRANCH}"
-    exit 1
-fi
+# Build the commit recorded above, even if TRACK_BRANCH has moved since.
+holodeck_git_checkout_commit "${GIT_REPO}" "${LATEST_COMMIT}" "${WORK_DIR}/src"
 cd "${WORK_DIR}/src" || exit 1
 
 holodeck_progress "$COMPONENT" 4 6 "Building from source"
@@ -539,6 +532,31 @@ holodeck_log "INFO" "$COMPONENT" "Successfully installed containerd from ${TRACK
 `
 
 // Pre-compiled templates for containerd installation.
+// containerdGitCheckoutFunc defines holodeck_git_checkout_commit for the
+// containerd source templates.
+const containerdGitCheckoutFunc = `
+# holodeck_git_checkout_commit REPO SHA DIR
+# Fetches commit SHA, a full 40-character SHA-1, from REPO into a new
+# repository at DIR and checks it out. Fetching by commit, not by branch or
+# tag, builds exactly the commit that was resolved and recorded.
+holodeck_git_checkout_commit() {
+    local repo="$1" sha="$2" dir="$3" head
+    if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+        holodeck_error 2 "$COMPONENT" "No resolved commit to build from ${repo}: '${sha}'"
+    fi
+    git init -q "$dir"
+    git -C "$dir" remote add origin "$repo"
+    if ! git -C "$dir" fetch -q --depth 1 origin "$sha"; then
+        holodeck_error 3 "$COMPONENT" "Failed to fetch commit ${sha} from ${repo}"
+    fi
+    git -C "$dir" -c advice.detachedHead=false checkout -q --detach "$sha"
+    head=$(git -C "$dir" rev-parse HEAD)
+    if [[ "$head" != "$sha" ]]; then
+        holodeck_error 5 "$COMPONENT" "Checked out ${head} from ${repo}, expected ${sha}"
+    fi
+}
+`
+
 var (
 	containerdV1Tmpl     = template.Must(template.New("containerd-v1").Parse(containerdV1Template))
 	containerdGitTmpl    = template.Must(template.New("containerd-git").Parse(containerdGitTemplate))

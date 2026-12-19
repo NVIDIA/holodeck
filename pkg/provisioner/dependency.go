@@ -110,11 +110,12 @@ func containerd(tpl *bytes.Buffer, env v1alpha1.Environment) error {
 		defer cancel()
 
 		resolver := gitref.NewGitHubResolver()
-		_, shortSHA, err := resolver.Resolve(ctx, c.GitRepo, c.GitRef)
+		fullSHA, shortSHA, err := resolver.Resolve(ctx, c.GitRepo, c.GitRef)
 		if err != nil {
 			return err
 		}
 		c.SetResolvedCommit(shortSHA)
+		c.GitCommitSHA = fullSHA
 	}
 	// Note: "latest" source resolves at provision time on the remote host
 
