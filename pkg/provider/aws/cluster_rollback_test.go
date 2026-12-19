@@ -1,0 +1,712 @@
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package aws
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
+	meta "k8s.io/apimachinery/pkg/api/meta"
+
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
+	"github.com/NVIDIA/holodeck/pkg/jyaml"
+)
+
+// rollbackEnvName is the environment the rollback tests create. One of the
+// control environments has the same name.
+const rollbackEnvName = "ha-rollback"
+
+// createdResource is one resource a create call returned. kind is "vpc",
+// "subnet", "public-subnet", "igw", "route-table", "cp-sg", "worker-sg",
+// "load-balancer", "target-group", "listener", "control-plane" or "worker".
+type createdResource struct {
+	kind string
+	id   string
+}
+
+// createWatch observes one create through watchedEC2 and watchedELBv2: it
+// notes the resource each create call returned and runs the test's hooks.
+type createWatch struct {
+	mu      sync.Mutex
+	created []createdResource
+	// before, when set, runs before each create call and before
+	// RegisterTargets. role is the node role a RunInstances call launches,
+	// "" for other calls. It can run on several goroutines at once.
+	before func(method, role string)
+	// after, when set, runs after each successful create call.
+	after func(r createdResource)
+}
+
+func (w *createWatch) call(method, role string) {
+	if w.before != nil {
+		w.before(method, role)
+	}
+}
+
+func (w *createWatch) note(kind, id string) {
+	r := createdResource{kind: kind, id: id}
+	w.mu.Lock()
+	w.created = append(w.created, r)
+	w.mu.Unlock()
+	if w.after != nil {
+		w.after(r)
+	}
+}
+
+// resources returns the noted resources in the order the calls returned.
+func (w *createWatch) resources() []createdResource {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.created)
+}
+
+// ids returns the sorted IDs of the noted resources of the given kinds.
+func (w *createWatch) ids(kinds ...string) []string {
+	var ids []string
+	for _, r := range w.resources() {
+		if slices.Contains(kinds, r.kind) {
+			ids = append(ids, r.id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// id returns the ID of the noted resource of kind, or "" when there is none.
+func (w *createWatch) id(kind string) string {
+	if ids := w.ids(kind); len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
+}
+
+// specTags flattens tag specifications.
+func specTags(specs []types.TagSpecification) []types.Tag {
+	var tags []types.Tag
+	for _, spec := range specs {
+		tags = append(tags, spec.Tags...)
+	}
+	return tags
+}
+
+// watchedEC2 reports the fake's EC2 create calls to a createWatch.
+type watchedEC2 struct {
+	*awsfake.FakeEC2
+	w *createWatch
+}
+
+func (c *watchedEC2) CreateVpc(ctx context.Context, in *ec2.CreateVpcInput, opts ...func(*ec2.Options)) (*ec2.CreateVpcOutput, error) {
+	c.w.call("CreateVpc", "")
+	out, err := c.FakeEC2.CreateVpc(ctx, in, opts...)
+	if err == nil {
+		c.w.note("vpc", aws.ToString(out.Vpc.VpcId))
+	}
+	return out, err
+}
+
+func (c *watchedEC2) CreateSubnet(ctx context.Context, in *ec2.CreateSubnetInput, opts ...func(*ec2.Options)) (*ec2.CreateSubnetOutput, error) {
+	c.w.call("CreateSubnet", "")
+	out, err := c.FakeEC2.CreateSubnet(ctx, in, opts...)
+	if err == nil {
+		kind := "subnet"
+		if name, _ := nameTagValue(specTags(in.TagSpecifications)); strings.HasSuffix(name, "-public") {
+			kind = "public-subnet"
+		}
+		c.w.note(kind, aws.ToString(out.Subnet.SubnetId))
+	}
+	return out, err
+}
+
+func (c *watchedEC2) CreateInternetGateway(ctx context.Context, in *ec2.CreateInternetGatewayInput, opts ...func(*ec2.Options)) (*ec2.CreateInternetGatewayOutput, error) {
+	c.w.call("CreateInternetGateway", "")
+	out, err := c.FakeEC2.CreateInternetGateway(ctx, in, opts...)
+	if err == nil {
+		c.w.note("igw", aws.ToString(out.InternetGateway.InternetGatewayId))
+	}
+	return out, err
+}
+
+func (c *watchedEC2) CreateRouteTable(ctx context.Context, in *ec2.CreateRouteTableInput, opts ...func(*ec2.Options)) (*ec2.CreateRouteTableOutput, error) {
+	c.w.call("CreateRouteTable", "")
+	out, err := c.FakeEC2.CreateRouteTable(ctx, in, opts...)
+	if err == nil {
+		c.w.note("route-table", aws.ToString(out.RouteTable.RouteTableId))
+	}
+	return out, err
+}
+
+func (c *watchedEC2) CreateSecurityGroup(ctx context.Context, in *ec2.CreateSecurityGroupInput, opts ...func(*ec2.Options)) (*ec2.CreateSecurityGroupOutput, error) {
+	c.w.call("CreateSecurityGroup", "")
+	out, err := c.FakeEC2.CreateSecurityGroup(ctx, in, opts...)
+	if err == nil {
+		kind := "cp-sg"
+		if strings.HasSuffix(aws.ToString(in.GroupName), "-worker") {
+			kind = "worker-sg"
+		}
+		c.w.note(kind, aws.ToString(out.GroupId))
+	}
+	return out, err
+}
+
+func (c *watchedEC2) RunInstances(ctx context.Context, in *ec2.RunInstancesInput, opts ...func(*ec2.Options)) (*ec2.RunInstancesOutput, error) {
+	role := ""
+	for _, tag := range specTags(in.TagSpecifications) {
+		if aws.ToString(tag.Key) == "Role" {
+			role = aws.ToString(tag.Value)
+		}
+	}
+	c.w.call("RunInstances", role)
+	out, err := c.FakeEC2.RunInstances(ctx, in, opts...)
+	if err == nil {
+		for _, inst := range out.Instances {
+			c.w.note(role, aws.ToString(inst.InstanceId))
+		}
+	}
+	return out, err
+}
+
+// watchedELBv2 reports the fake's ELBv2 create calls to a createWatch.
+type watchedELBv2 struct {
+	*awsfake.FakeELBv2
+	w *createWatch
+}
+
+func (c *watchedELBv2) CreateLoadBalancer(ctx context.Context, in *elasticloadbalancingv2.CreateLoadBalancerInput, opts ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.CreateLoadBalancerOutput, error) {
+	c.w.call("CreateLoadBalancer", "")
+	out, err := c.FakeELBv2.CreateLoadBalancer(ctx, in, opts...)
+	if err == nil {
+		c.w.note("load-balancer", aws.ToString(out.LoadBalancers[0].LoadBalancerArn))
+	}
+	return out, err
+}
+
+func (c *watchedELBv2) CreateTargetGroup(ctx context.Context, in *elasticloadbalancingv2.CreateTargetGroupInput, opts ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.CreateTargetGroupOutput, error) {
+	c.w.call("CreateTargetGroup", "")
+	out, err := c.FakeELBv2.CreateTargetGroup(ctx, in, opts...)
+	if err == nil {
+		c.w.note("target-group", aws.ToString(out.TargetGroups[0].TargetGroupArn))
+	}
+	return out, err
+}
+
+func (c *watchedELBv2) CreateListener(ctx context.Context, in *elasticloadbalancingv2.CreateListenerInput, opts ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.CreateListenerOutput, error) {
+	c.w.call("CreateListener", "")
+	out, err := c.FakeELBv2.CreateListener(ctx, in, opts...)
+	if err == nil {
+		c.w.note("listener", aws.ToString(out.Listeners[0].ListenerArn))
+	}
+	return out, err
+}
+
+func (c *watchedELBv2) RegisterTargets(ctx context.Context, in *elasticloadbalancingv2.RegisterTargetsInput, opts ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.RegisterTargetsOutput, error) {
+	c.w.call("RegisterTargets", "")
+	return c.FakeELBv2.RegisterTargets(ctx, in, opts...)
+}
+
+// newWatchedProvider builds a provider for env over the fake whose EC2 and
+// ELBv2 clients report to a new createWatch.
+func newWatchedProvider(t *testing.T, f *awsfake.Fake, env v1alpha1.Environment, cacheFile string) (*Provider, *createWatch) {
+	t.Helper()
+	w := &createWatch{}
+	p := newDeleteTestProvider(t, f, env, cacheFile)
+	p.ec2 = &watchedEC2{FakeEC2: f.EC2, w: w}
+	p.elbv2 = &watchedELBv2{FakeELBv2: f.ELBv2, w: w}
+	return p, w
+}
+
+// rollbackControls creates in f the resources a rollback must leave alone:
+// a complete HA cluster of another environment, and a complete HA cluster
+// named rollbackEnvName, as an earlier create under that name leaves behind.
+// It returns the resources they hold.
+func rollbackControls(t *testing.T, f *awsfake.Fake) []string {
+	t.Helper()
+	createEnv(t, f, haClusterEnv("ha-rollback-other"))
+	createEnv(t, f, haClusterEnv(rollbackEnvName))
+	return liveResources(f)
+}
+
+// rollbackStep is the request that removes one part of an HA cluster.
+type rollbackStep struct {
+	part    string
+	request func(w *createWatch) string
+}
+
+// haRollbackSteps lists the request that removes each part of an HA
+// cluster, in the order a rollback or a delete makes them: the load balancer
+// before the instances it forwards to, the instances before their security
+// groups and subnets, the VPC last. The Internet Gateway is detached before
+// its delete even when its attach failed.
+var haRollbackSteps = []rollbackStep{
+	{"listener", func(w *createWatch) string { return "DeleteListener " + w.id("listener") }},
+	{"targets", func(w *createWatch) string {
+		return "DeregisterTargets " + w.id("target-group") + " " + strings.Join(w.ids("control-plane"), ",")
+	}},
+	{"target-group", func(w *createWatch) string { return "DeleteTargetGroup " + w.id("target-group") }},
+	{"load-balancer", func(w *createWatch) string { return "DeleteLoadBalancer " + w.id("load-balancer") }},
+	{"instances", func(w *createWatch) string {
+		return "TerminateInstances " + strings.Join(w.ids("control-plane", "worker"), ",")
+	}},
+	{"cp-rules", func(w *createWatch) string { return "RevokeSecurityGroupIngress " + w.id("cp-sg") }},
+	{"worker-rules", func(w *createWatch) string { return "RevokeSecurityGroupIngress " + w.id("worker-sg") }},
+	{"worker-sg", func(w *createWatch) string { return "DeleteSecurityGroup " + w.id("worker-sg") }},
+	{"cp-sg", func(w *createWatch) string { return "DeleteSecurityGroup " + w.id("cp-sg") }},
+	{"public-subnet", func(w *createWatch) string { return "DeleteSubnet " + w.id("public-subnet") }},
+	{"route-table", func(w *createWatch) string { return "DeleteRouteTable " + w.id("route-table") }},
+	{"subnet", func(w *createWatch) string { return "DeleteSubnet " + w.id("subnet") }},
+	{"igw-detach", func(w *createWatch) string { return "DetachInternetGateway " + w.id("igw") + " " + w.id("vpc") }},
+	{"igw", func(w *createWatch) string { return "DeleteInternetGateway " + w.id("igw") }},
+	{"vpc", func(w *createWatch) string { return "DeleteVpc " + w.id("vpc") }},
+}
+
+// rollbackRequests returns the requests that remove parts, in rollback order.
+func rollbackRequests(t *testing.T, w *createWatch, parts ...string) []string {
+	t.Helper()
+	var out []string
+	for _, step := range haRollbackSteps {
+		if slices.Contains(parts, step.part) {
+			out = append(out, step.request(w))
+		}
+	}
+	for _, part := range parts {
+		if !slices.ContainsFunc(haRollbackSteps, func(s rollbackStep) bool { return s.part == part }) {
+			t.Fatalf("unknown cluster part %q", part)
+		}
+	}
+	return out
+}
+
+// createdParts names the parts of an HA cluster the create since mark made:
+// the resources w noted, and the security group rules and load balancer
+// targets the fake recorded calls for. These are the parts a rollback must
+// remove.
+func createdParts(f *awsfake.Fake, mark int, w *createWatch) []string {
+	calls := map[string]int{}
+	for _, method := range f.Store.CallLog()[mark:] {
+		calls[method]++
+	}
+	has := func(kind string) bool { return w.id(kind) != "" }
+	bothGroups := has("cp-sg") && has("worker-sg")
+	var parts []string
+	for _, p := range []struct {
+		made bool
+		part string
+	}{
+		{has("listener"), "listener"},
+		{calls["RegisterTargets"] > 0, "targets"},
+		{has("target-group"), "target-group"},
+		{has("load-balancer"), "load-balancer"},
+		{has("control-plane") || has("worker"), "instances"},
+		// The first ingress call adds the control-plane rules, the second the
+		// worker rules; the rules are revoked only when both groups exist.
+		{bothGroups && calls["AuthorizeSecurityGroupIngress"] >= 1, "cp-rules"},
+		{bothGroups && calls["AuthorizeSecurityGroupIngress"] >= 2, "worker-rules"},
+		{has("worker-sg"), "worker-sg"},
+		{has("cp-sg"), "cp-sg"},
+		{has("public-subnet"), "public-subnet"},
+		{has("route-table"), "route-table"},
+		{has("subnet"), "subnet"},
+		{has("igw") && has("vpc"), "igw-detach"},
+		{has("igw"), "igw"},
+		{has("vpc"), "vpc"},
+	} {
+		if p.made {
+			parts = append(parts, p.part)
+		}
+	}
+	return parts
+}
+
+// haNetwork are the network parts of an HA cluster; haGroups adds its
+// security groups and their rules.
+var (
+	haNetwork = []string{"public-subnet", "route-table", "subnet", "igw-detach", "igw", "vpc"}
+	haGroups  = append([]string{"cp-rules", "worker-rules", "worker-sg", "cp-sg"}, haNetwork...)
+)
+
+// with returns parts followed by more.
+func with(more []string, parts ...string) []string {
+	return append(parts, more...)
+}
+
+// TestCreateCluster_RollsBackAfterAFailedCall injects an error into each
+// call an HA create makes after it created something. The create must
+// return the error and remove exactly what it created, in reverse dependency
+// order, and leave another environment and an earlier environment with the
+// same name untouched. The target group row is the reported case: the create
+// left the VPC, both subnets, the Internet Gateway, the route table, both
+// security groups and the load balancer. HA creates no NAT Gateway or
+// Elastic IP.
+func TestCreateCluster_RollsBackAfterAFailedCall(t *testing.T) {
+	loadBalancer := with(haGroups, "listener", "target-group", "load-balancer")
+	tests := []struct {
+		name string
+		// method is the call that fails after pass calls to it succeeded.
+		method string
+		pass   int
+		// parts are what the create made before the failure.
+		parts []string
+	}{
+		{"VPC", "CreateVpc", 0, nil},
+		{"VPC attribute", "ModifyVpcAttribute", 0, []string{"vpc"}},
+		{"private subnet", "CreateSubnet", 0, []string{"vpc"}},
+		{"Internet Gateway", "CreateInternetGateway", 0, []string{"subnet", "vpc"}},
+		{"Internet Gateway attachment", "AttachInternetGateway", 0, []string{"subnet", "igw-detach", "igw", "vpc"}},
+		{"public subnet", "CreateSubnet", 1, []string{"subnet", "igw-detach", "igw", "vpc"}},
+		{"public route table", "CreateRouteTable", 0, []string{"public-subnet", "subnet", "igw-detach", "igw", "vpc"}},
+		{"route table association", "AssociateRouteTable", 0, haNetwork},
+		{"route to the Internet Gateway", "CreateRoute", 0, haNetwork},
+		{"control-plane security group", "CreateSecurityGroup", 0, haNetwork},
+		{"control-plane rules", "AuthorizeSecurityGroupIngress", 0, with(haNetwork, "cp-sg")},
+		{"worker security group", "CreateSecurityGroup", 1, with(haNetwork, "cp-sg")},
+		{"worker rules", "AuthorizeSecurityGroupIngress", 1, with(haNetwork, "cp-rules", "worker-sg", "cp-sg")},
+		{"control-plane rules for workers", "AuthorizeSecurityGroupIngress", 2, haGroups},
+		{"load balancer", "CreateLoadBalancer", 0, haGroups},
+		{"target group", "CreateTargetGroup", 0, with(haGroups, "load-balancer")},
+		{"listener", "CreateListener", 0, with(haGroups, "target-group", "load-balancer")},
+		{"one of three control-plane instances", "RunInstances", 0, with(loadBalancer, "instances")},
+		{"wait for a control-plane instance", "DescribeInstances", 0, with(loadBalancer, "instances")},
+		{"target registration", "RegisterTargets", 0, with(loadBalancer, "instances")},
+		{"worker instance", "RunInstances", 3, with(loadBalancer, "targets", "instances")},
+		{"source/destination check", "ModifyNetworkInterfaceAttribute", 0, with(loadBalancer, "targets", "instances")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			controls := rollbackControls(t, f)
+			for range tt.pass {
+				f.Store.FailNext(tt.method, nil)
+			}
+			injected := fmt.Errorf("injected: %s refused", tt.method)
+			f.Store.FailNext(tt.method, injected)
+
+			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), filepath.Join(t.TempDir(), "cache.yaml"))
+			mark := f.Store.CallCount()
+			err := p.Create()
+			if !errors.Is(err, injected) {
+				t.Fatalf("Create error = %v, want it to wrap %q", err, injected)
+			}
+
+			assertRequests(t, requestsSince(f, mark), rollbackRequests(t, w, tt.parts...))
+			assertLive(t, f, controls, "after the rollback")
+		})
+	}
+}
+
+// TestCreateCluster_RollsBackAfterAFailedCacheWrite fails each cache file
+// write of an HA create in turn, the last one included. The create must
+// return the write error and remove everything it created.
+func TestCreateCluster_RollsBackAfterAFailedCacheWrite(t *testing.T) {
+	var writes atomic.Int32
+	{
+		f := awsfake.New()
+		p := newDeleteTestProvider(t, f, haClusterEnv(rollbackEnvName), filepath.Join(t.TempDir(), "cache.yaml"))
+		p.writeCache = func(env *v1alpha1.Environment, path string) error {
+			writes.Add(1)
+			return update(env, path)
+		}
+		if err := p.Create(); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+	}
+	total := int(writes.Load())
+	if total < 2 {
+		t.Fatalf("a successful create wrote the cache file %d times, want at least 2", total)
+	}
+
+	for k := 1; k <= total; k++ {
+		t.Run(fmt.Sprintf("write %d of %d", k, total), func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			controls := rollbackControls(t, f)
+
+			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), filepath.Join(t.TempDir(), "cache.yaml"))
+			injected := errors.New("injected: cache file write refused")
+			var n atomic.Int32
+			p.writeCache = func(env *v1alpha1.Environment, path string) error {
+				if int(n.Add(1)) == k {
+					return injected
+				}
+				return update(env, path)
+			}
+			mark := f.Store.CallCount()
+			err := p.Create()
+			if !errors.Is(err, injected) {
+				t.Fatalf("Create error = %v, want it to wrap %q", err, injected)
+			}
+
+			assertRequests(t, requestsSince(f, mark), rollbackRequests(t, w, createdParts(f, mark, w)...))
+			assertLive(t, f, controls, "after the rollback")
+		})
+	}
+}
+
+// recordedIDs returns the IDs a cache file records: its property values,
+// the instance IDs of its nodes, and the ARN of the load balancer whose DNS
+// name it records. It reports a cache file it cannot read with t.Errorf, so
+// it can run on any goroutine.
+func recordedIDs(t *testing.T, f *awsfake.Fake, cacheFile string) []string {
+	env, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](cacheFile)
+	if err != nil {
+		t.Errorf("read cache %s: %v", cacheFile, err)
+		return nil
+	}
+	var ids []string
+	for _, prop := range env.Status.Properties {
+		if prop.Value != "" {
+			ids = append(ids, prop.Value)
+		}
+	}
+	cluster := env.Status.Cluster
+	if cluster == nil {
+		return ids
+	}
+	for _, node := range cluster.Nodes {
+		ids = append(ids, node.InstanceID)
+	}
+	if cluster.LoadBalancerDNS != "" {
+		out, err := f.ELBv2.DescribeLoadBalancers(context.Background(), &elasticloadbalancingv2.DescribeLoadBalancersInput{})
+		if err != nil {
+			t.Errorf("describe load balancers: %v", err)
+			return ids
+		}
+		for _, lb := range out.LoadBalancers {
+			if aws.ToString(lb.DNSName) == cluster.LoadBalancerDNS {
+				ids = append(ids, aws.ToString(lb.LoadBalancerArn))
+			}
+		}
+	}
+	return ids
+}
+
+// TestCreateCluster_RecordsEachResourceBeforeTheNextCall: before each create
+// call, and before the targets are registered, the cache file must already
+// record every resource the create made, so a create that stops at any point
+// leaves a cache file that delete can finish from. Instances of one role
+// start together, so a launch need not see the others of its role. The
+// listener goes with its load balancer.
+func TestCreateCluster_RecordsEachResourceBeforeTheNextCall(t *testing.T) {
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	rollbackControls(t, f)
+	cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+	p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
+
+	var checks atomic.Int32
+	w.before = func(method, role string) {
+		checks.Add(1)
+		recorded := recordedIDs(t, f, cacheFile)
+		for _, r := range w.resources() {
+			if r.kind == role || r.kind == "listener" {
+				continue
+			}
+			if !slices.Contains(recorded, r.id) {
+				t.Errorf("before %s, the cache file does not record %s %s", method, r.kind, r.id)
+			}
+		}
+	}
+
+	mark := f.Store.CallCount()
+	if err := p.Create(); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if n := checks.Load(); n < 10 {
+		t.Fatalf("checked the cache file before %d calls, want one before each create call", n)
+	}
+
+	// A create that succeeds changes nothing, and its cache file records
+	// every resource it made.
+	assertRequests(t, requestsSince(f, mark), nil)
+	recorded := recordedIDs(t, f, cacheFile)
+	for _, r := range w.resources() {
+		if r.kind != "listener" && !slices.Contains(recorded, r.id) {
+			t.Errorf("the cache file does not record %s %s", r.kind, r.id)
+		}
+	}
+	env := readCache(t, cacheFile)
+	if !meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionAvailable) {
+		t.Errorf("conditions = %+v, want Available", env.Status.Conditions)
+	}
+	if env.Status.Cluster == nil || env.Status.Cluster.Phase != "Ready" || len(env.Status.Cluster.Nodes) != 4 {
+		t.Errorf("cluster status = %+v, want 4 nodes Ready", env.Status.Cluster)
+	}
+}
+
+// TestCreateCluster_KeepsTheRecordWhenTheRollbackFails: when a permission
+// error, a dependency or a failed ownership check stops the rollback, the
+// create returns both errors, the cache file keeps every resource that may
+// remain and a Degraded condition with the error, and a delete from that
+// cache file removes the rest.
+func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
+	everything := with(haGroups, "listener", "targets", "target-group", "load-balancer", "instances")
+	tests := []struct {
+		name string
+		// fault is the create call that fails.
+		fault string
+		// deny is the call the rollback makes that fails denials times with
+		// denyErr.
+		deny    string
+		denials int
+		denyErr string
+		// failed are the parts the failed rollback tries to remove, extra
+		// the repeated requests it makes; retry are the parts the delete
+		// removes.
+		failed []string
+		extra  func(w *createWatch) []string
+		retry  []string
+	}{
+		{
+			name:  "load balancer delete denied",
+			fault: "CreateTargetGroup", deny: "DeleteLoadBalancer", denials: 1,
+			denyErr: "AccessDenied: elasticloadbalancing:DeleteLoadBalancer is not allowed",
+			failed:  []string{"load-balancer"},
+			retry:   with(haGroups, "load-balancer"),
+		},
+		{
+			name:  "delete of a target group no listener attached is denied",
+			fault: "CreateListener", deny: "DeleteTargetGroup", denials: 1,
+			denyErr: "AccessDenied: elasticloadbalancing:DeleteTargetGroup is not allowed",
+			failed:  []string{"target-group"},
+			retry:   with(haGroups, "target-group", "load-balancer"),
+		},
+		{
+			name:  "a dependency keeps the VPC",
+			fault: "ModifyNetworkInterfaceAttribute", deny: "DeleteVpc", denials: maxRetries,
+			denyErr: "DependencyViolation: the vpc has dependencies and cannot be deleted",
+			failed:  everything,
+			extra: func(w *createWatch) []string {
+				return slices.Repeat([]string{"DeleteVpc " + w.id("vpc")}, maxRetries-1)
+			},
+			retry: []string{"vpc"},
+		},
+		{
+			name:  "describe denied during the ownership check",
+			fault: "CreateTargetGroup", deny: "DescribeVpcs", denials: 1,
+			denyErr: "UnauthorizedOperation: ec2:DescribeVpcs is not allowed",
+			failed:  nil,
+			retry:   with(haGroups, "load-balancer"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			controls := rollbackControls(t, f)
+			injected := fmt.Errorf("injected: %s refused", tt.fault)
+			f.Store.FailNext(tt.fault, injected)
+			for range tt.denials {
+				f.Store.FailNext(tt.deny, errors.New(tt.denyErr))
+			}
+
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
+			mark := f.Store.CallCount()
+			err := p.Create()
+			if !errors.Is(err, injected) || !strings.Contains(fmt.Sprint(err), tt.denyErr) {
+				t.Fatalf("Create error = %v, want it to wrap %q and report %q", err, injected, tt.denyErr)
+			}
+			want := rollbackRequests(t, w, tt.failed...)
+			if tt.extra != nil {
+				want = append(want, tt.extra(w)...)
+			}
+			assertRequests(t, requestsSince(f, mark), want)
+
+			env := readCache(t, cacheFile)
+			degraded := meta.FindStatusCondition(env.Status.Conditions, v1alpha1.ConditionDegraded)
+			if degraded == nil || degraded.Status != "True" || !strings.Contains(degraded.Message, tt.denyErr) {
+				t.Errorf("Degraded condition = %+v, want True with %q", degraded, tt.denyErr)
+			}
+
+			// holodeck delete builds its provider from the cache file.
+			retryMark := f.Store.CallCount()
+			if err := newDeleteTestProvider(t, f, env, cacheFile).Delete(); err != nil {
+				t.Fatalf("Delete after the failed rollback: %v", err)
+			}
+			assertRequests(t, requestsSince(f, retryMark), rollbackRequests(t, w, tt.retry...))
+			assertLive(t, f, controls, "after the delete")
+			if env := readCache(t, cacheFile); !meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+				t.Errorf("conditions after the delete = %+v, want Terminated", env.Status.Conditions)
+			}
+		})
+	}
+}
+
+// TestCreateCluster_RollbackLeavesWhatItDidNotCreate: resources another
+// party adds to the environment's VPC while the create runs, a security
+// group with the environment's Name tag and a target group with its target
+// group name, are not the create's, so the rollback leaves them.
+func TestCreateCluster_RollbackLeavesWhatItDidNotCreate(t *testing.T) {
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	controls := rollbackControls(t, f)
+	injected := errors.New("injected: CreateListener refused")
+	f.Store.FailNext("CreateListener", injected)
+
+	p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), filepath.Join(t.TempDir(), "cache.yaml"))
+	var unknown []string
+	w.after = func(r createdResource) {
+		if r.kind != "public-subnet" {
+			return
+		}
+		ctx := context.Background()
+		vpcID := w.id("vpc")
+		sg, err := f.EC2.CreateSecurityGroup(ctx, &ec2.CreateSecurityGroupInput{
+			GroupName:         aws.String("added-by-another-party"),
+			VpcId:             aws.String(vpcID),
+			TagSpecifications: nameTag(types.ResourceTypeSecurityGroup, rollbackEnvName),
+		})
+		if err != nil {
+			t.Errorf("CreateSecurityGroup: %v", err)
+			return
+		}
+		tg, err := f.ELBv2.CreateTargetGroup(ctx, &elasticloadbalancingv2.CreateTargetGroupInput{
+			Name:  aws.String(targetGroupName(rollbackEnvName)),
+			VpcId: aws.String(vpcID),
+		})
+		if err != nil {
+			t.Errorf("CreateTargetGroup: %v", err)
+			return
+		}
+		unknown = append(unknown,
+			"security-group "+aws.ToString(sg.GroupId),
+			"target-group "+aws.ToString(tg.TargetGroups[0].TargetGroupArn))
+	}
+
+	mark := f.Store.CallCount()
+	if err := p.Create(); !errors.Is(err, injected) {
+		t.Fatalf("Create error = %v, want it to wrap %q", err, injected)
+	}
+	if len(unknown) != 2 {
+		t.Fatalf("added %d resources, want 2", len(unknown))
+	}
+
+	assertRequests(t, requestsSince(f, mark), rollbackRequests(t, w, with(haGroups, "target-group", "load-balancer")...))
+	assertLive(t, f, append(controls, unknown...), "after the rollback")
+}
