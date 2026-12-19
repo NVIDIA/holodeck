@@ -1732,6 +1732,10 @@ type Kubernetes struct {
 	UseLegacyInit         bool
 	CriSocket             string
 
+	// SHA-256 digests the kubeadm templates check the Calico manifests against
+	CalicoOperatorSHA256        string
+	CalicoCustomResourcesSHA256 string
+
 	// Source configuration
 	Source      string // "release", "git", "latest"
 	GitRepo     string

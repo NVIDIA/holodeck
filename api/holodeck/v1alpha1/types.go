@@ -973,6 +973,18 @@ type Kubernetes struct {
 
 	CalicoVersion string `json:"CalicoVersion,omitempty"`
 
+	// CalicoOperatorSHA256 is the SHA-256 digest of manifests/tigera-operator.yaml
+	// for CalicoVersion. Required, together with CalicoCustomResourcesSHA256,
+	// when CalicoVersion is not the built-in release.
+	// +optional
+	CalicoOperatorSHA256 string `json:"CalicoOperatorSHA256,omitempty"`
+
+	// CalicoCustomResourcesSHA256 is the SHA-256 digest of
+	// manifests/custom-resources.yaml for CalicoVersion. Required, together
+	// with CalicoOperatorSHA256, when CalicoVersion is not the built-in release.
+	// +optional
+	CalicoCustomResourcesSHA256 string `json:"CalicoCustomResourcesSHA256,omitempty"`
+
 	// CrictlVersion specifies the crictl version.
 	// +optional
 	// +optional
