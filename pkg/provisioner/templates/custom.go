@@ -75,7 +75,7 @@ func LoadCustomTemplate(tpl v1alpha1.CustomTemplate, baseDir string) ([]byte, er
 			return nil, fmt.Errorf("custom template %q: failed to read file %q: %w", tpl.Name, path, err)
 		}
 	case tpl.URL != "":
-		content, err = fetchURL(tpl.URL, tpl.Name)
+		content, err = fetchURL(tpl.URL, tpl.Name, tpl.Checksum != "")
 		if err != nil {
 			return nil, err
 		}
@@ -95,9 +95,15 @@ func LoadCustomTemplate(tpl v1alpha1.CustomTemplate, baseDir string) ([]byte, er
 	return content, nil
 }
 
-// fetchURL downloads content from a URL with a timeout.
-func fetchURL(url, name string) ([]byte, error) {
-	client := &http.Client{Timeout: 60 * time.Second}
+// fetchURL downloads content from a URL with a timeout. verified reports
+// whether the caller checks the content against a checksum.
+func fetchURL(url, name string, verified bool) ([]byte, error) {
+	return fetchURLWith(http.DefaultTransport, url, name, verified)
+}
+
+// fetchURLWith is fetchURL over the given transport.
+func fetchURLWith(transport http.RoundTripper, url, name string, verified bool) ([]byte, error) {
+	client := &http.Client{Timeout: 60 * time.Second, Transport: transport}
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("custom template %q: failed to fetch %q: %w", name, url, err)
