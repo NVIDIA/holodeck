@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"sigs.k8s.io/yaml"
 
@@ -57,13 +56,15 @@ var (
 )
 
 // ApplyRemoteAccess rewrites the kubeconfig server URL to a publicly
-// reachable endpoint and chowns the file to the bind-mounted workspace
-// owner. No-op when Spec.Kubernetes.RemoteAccess is false.
+// reachable endpoint and, when the calling user does not own the
+// kubeconfig's directory, gives the file to the directory's owner, as in
+// the bind-mounted workspace of the GitHub Action. No-op when
+// Spec.Kubernetes.RemoteAccess is false.
 //
-// Ordering: rewrite first, then chown. If rewrite fails, the file is
-// left untouched. If rewrite succeeds but chown fails, the file has
-// the new server URL but the original ownership; the caller must
-// treat the kubeconfig as garbage and abort.
+// The rewritten kubeconfig replaces the file at path in one rename, owner
+// and all, so a failed rewrite or chown leaves the file as it was. It
+// returns an error wrapping ErrChownFailed when the chown fails, and one
+// wrapping ErrRewriteFailed for any other failure.
 func ApplyRemoteAccess(cfg *v1alpha1.Environment, hostUrl, path string) error {
 	if !cfg.Spec.Kubernetes.RemoteAccess {
 		return nil
@@ -72,23 +73,37 @@ func ApplyRemoteAccess(cfg *v1alpha1.Environment, hostUrl, path string) error {
 		return fmt.Errorf("ApplyRemoteAccess: hostUrl is empty")
 	}
 	serverURL := fmt.Sprintf("https://%s:6443", hostUrl)
-	if err := RewriteKubeConfigServer(path, serverURL); err != nil {
+	if err := rewriteKubeConfig(path, serverURL, true); err != nil {
+		if errors.Is(err, ErrChownFailed) {
+			return err
+		}
 		return fmt.Errorf("%w: %w", ErrRewriteFailed, err)
-	}
-	if err := chownToWorkspaceOwner(path); err != nil {
-		return fmt.Errorf("%w: %w", ErrChownFailed, err)
 	}
 	return nil
 }
 
 // RewriteKubeConfigServer rewrites the server URL in a kubeconfig file.
-// If serverURL is empty, this is a no-op.
+// If serverURL is empty, this is a no-op. The file must be a regular file
+// with one link; the rewritten file replaces it as WriteKubeconfigFile
+// does, mode 0600.
 func RewriteKubeConfigServer(path string, serverURL string) error {
 	if serverURL == "" {
 		return nil
 	}
+	return rewriteKubeConfig(path, serverURL, false)
+}
 
-	data, err := os.ReadFile(path) //nolint:gosec // path is caller-provided kubeconfig
+// rewriteKubeConfig sets the server of every cluster in the kubeconfig at
+// path to serverURL. With toDirOwner it gives the new file to the owner of
+// its directory when the calling user does not own that directory.
+func rewriteKubeConfig(path, serverURL string, toDirOwner bool) error {
+	d, err := openKubeconfigDir(path)
+	if err != nil {
+		return fmt.Errorf("reading kubeconfig: %w", err)
+	}
+	defer d.close()
+
+	data, err := d.read()
 	if err != nil {
 		return fmt.Errorf("reading kubeconfig: %w", err)
 	}
@@ -107,14 +122,29 @@ func RewriteKubeConfigServer(path string, serverURL string) error {
 		return fmt.Errorf("marshaling kubeconfig: %w", err)
 	}
 
-	if err := os.WriteFile(path, out, 0600); err != nil {
+	var owner *fileOwner
+	if toDirOwner {
+		o, ok, err := d.owner()
+		if err != nil {
+			return fmt.Errorf("%w: stat directory of %q: %w", ErrChownFailed, path, err)
+		}
+		if ok {
+			owner = &o
+		}
+	}
+	if err := d.replace(out, owner); err != nil {
+		if errors.Is(err, ErrChownFailed) {
+			return err
+		}
 		return fmt.Errorf("writing kubeconfig: %w", err)
 	}
 
 	return nil
 }
 
-// GetKubeConfig downloads the kubeconfig file from the remote host
+// GetKubeConfig downloads the kubeconfig file from the remote host and
+// writes it to dest with WriteKubeconfigFile: a new regular file, mode
+// 0600, owned by the calling user, that replaces whatever dest named.
 func GetKubeConfig(log *logger.FunLogger, cfg *v1alpha1.Environment, hostUrl string, dest string) error {
 	remoteFilePath := "${HOME}/.kube/config"
 
@@ -144,15 +174,7 @@ func GetKubeConfig(log *logger.FunLogger, cfg *v1alpha1.Environment, hostUrl str
 		return fmt.Errorf("error starting remote command: %w", err)
 	}
 
-	// Create a new file on the local system to save the downloaded content
-	localFile, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600) //nolint:gosec // G304 — dest is a caller-provided kubeconfig path
-	if err != nil {
-		return fmt.Errorf("error creating local file: %w", err)
-	}
-	defer func() { _ = localFile.Close() }()
-
-	// Copy the remote file content to the local file
-	_, err = io.Copy(localFile, remoteFile)
+	data, err := io.ReadAll(remoteFile)
 	if err != nil {
 		return fmt.Errorf("error copying remote file to local: %w", err)
 	}
@@ -161,6 +183,12 @@ func GetKubeConfig(log *logger.FunLogger, cfg *v1alpha1.Environment, hostUrl str
 	err = session.Wait()
 	if err != nil {
 		return fmt.Errorf("error waiting for remote command: %w", err)
+	}
+
+	// Write the file only once the whole kubeconfig arrived, without
+	// following a link at dest or at its directory.
+	if err := WriteKubeconfigFile(dest, data); err != nil {
+		return fmt.Errorf("error writing local file %s: %w", dest, err)
 	}
 
 	log.Info(fmt.Sprintf("Kubeconfig saved to %s\n", dest))

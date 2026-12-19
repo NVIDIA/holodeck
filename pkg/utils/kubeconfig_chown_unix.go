@@ -13,36 +13,35 @@
 package utils
 
 import (
-	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"syscall"
 )
 
-// chownToWorkspaceOwner changes the file's owner to match its parent
-// directory. In the GitHub Actions container, the parent directory is
-// the bind-mounted workspace owned by the runner user; chowning the
-// kubeconfig to that UID/GID lets the runner step (running as the
-// runner user, not the action container's root) read the file.
+// otherOwner returns the owner and group of info, and true, when the
+// calling process's user is not its owner. In the GitHub Actions container
+// info is the bind-mounted workspace, owned by the runner user, and a
+// kubeconfig given to that owner can be read by the steps after the Action,
+// which run as that user, not as the Action container's root.
 //
-// No-op when the current process already owns the parent directory
-// (covers normal CLI use where the user runs holodeck as themselves).
-func chownToWorkspaceOwner(path string) error {
-	parent := filepath.Dir(path)
-	info, err := os.Stat(parent)
-	if err != nil {
-		return fmt.Errorf("stat parent directory %q: %w", parent, err)
-	}
-	sys, ok := info.Sys().(*syscall.Stat_t)
+// It returns false when the calling user already owns info, which covers
+// normal CLI use where the user runs holodeck as themselves.
+func otherOwner(info fs.FileInfo) (fileOwner, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		// Defensive: should not happen on unix builds.
-		return nil
+		return fileOwner{}, false
 	}
-	if int(sys.Uid) == os.Getuid() {
-		return nil // already correct owner
+	if int(st.Uid) == os.Getuid() {
+		return fileOwner{}, false
 	}
-	if err := os.Chown(path, int(sys.Uid), int(sys.Gid)); err != nil {
-		return fmt.Errorf("chown %q to %d:%d: %w", path, sys.Uid, sys.Gid, err)
+	return fileOwner{uid: int(st.Uid), gid: int(st.Gid)}, true
+}
+
+// linkCount returns the number of hard links info reports, and true.
+func linkCount(info fs.FileInfo) (uint64, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
 	}
-	return nil
+	return uint64(st.Nlink), true //nolint:unconvert // Nlink is uint16 on darwin
 }
