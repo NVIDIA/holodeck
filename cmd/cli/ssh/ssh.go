@@ -33,6 +33,8 @@ import (
 	"github.com/NVIDIA/holodeck/internal/instances"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
+	"github.com/NVIDIA/holodeck/pkg/provisioner"
+	"github.com/NVIDIA/holodeck/pkg/sshutil"
 )
 
 type command struct {
@@ -137,6 +139,12 @@ func (m command) run(instanceID string, remoteCmd []string) error {
 		return fmt.Errorf("failed to get host URL: %w", err)
 	}
 
+	// Refuse a malformed sshConfig before any connection: an invalid
+	// knownHostsPolicy must not fall back to a weaker host-key check.
+	if err := env.Spec.SSHConfig.Validate(); err != nil {
+		return fmt.Errorf("invalid sshConfig: %w", err)
+	}
+
 	// Get SSH credentials from environment
 	keyPath := env.Spec.PrivateKey
 	userName := env.Spec.Username
@@ -146,11 +154,11 @@ func (m command) run(instanceID string, remoteCmd []string) error {
 
 	// For interactive sessions, use system SSH for better terminal support
 	if len(remoteCmd) == 0 {
-		return m.runInteractiveSystemSSH(keyPath, userName, hostUrl)
+		return m.runInteractiveSystemSSH(keyPath, userName, hostUrl, provisioner.HostKeyPolicy(env.Spec.SSHConfig))
 	}
 
 	// For command execution, use Go SSH library
-	client, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl)
+	client, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl, env.Spec.SSHConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
@@ -180,14 +188,14 @@ func (m command) runCommand(client *ssh.Client, cmd []string) error {
 
 // runInteractiveSystemSSH uses the system's ssh command for interactive sessions
 // This provides better terminal support (colors, window resize, etc.)
-func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string) error {
+func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, policy sshutil.HostKeyPolicy) error {
 	// Use holodeck's known_hosts file for TOFU-consistent host key verification.
 	cacheBase, _ := os.UserCacheDir()
 	knownHostsPath := filepath.Join(cacheBase, "holodeck", "known_hosts")
 
 	args := []string{
 		"-i", keyPath,
-		"-o", "StrictHostKeyChecking=accept-new",
+		"-o", "StrictHostKeyChecking=" + strictHostKeyChecking(policy),
 		"-o", fmt.Sprintf("UserKnownHostsFile=%s", knownHostsPath),
 		"-o", "LogLevel=ERROR",
 		fmt.Sprintf("%s@%s", userName, hostUrl),
@@ -199,4 +207,18 @@ func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string) erro
 	cmd.Stderr = os.Stderr
 
 	return cmd.Run()
+}
+
+// strictHostKeyChecking returns the OpenSSH StrictHostKeyChecking value for a
+// knownHostsPolicy. OpenSSH has no value that skips the check, so off maps to
+// "no", which accepts unknown and changed keys with a warning.
+func strictHostKeyChecking(policy sshutil.HostKeyPolicy) string {
+	switch policy {
+	case sshutil.HostKeyPolicyStrict:
+		return "yes"
+	case sshutil.HostKeyPolicyOff:
+		return "no"
+	default:
+		return "accept-new"
+	}
 }

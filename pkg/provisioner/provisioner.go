@@ -532,14 +532,11 @@ func WithSSHConfig(cfg *v1alpha1.SSHConfig) Option {
 func dialerFromSSHConfig(keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) *sshutil.Dialer {
 	d := &sshutil.Dialer{
 		Auth:    sshutil.AuthConfig{User: userName, KeyPath: keyPath},
-		HostKey: sshutil.HostKeyPolicyAcceptNew,
+		HostKey: HostKeyPolicy(cfg),
 		Log:     log,
 	}
 	if cfg == nil {
 		return d
-	}
-	if cfg.KnownHostsPolicy != "" {
-		d.HostKey = sshutil.HostKeyPolicy(cfg.KnownHostsPolicy)
 	}
 	d.Auth.UseAgent = cfg.UseAgent
 	d.Auth.AgentSocket = cfg.AgentSocket
@@ -556,13 +553,35 @@ func dialerFromSSHConfig(keyPath, userName string, cfg *v1alpha1.SSHConfig, log 
 // credentials (falling back to the target's when unset) and the configured
 // host-key policy; hop-2 targets hostUrl. Otherwise a plain DirectTransport.
 func transportFromSSHConfig(hostUrl, keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) Transport {
+	if bt := NewBastionTransport(hostUrl, keyPath, userName, cfg, log); bt != nil {
+		return bt
+	}
+	// N1: connectTimeout bounds the TCP dial phase. A zero/unset value keeps
+	// the legacy DefaultDirectDialTimeout (10s) exactly.
+	if cfg != nil && cfg.ConnectTimeout.Duration > 0 {
+		return sshutil.NewDirectTransportTimeout(hostUrl, cfg.ConnectTimeout.Duration)
+	}
+	return sshutil.NewDirectTransport(hostUrl)
+}
+
+// HostKeyPolicy returns the host-key policy cfg requests: accept-new when cfg
+// or its knownHostsPolicy is unset. Callers validate cfg before using it, so an
+// unknown value never reaches the dialer.
+func HostKeyPolicy(cfg *v1alpha1.SSHConfig) sshutil.HostKeyPolicy {
+	if cfg == nil || cfg.KnownHostsPolicy == "" {
+		return sshutil.HostKeyPolicyAcceptNew
+	}
+	return sshutil.HostKeyPolicy(cfg.KnownHostsPolicy)
+}
+
+// NewBastionTransport returns the two-hop transport to hostUrl through the
+// bastion cfg names, or nil when cfg names none. The hop-1 Dialer carries the
+// bastion's own credentials, falling back to the target's userName and keyPath,
+// and the host-key policy cfg requests. Its retry and timeout fields are zero,
+// which selects the sshutil defaults; callers may set them.
+func NewBastionTransport(hostUrl, keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) *sshutil.BastionTransport {
 	if cfg == nil || cfg.Bastion == nil {
-		// N1: connectTimeout bounds the TCP dial phase. A zero/unset value keeps
-		// the legacy DefaultDirectDialTimeout (10s) exactly.
-		if cfg != nil && cfg.ConnectTimeout.Duration > 0 {
-			return sshutil.NewDirectTransportTimeout(hostUrl, cfg.ConnectTimeout.Duration)
-		}
-		return sshutil.NewDirectTransport(hostUrl)
+		return nil
 	}
 	bastionUser := cfg.Bastion.Username
 	if bastionUser == "" {
@@ -572,16 +591,12 @@ func transportFromSSHConfig(hostUrl, keyPath, userName string, cfg *v1alpha1.SSH
 	if bastionKey == "" {
 		bastionKey = keyPath
 	}
-	policy := sshutil.HostKeyPolicyAcceptNew
-	if cfg.KnownHostsPolicy != "" {
-		policy = sshutil.HostKeyPolicy(cfg.KnownHostsPolicy)
-	}
 	return &sshutil.BastionTransport{
 		Bastion:    cfg.Bastion.Host,
 		TargetHost: hostUrl,
 		Dialer: &sshutil.Dialer{
 			Auth:    sshutil.AuthConfig{User: bastionUser, KeyPath: bastionKey},
-			HostKey: policy,
+			HostKey: HostKeyPolicy(cfg),
 			Log:     log,
 		},
 	}

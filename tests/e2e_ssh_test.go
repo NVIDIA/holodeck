@@ -235,7 +235,7 @@ func waitForSSH(hostURL, keyPath string, log *logger.FunLogger) {
 			return err
 		}
 		_ = conn.Close()
-		client, err := common.ConnectSSH(log, keyPath, sshUser, hostURL)
+		client, err := common.ConnectSSH(log, keyPath, sshUser, hostURL, nil)
 		if err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ var _ = Describe("Real SSH ProviderSSH E2E", Label("real-ssh"), func() {
 		Expect(err).NotTo(HaveOccurred(), "provisioning run failed")
 
 		// Read the marker back through the holodeck ssh exec path.
-		client, err := common.ConnectSSH(log, keyPath, sshUser, hostURL)
+		client, err := common.ConnectSSH(log, keyPath, sshUser, hostURL, nil)
 		Expect(err).NotTo(HaveOccurred(), "ConnectSSH read-back failed")
 		DeferCleanup(func() { _ = client.Close() })
 
