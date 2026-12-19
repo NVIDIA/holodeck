@@ -32,4 +32,6 @@ spec:
     source: runfile
     runfile:
       url: https://us.download.nvidia.com/tesla/560.35.03/NVIDIA-Linux-x86_64-560.35.03.run
-      # checksum: "sha256:..."  # optional SHA256 verification
+      # Required. SHA-256 of the file at the URL above. Take the digest for
+      # your runfile from a channel you trust; the install stops on mismatch.
+      checksum: "sha256:f2932c92fadd43c5b2341be453fc4f73f0ad7185c26bb7a43fbde81ae29f1fe3"
