@@ -490,3 +490,68 @@ func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 		}
 	}
 }
+
+// TestKubeconfigDirRefusesADirectorySwappedAfterTheOpen: when the
+// directory's path is a symbolic link to another checkout as it is opened,
+// and a real directory by the time it is checked, the open fails and the
+// write leaves the other checkout as it was. The lstat passed in makes the
+// swap at that point, between the open and the check.
+// Mutation: drop the os.SameFile check -> the write lands in the other
+// checkout -> RED.
+func TestKubeconfigDirRefusesADirectorySwappedAfterTheOpen(t *testing.T) {
+	base := t.TempDir()
+	other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
+	ws := filepath.Join(base, "ws")
+	parked := filepath.Join(base, "parked")
+	require.NoError(t, os.Mkdir(parked, 0o750))
+	require.NoError(t, os.Symlink(other.dir, ws))
+	before := snapshot(t, other.dir)
+	swapThenLstat := func(name string) (fs.FileInfo, error) {
+		require.NoError(t, os.Remove(ws))
+		require.NoError(t, os.Rename(parked, ws))
+		return os.Lstat(name)
+	}
+
+	d, err := openKubeconfigDirWith(filepath.Join(ws, "kubeconfig"), swapThenLstat)
+	if err == nil {
+		writeErr := d.replace([]byte(servedKubeconfig), nil)
+		d.close()
+		require.NoError(t, writeErr)
+	}
+
+	require.EqualError(t, err, ws+" changed while it was opened")
+	require.Equal(t, before, snapshot(t, other.dir))
+}
+
+// TestWriteKubeconfigFileModeUnderARestrictiveUmask: the kubeconfig ends
+// 0600 even when the umask would take the owner's write bit off a new file.
+// Mutation: drop the f.Chmod(0o600) -> the file is 0400 -> RED.
+func TestWriteKubeconfigFileModeUnderARestrictiveUmask(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "kubeconfig")
+	old := syscall.Umask(0o277)
+	err := WriteKubeconfigFile(dest, []byte(servedKubeconfig))
+	syscall.Umask(old)
+
+	require.NoError(t, err)
+	requireOwnKubeconfig(t, dest, servedKubeconfig)
+}
+
+// TestKubeconfigReplaceChownFailureKeepsTheFile: a chown the system
+// refuses fails the replacement with ErrChownFailed and leaves the
+// directory as it was, the old kubeconfig and no new file.
+// Mutation: skip the chown -> no error and the file replaced -> RED.
+func TestKubeconfigReplaceChownFailureKeepsTheFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may give a file to any user")
+	}
+	ws := newCheckout(t, filepath.Join(t.TempDir(), "ws"), "old kubeconfig\n")
+	before := snapshot(t, ws.dir)
+	d, err := openKubeconfigDir(ws.kubeconfig())
+	require.NoError(t, err)
+	defer d.close()
+
+	err = d.replace([]byte(servedKubeconfig), &fileOwner{uid: os.Getuid() + 1, gid: os.Getgid()})
+
+	require.ErrorIs(t, err, ErrChownFailed)
+	require.Equal(t, before, snapshot(t, ws.dir))
+}
