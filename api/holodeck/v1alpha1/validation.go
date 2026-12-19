@@ -18,7 +18,9 @@ package v1alpha1
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
+	"strings"
 )
 
 var k8sLabelPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._\-/]*[a-zA-Z0-9])?$`)
@@ -211,10 +213,7 @@ func (d *NVIDIADriver) Validate() error {
 		if d.Runfile == nil {
 			return fmt.Errorf("driver runfile source requires 'runfile' configuration")
 		}
-		if d.Runfile.URL == "" {
-			return fmt.Errorf("driver runfile source requires 'url' to be specified")
-		}
-		return nil
+		return d.Runfile.Validate()
 
 	case DriverSourceGit:
 		if d.Git == nil {
@@ -228,6 +227,38 @@ func (d *NVIDIADriver) Validate() error {
 	default:
 		return fmt.Errorf("unknown driver source: %s", source)
 	}
+}
+
+// runfileChecksumPattern matches a SHA-256 digest with an optional
+// "sha256:" prefix.
+var runfileChecksumPattern = regexp.MustCompile(`^(sha256:)?[0-9a-fA-F]{64}$`)
+
+// Validate checks that the runfile is fetched over HTTPS and pinned by its
+// SHA-256 digest. The installer runs the file as root, so both are required.
+// The URL is also rendered into a shell script, so characters that could end
+// or expand a shell string are rejected.
+func (r *DriverRunfileSpec) Validate() error {
+	if r.URL == "" {
+		return fmt.Errorf("driver runfile source requires 'url' to be specified")
+	}
+	if strings.ContainsAny(r.URL, "\"'\\$`") || strings.IndexFunc(r.URL, isSpaceOrControl) >= 0 {
+		return fmt.Errorf("driver runfile url %q contains a quote, backslash, dollar sign, backquote or whitespace", r.URL)
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("driver runfile url %q must be an https URL with a host", r.URL)
+	}
+	if r.Checksum == "" {
+		return fmt.Errorf("driver runfile source requires 'checksum' (sha256:<64 hex digits>)")
+	}
+	if !runfileChecksumPattern.MatchString(r.Checksum) {
+		return fmt.Errorf("driver runfile checksum %q is not sha256:<64 hex digits>", r.Checksum)
+	}
+	return nil
+}
+
+func isSpaceOrControl(r rune) bool {
+	return r <= ' ' || r == 0x7f
 }
 
 // Validate validates the ContainerRuntime configuration.

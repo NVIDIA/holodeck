@@ -653,14 +653,14 @@ type DriverPackageSpec struct {
 
 // DriverRunfileSpec defines configuration for runfile-based driver installation.
 type DriverRunfileSpec struct {
-	// URL is the download URL for the .run file.
+	// URL is the https download URL for the .run file.
 	// +required
 	URL string `json:"url"`
 
-	// Checksum is the expected SHA256 checksum of the .run file (e.g., "sha256:abc123...").
-	// +optional
-	// +optional
-
+	// Checksum is the SHA-256 digest of the .run file, written as
+	// "sha256:<64 hex digits>". The installer runs the file as root and
+	// stops before running it unless the download matches.
+	// +required
 	Checksum string `json:"checksum,omitempty"`
 }
 

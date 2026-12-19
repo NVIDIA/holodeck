@@ -19,6 +19,7 @@ package templates
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"text/template"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -453,20 +454,10 @@ if [[ -z "${RUNFILE_URL}" ]]; then
     exit 1
 fi
 
-holodeck_retry 3 "$COMPONENT" wget -q -O "${WORK_DIR}/driver.run" "${RUNFILE_URL}"
-
-# Verify checksum if provided
-if [[ -n "${RUNFILE_CHECKSUM}" ]]; then
-    holodeck_log "INFO" "$COMPONENT" "Verifying checksum"
-    EXPECTED_HASH="${RUNFILE_CHECKSUM#sha256:}"
-    ACTUAL_HASH=$(sha256sum "${WORK_DIR}/driver.run" | cut -d' ' -f1)
-    if [[ "${ACTUAL_HASH}" != "${EXPECTED_HASH}" ]]; then
-        holodeck_error 6 "$COMPONENT" \
-            "Checksum mismatch: expected=${EXPECTED_HASH}, actual=${ACTUAL_HASH}" \
-            "Verify the download URL and checksum"
-    fi
-    holodeck_log "INFO" "$COMPONENT" "Checksum verified"
-fi
+# The runfile runs as root, so it is checked against its pinned SHA-256
+# before it is made executable.
+holodeck_download_verified "${RUNFILE_URL}" "${RUNFILE_CHECKSUM}" "${WORK_DIR}/driver.run"
+holodeck_log "INFO" "$COMPONENT" "Checksum verified"
 
 holodeck_progress "$COMPONENT" 4 5 "Installing driver from runfile"
 
@@ -763,8 +754,11 @@ func NewNvDriver(env v1alpha1.Environment) (*NvDriver, error) {
 		if d.Runfile == nil {
 			return nil, fmt.Errorf("runfile source requires 'runfile' configuration")
 		}
+		if err := d.Runfile.Validate(); err != nil {
+			return nil, fmt.Errorf("nvidia driver: %w", err)
+		}
 		nvd.RunfileURL = d.Runfile.URL
-		nvd.RunfileChecksum = d.Runfile.Checksum
+		nvd.RunfileChecksum = "sha256:" + strings.ToLower(strings.TrimPrefix(d.Runfile.Checksum, "sha256:"))
 
 	case "git":
 		if d.Git == nil {
