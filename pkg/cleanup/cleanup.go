@@ -400,6 +400,11 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // the VPC's available network interfaces after its instances, so a VPC
 // whose cluster is already gone does not keep the ones the VPC CNI leaked.
 func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
+	return c.deleteVPCResources(ctx, vpcID)
+}
+
+// deleteVPCResources runs the steps DeleteVPCResources documents.
+func (c *Cleaner) deleteVPCResources(ctx context.Context, vpcID string) error {
 	c.log.Info("Starting cleanup of resources in VPC: %s", vpcID)
 
 	// Check for context cancellation before each step

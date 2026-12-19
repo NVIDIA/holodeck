@@ -367,7 +367,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 			})
 
@@ -381,7 +381,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to delete instances"))
 			})
@@ -396,7 +396,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to delete security groups"))
 			})
@@ -411,7 +411,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to delete subnets"))
 			})
@@ -426,7 +426,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to delete route tables"))
 			})
@@ -441,7 +441,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to delete internet gateways"))
 			})
@@ -468,7 +468,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(deletedSubnets).To(ConsistOf("subnet-1", "subnet-2"))
 			})
@@ -501,7 +501,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(detachedGWs).To(ConsistOf("igw-1"))
 				Expect(deletedGWs).To(ConsistOf("igw-1"))
@@ -534,7 +534,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				// Only non-default security groups should be deleted
 				Expect(deletedSGs).To(ConsistOf("sg-custom"))
@@ -616,7 +616,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 
 				Expect(revokedIngress).To(ConsistOf("sg-cp", "sg-worker"))
@@ -634,7 +634,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-already-gone")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-already-gone")
 				Expect(err).NotTo(HaveOccurred())
 			})
 
@@ -651,7 +651,7 @@ var _ = Describe("Cleanup Package", func() {
 				Expect(err).NotTo(HaveOccurred())
 
 				// Use a context that won't timeout during retries for this test
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("failed to delete VPC"))
 				// Should have retried 3 times
@@ -850,7 +850,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				// NotFound errors are silently ignored — detach and delete still called
 				Expect(detachCalls).To(Equal(1))
@@ -915,7 +915,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(deleteCalls).To(Equal(1))
 			})
@@ -972,7 +972,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(deleteCalls).To(Equal(1))
 			})
@@ -1046,7 +1046,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(deleteCalls).To(Equal(1))
 			})
@@ -1122,7 +1122,7 @@ var _ = Describe("Cleanup Package", func() {
 				cleaner, err := New(log, "us-west-2", emptyEKSFakes(WithEC2Client(mockEC))...)
 				Expect(err).NotTo(HaveOccurred())
 
-				err = cleaner.DeleteVPCResources(context.Background(), "vpc-12345")
+				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(replacedAssocs).To(ConsistOf("rtbassoc-custom"))
 				Expect(deletedRTs).To(ConsistOf("rtb-custom"))
