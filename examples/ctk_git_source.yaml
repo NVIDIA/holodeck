@@ -1,8 +1,9 @@
 # Example: Install NVIDIA Container Toolkit from a specific git reference
 #
 # This configuration installs CTK from a git tag, commit, or branch.
-# Holodeck first tries to pull pre-built packages from GHCR, and falls
-# back to building from source if unavailable.
+# Holodeck builds the toolkit from source. To install the packages from
+# a pre-built ghcr.io/nvidia/container-toolkit packaging image instead, set
+# git.imageDigest to the digest of an image built from the same commit.
 #
 # Supported ref formats:
 #   - Tags: v1.17.3, refs/tags/v1.17.3
@@ -34,6 +35,7 @@ spec:
     git:
       ref: v1.17.3  # Tag, commit SHA, or branch name
       # repo: https://github.com/NVIDIA/nvidia-container-toolkit.git  # optional
+      # imageDigest: sha256:<64 hex digits>  # optional
     enableCDI: true
   nvidiaDriver:
     install: true

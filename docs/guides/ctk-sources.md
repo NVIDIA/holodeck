@@ -31,9 +31,20 @@ spec:
 
 ### Git
 
-Installs CTK from a specific git reference (tag, commit, branch). Holodeck
-first attempts to pull pre-built packages from GHCR, falling back to building
-from source if unavailable.
+Installs CTK from a specific git reference (tag, commit, branch). By default
+Holodeck builds the toolkit from source. To install the packages from a
+pre-built `ghcr.io/nvidia/container-toolkit` packaging image instead, set
+`imageDigest` to the digest of an image built from the same commit:
+
+```bash
+docker buildx imagetools inspect ghcr.io/nvidia/container-toolkit:<commit>-packaging
+```
+
+Holodeck pulls the image only by that digest, checks that the image was
+built from the resolved commit, and installs `libnvidia-container1`,
+`libnvidia-container-tools`, `nvidia-container-toolkit-base` and
+`nvidia-container-toolkit` for the host package format and architecture. If
+the image cannot be pulled, Holodeck builds from source.
 
 ```yaml
 spec:
@@ -52,6 +63,7 @@ spec:
 |-------|-------------|---------|
 | `ref` | Git reference (required) - tag, commit SHA, or branch | - |
 | `repo` | Git repository URL | Official NVIDIA repo |
+| `imageDigest` | Digest (`sha256:<64 hex digits>`) of a packaging image built from `ref` | Build from source |
 
 **Supported ref formats:**
 
@@ -63,7 +75,7 @@ spec:
 ### Latest
 
 Tracks a moving branch at provision time. Each provisioning will fetch the
-latest commit from the specified branch.
+latest commit from the specified branch and build it from source.
 
 ```yaml
 spec:
@@ -91,7 +103,8 @@ All installation sources write provenance information to
 - Source type (`package`, `git`, or `latest`)
 - Version or commit information
 - Installation timestamp
-- For git sources: repository URL and GHCR digest (if applicable)
+- For git sources: repository URL and the packaging image digest, or
+  `source-build`
 
 Example provenance file:
 
