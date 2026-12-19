@@ -62,6 +62,9 @@ type createWatch struct {
 	before func(method, role string)
 	// after, when set, runs after each successful create call.
 	after func(r createdResource)
+	// describe, when set, runs before each DescribeInstances call with the
+	// instance IDs it asks for. It can run on several goroutines at once.
+	describe func(ids []string)
 }
 
 func (w *createWatch) call(method, role string) {
@@ -190,6 +193,13 @@ func (c *watchedEC2) RunInstances(ctx context.Context, in *ec2.RunInstancesInput
 		}
 	}
 	return out, err
+}
+
+func (c *watchedEC2) DescribeInstances(ctx context.Context, in *ec2.DescribeInstancesInput, opts ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
+	if c.w.describe != nil {
+		c.w.describe(in.InstanceIds)
+	}
+	return c.FakeEC2.DescribeInstances(ctx, in, opts...)
 }
 
 // watchedELBv2 reports the fake's ELBv2 create calls to a createWatch.
@@ -556,6 +566,39 @@ func TestCreateCluster_RecordsEachResourceBeforeTheNextCall(t *testing.T) {
 	}
 	if env.Status.Cluster == nil || env.Status.Cluster.Phase != "Ready" || len(env.Status.Cluster.Nodes) != 4 {
 		t.Errorf("cluster status = %+v, want 4 nodes Ready", env.Status.Cluster)
+	}
+}
+
+// TestCreateCluster_RecordsEachInstanceBeforeItsWait: an instance can take
+// minutes to reach the running state. The cache file must record it before
+// the create waits for it, so a create stopped during the wait leaves a
+// record that delete can finish from.
+func TestCreateCluster_RecordsEachInstanceBeforeItsWait(t *testing.T) {
+	f := awsfake.New()
+	cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+	p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
+
+	var checked sync.Map
+	w.describe = func(ids []string) {
+		recorded := recordedIDs(t, f, cacheFile)
+		for _, id := range ids {
+			checked.Store(id, true)
+			if !slices.Contains(recorded, id) {
+				t.Errorf("before DescribeInstances %s, the cache file does not record it", id)
+			}
+		}
+	}
+
+	if err := p.Create(); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	for _, id := range w.ids("control-plane", "worker") {
+		if _, ok := checked.Load(id); !ok {
+			t.Errorf("the create never described instance %s", id)
+		}
+	}
+	if n := len(w.ids("control-plane", "worker")); n != 4 {
+		t.Errorf("the create launched %d instances, want 4", n)
 	}
 }
 
