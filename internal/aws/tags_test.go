@@ -17,6 +17,7 @@
 package aws_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -47,6 +48,7 @@ func TestStandardTags(t *testing.T) {
 			t.Setenv("GITHUB_RUN_NUMBER", "12")
 			t.Setenv("GITHUB_JOB", "j")
 			t.Setenv("GITHUB_RUN_ATTEMPT", "2")
+			t.Setenv("GITHUB_WORKFLOW_REF", "o/r/.github/workflows/e2e.yaml@refs/heads/main")
 
 			require.Equal(t, []internalaws.Tag{
 				{Key: "Product", Value: "Cloud Native"},
@@ -61,7 +63,48 @@ func TestStandardTags(t *testing.T) {
 				{Key: "GitHubRunNumber", Value: "12"},
 				{Key: "GitHubJob", Value: "j"},
 				{Key: "GitHubRunAttempt", Value: "2"},
+				{Key: "GitHubWorkflow", Value: ".github/workflows/e2e.yaml"},
 			}, internalaws.StandardTags("env1"))
+		})
+	}
+}
+
+// TestStandardTagsWorkflow: the GitHubWorkflow tag holds the path of the
+// workflow file that GITHUB_WORKFLOW_REF names in GITHUB_REPOSITORY, the
+// value the GitHub API reports as a run's path, so a cleanup can check that
+// a run it is shown is the run of the workflow that made the resource. A
+// reference it cannot read, one in another repository, or a path longer
+// than the 256 characters a tag value holds gives an empty value: a check
+// against it then fails instead of matching another workflow.
+// Mutations: keep the "@<ref>" suffix -> the "branch" row is RED; drop the
+// repository check -> the "another repository" row is RED; drop the length
+// check -> the "too long" row is RED.
+func TestStandardTagsWorkflow(t *testing.T) {
+	long := "o/r/.github/workflows/" + strings.Repeat("w", 240) + ".yaml@refs/heads/main"
+	tests := []struct {
+		name string
+		ref  string
+		want string
+	}{
+		{name: "branch", ref: "o/r/.github/workflows/e2e.yaml@refs/heads/main", want: ".github/workflows/e2e.yaml"},
+		{name: "pull request", ref: "o/r/.github/workflows/ci.yml@refs/pull/12/merge", want: ".github/workflows/ci.yml"},
+		{name: "repository in another case", ref: "O/R/.github/workflows/ci.yml@refs/heads/main", want: ".github/workflows/ci.yml"},
+		{name: "unset", ref: "", want: ""},
+		{name: "another repository", ref: "x/y/.github/workflows/ci.yml@refs/heads/main", want: ""},
+		{name: "no ref", ref: "o/r/.github/workflows/ci.yml", want: ""},
+		{name: "not a workflow file", ref: "o/r/ci.yml@refs/heads/main", want: ""},
+		{name: "no file name", ref: "o/r/.github/workflows/@refs/heads/main", want: ""},
+		{name: "too long", ref: long, want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GITHUB_REPOSITORY", "o/r")
+			t.Setenv("GITHUB_WORKFLOW_REF", tc.ref)
+
+			tags := internalaws.StandardTags("env1")
+
+			last := tags[len(tags)-1]
+			require.Equal(t, internalaws.Tag{Key: "GitHubWorkflow", Value: tc.want}, last)
 		})
 	}
 }
