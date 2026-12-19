@@ -48,7 +48,7 @@ set -euo pipefail
 args="$*"
 printf '%s\n' "$args" >>"$FIXTURES/calls"
 case "$args" in
-"ec2 describe-vpcs --region us-west-2 --filters Name=tag:Project,Values=holodeck Name=tag:Environment,Values=cicd --query Vpcs[].VpcId --output text")
+"ec2 describe-vpcs --region us-west-2 --filters Name=tag:Project,Values=holodeck Name=tag:Environment,Values=cicd Name=tag:GitHubRepository,Values=?* Name=tag:GitHubRunId,Values=?* --query Vpcs[].VpcId --output text")
 	f="$FIXTURES/vpcs"
 	;;
 "ec2 describe-instances --region us-west-2 --filters Name=vpc-id,Values="*" Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down --query Reservations[].Instances[].[InstanceId,LaunchTime] --output text")
