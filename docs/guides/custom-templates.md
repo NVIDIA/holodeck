@@ -93,6 +93,10 @@ rejected by the validator. Always provide a `checksum` for URL sources
 to verify script integrity before execution. Scripts larger than 10 MB
 are rejected.
 
+Holodeck refuses a redirect from HTTPS to another scheme. It follows a
+redirect to another host only when `checksum` is set, so a script that
+moved to another host needs a `checksum` or its final URL.
+
 ## Examples
 
 ### Pre-install Repository Configuration
