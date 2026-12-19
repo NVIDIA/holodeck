@@ -1,0 +1,330 @@
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package ssh
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	"github.com/NVIDIA/holodeck/internal/logger"
+	"github.com/NVIDIA/holodeck/pkg/jyaml"
+	"github.com/NVIDIA/holodeck/pkg/sshutil/sshtest"
+)
+
+const testInstanceID = "0a1b2c3d"
+
+// isolateKnownHosts points the user cache directory at a fresh location and
+// returns the holodeck known_hosts path inside it.
+func isolateKnownHosts(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	return filepath.Join(home, ".cache", "holodeck", "known_hosts")
+}
+
+// knownHostsLine is the known_hosts entry for key at addr, built with the
+// knownhosts package rather than the code under test.
+func knownHostsLine(addr string, key ssh.PublicKey) string {
+	return knownhosts.Line([]string{knownhosts.Normalize(addr)}, key)
+}
+
+func writeKnownHosts(t *testing.T, path string, lines []string) {
+	t.Helper()
+	if len(lines) == 0 {
+		return
+	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+}
+
+func readKnownHosts(t *testing.T, path string) []string {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // test fixture path
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(t, err)
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// writeInstance records an ssh-provider environment for testInstanceID in a
+// fresh cache directory and returns that directory.
+func writeInstance(t *testing.T, hostURL, keyPath string, cfg *v1alpha1.SSHConfig) string {
+	t.Helper()
+	var env v1alpha1.Environment
+	env.Name = "hostkey"
+	env.Spec.Provider = v1alpha1.ProviderSSH
+	env.Spec.HostUrl = hostURL
+	env.Spec.Username = "tester"
+	env.Spec.PrivateKey = keyPath
+	env.Spec.SSHConfig = cfg
+	data, err := jyaml.MarshalYAML(env)
+	require.NoError(t, err)
+	cacheDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, testInstanceID+".yaml"), data, 0o600))
+	return cacheDir
+}
+
+// hosts are the servers of one test route; bastion is nil on a direct route.
+type hosts struct {
+	target, bastion *sshtest.Server
+	other           ssh.PublicKey // a host key neither server presents
+}
+
+// TestRunCommandAppliesKnownHostsPolicy runs a remote command through the ssh
+// command for each knownHostsPolicy on a direct route and through a bastion,
+// and checks which host keys are accepted, rejected and recorded.
+func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
+	strict := func(h hosts) *v1alpha1.SSHConfig {
+		cfg := &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"}
+		if h.bastion != nil {
+			cfg.Bastion = &v1alpha1.BastionConfig{Host: h.bastion.Addr()}
+		}
+		return cfg
+	}
+	target := func(h hosts) string { return h.target.Addr() }
+	bastion := func(h hosts) string { return h.bastion.Addr() }
+
+	cases := []struct {
+		name       string
+		viaBastion bool
+		cfg        func(h hosts) *v1alpha1.SSHConfig
+		pinned     func(h hosts) []string // known_hosts before the run
+		wantErr    func(h hosts) string   // "" means the command succeeds
+		wantKnown  func(h hosts) []string // known_hosts after the run
+	}{
+		{
+			name:   "direct strict rejects an unknown host key",
+			cfg:    strict,
+			pinned: func(hosts) []string { return nil },
+			wantErr: func(h hosts) string {
+				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", target(h))
+			},
+			wantKnown: func(hosts) []string { return nil },
+		},
+		{
+			name:      "direct strict rejects a changed host key",
+			cfg:       strict,
+			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			wantErr:   func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+		},
+		{
+			name:      "direct strict accepts the recorded host key",
+			cfg:       strict,
+			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+			wantErr:   func(hosts) string { return "" },
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+		},
+		{
+			name:      "direct without sshConfig records an unknown host key",
+			cfg:       func(hosts) *v1alpha1.SSHConfig { return nil },
+			pinned:    func(hosts) []string { return nil },
+			wantErr:   func(hosts) string { return "" },
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+		},
+		{
+			name:      "direct accept-new rejects a changed host key",
+			cfg:       func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new"} },
+			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			wantErr:   func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+		},
+		{
+			name:      "direct off skips host key verification",
+			cfg:       func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "off"} },
+			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			wantErr:   func(hosts) string { return "" },
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+		},
+		{
+			name:      "an invalid knownHostsPolicy is refused before dialing",
+			cfg:       func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "Strict"} },
+			pinned:    func(hosts) []string { return nil },
+			wantErr:   func(hosts) string { return `invalid knownHostsPolicy "Strict"` },
+			wantKnown: func(hosts) []string { return nil },
+		},
+		{
+			name:       "bastion strict rejects an unknown bastion host key",
+			viaBastion: true,
+			cfg:        strict,
+			pinned:     func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+			wantErr: func(h hosts) string {
+				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", bastion(h))
+			},
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+		},
+		{
+			name:       "bastion strict rejects a changed bastion host key",
+			viaBastion: true,
+			cfg:        strict,
+			pinned: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.other), knownHostsLine(target(h), h.target.HostKey())}
+			},
+			wantErr: func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", bastion(h)) },
+			wantKnown: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.other), knownHostsLine(target(h), h.target.HostKey())}
+			},
+		},
+		{
+			name:       "bastion strict rejects an unknown target host key",
+			viaBastion: true,
+			cfg:        strict,
+			pinned:     func(h hosts) []string { return []string{knownHostsLine(bastion(h), h.bastion.HostKey())} },
+			wantErr: func(h hosts) string {
+				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", target(h))
+			},
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(bastion(h), h.bastion.HostKey())} },
+		},
+		{
+			name:       "bastion strict rejects a changed target host key",
+			viaBastion: true,
+			cfg:        strict,
+			pinned: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.other)}
+			},
+			wantErr: func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
+			wantKnown: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.other)}
+			},
+		},
+		{
+			name:       "bastion strict accepts the recorded host keys",
+			viaBastion: true,
+			cfg:        strict,
+			pinned: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.target.HostKey())}
+			},
+			wantErr: func(hosts) string { return "" },
+			wantKnown: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.target.HostKey())}
+			},
+		},
+		{
+			name:       "bastion without a policy records both host keys",
+			viaBastion: true,
+			cfg: func(h hosts) *v1alpha1.SSHConfig {
+				return &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: h.bastion.Addr()}}
+			},
+			pinned:  func(hosts) []string { return nil },
+			wantErr: func(hosts) string { return "" },
+			wantKnown: func(h hosts) []string {
+				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.target.HostKey())}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			knownHostsPath := isolateKnownHosts(t)
+			keyPath, pub := sshtest.GenerateKey(t)
+			_, other := sshtest.GenerateKey(t)
+			h := hosts{target: sshtest.NewServer(t, pub, sshtest.WithExecOutput("hi\n")), other: other}
+			if tc.viaBastion {
+				h.bastion = sshtest.NewServer(t, pub, sshtest.WithForwarding())
+			}
+			writeKnownHosts(t, knownHostsPath, tc.pinned(h))
+			m := command{log: logger.NewLogger(), cachePath: writeInstance(t, h.target.Addr(), keyPath, tc.cfg(h))}
+
+			err := m.run(testInstanceID, []string{"true"})
+
+			if want := tc.wantErr(h); want != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), want)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.ElementsMatch(t, tc.wantKnown(h), readKnownHosts(t, knownHostsPath))
+			if h.bastion == nil {
+				return
+			}
+			// The target is reached through the bastion exactly when the
+			// bastion hop was accepted.
+			bastionAccepted := !strings.Contains(tc.wantErr(h), bastion(h))
+			if bastionAccepted {
+				assert.GreaterOrEqual(t, h.bastion.Forwards(), 1, "the target must be reached through the bastion")
+			} else {
+				assert.Zero(t, h.bastion.Forwards(), "a rejected bastion must not forward")
+			}
+		})
+	}
+}
+
+// TestInteractiveSSHAppliesKnownHostsPolicy checks the StrictHostKeyChecking
+// option the interactive session passes to the system ssh client. A stub ssh
+// on PATH records its arguments.
+func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
+	cases := []struct {
+		name    string
+		cfg     *v1alpha1.SSHConfig
+		want    string // StrictHostKeyChecking value; "" means ssh must not run
+		wantErr string
+	}{
+		{name: "without sshConfig", cfg: nil, want: "accept-new"},
+		{name: "accept-new", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new"}, want: "accept-new"},
+		{name: "strict", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"}, want: "yes"},
+		{name: "off", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "off"}, want: "no"},
+		{name: "invalid", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "Strict"}, wantErr: `invalid knownHostsPolicy "Strict"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			knownHostsPath := isolateKnownHosts(t)
+			bin := t.TempDir()
+			argsFile := filepath.Join(t.TempDir(), "args")
+			stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$SSH_STUB_ARGS\"\n"
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "ssh"), []byte(stub), 0o700)) //nolint:gosec // executable test stub
+			t.Setenv("PATH", bin)
+			t.Setenv("SSH_STUB_ARGS", argsFile)
+			m := command{log: logger.NewLogger(), cachePath: writeInstance(t, "198.51.100.7", "/keys/id_test", tc.cfg)}
+
+			err := m.run(testInstanceID, nil)
+
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				assert.NoFileExists(t, argsFile, "ssh must not run with an invalid policy")
+				return
+			}
+			require.NoError(t, err)
+			got, err := os.ReadFile(argsFile) //nolint:gosec // test fixture path
+			require.NoError(t, err)
+			assert.Equal(t, []string{
+				"-i", "/keys/id_test",
+				"-o", "StrictHostKeyChecking=" + tc.want,
+				"-o", "UserKnownHostsFile=" + knownHostsPath,
+				"-o", "LogLevel=ERROR",
+				"tester@198.51.100.7",
+			}, strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"))
+		})
+	}
+}

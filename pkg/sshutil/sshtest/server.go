@@ -16,7 +16,8 @@
 
 // Package sshtest provides an in-process SSH server for exercising the sshutil
 // Dialer against a real handshake, publickey auth, exec channel, keepalive
-// accounting, and direct-tcpip forwarding (so it can stand in as a bastion).
+// accounting, direct-tcpip forwarding (so it can stand in as a bastion), and an
+// optional sftp subsystem.
 package sshtest
 
 import (
@@ -32,14 +33,17 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
 // Server is a running in-process SSH server. Construct via NewServer.
 type Server struct {
 	ln         net.Listener
+	hostKey    ssh.PublicKey
 	execOutput string
 	forwarding bool
+	sftp       bool
 	keepalives atomic.Int32
 	forwards   atomic.Int32
 }
@@ -52,6 +56,9 @@ func WithExecOutput(s string) Option { return func(srv *Server) { srv.execOutput
 
 // WithForwarding enables direct-tcpip channel forwarding (bastion behavior).
 func WithForwarding() Option { return func(srv *Server) { srv.forwarding = true } }
+
+// WithSFTP serves the sftp subsystem on the local filesystem.
+func WithSFTP() Option { return func(srv *Server) { srv.sftp = true } }
 
 // GenerateKey creates an ed25519 private key, writes it as an OpenSSH PEM file
 // under t.TempDir(), and returns the path plus the matching public key.
@@ -105,7 +112,9 @@ func NewServer(t testing.TB, clientPub ssh.PublicKey, opts ...Option) *Server {
 			return nil, errors.New("unauthorized key")
 		},
 	}
-	cfg.AddHostKey(hostSigner(t))
+	signer := hostSigner(t)
+	cfg.AddHostKey(signer)
+	srv.hostKey = signer.PublicKey()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -119,6 +128,9 @@ func NewServer(t testing.TB, clientPub ssh.PublicKey, opts ...Option) *Server {
 
 // Addr returns the host:port the server is listening on.
 func (s *Server) Addr() string { return s.ln.Addr().String() }
+
+// HostKey returns the public host key the server presents.
+func (s *Server) HostKey() ssh.PublicKey { return s.hostKey }
 
 // Keepalives returns the count of keepalive@holodeck global requests received.
 func (s *Server) Keepalives() int { return int(s.keepalives.Load()) }
@@ -186,6 +198,15 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
 			_ = ch.Close()
 			return
+		case "subsystem":
+			var p struct{ Name string }
+			ok := s.sftp && ssh.Unmarshal(req.Payload, &p) == nil && p.Name == "sftp"
+			if req.WantReply {
+				_ = req.Reply(ok, nil)
+			}
+			if ok {
+				go serveSFTP(ch)
+			}
 		default:
 			if req.WantReply {
 				_ = req.Reply(false, nil)
@@ -220,4 +241,14 @@ func (s *Server) handleForward(newCh ssh.NewChannel) {
 	go ssh.DiscardRequests(reqs)
 	go func() { _, _ = io.Copy(ch, upstream); _ = ch.Close() }()
 	go func() { _, _ = io.Copy(upstream, ch); _ = upstream.Close() }()
+}
+
+func serveSFTP(ch ssh.Channel) {
+	srv, err := sftp.NewServer(ch)
+	if err != nil {
+		_ = ch.Close()
+		return
+	}
+	_ = srv.Serve()
+	_ = srv.Close()
 }
