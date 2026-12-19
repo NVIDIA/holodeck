@@ -54,6 +54,9 @@ const (
 	DefaultVPCDeleteRetryDelay = 30 * time.Second
 )
 
+// defaultGitHubAPI is the base URL of the GitHub REST API.
+const defaultGitHubAPI = "https://api.github.com"
+
 // safeString safely dereferences a string pointer, returning "<nil>" if the pointer is nil
 func safeString(s *string) string {
 	if s == nil {
@@ -82,6 +85,19 @@ type Cleaner struct {
 	// now is the clock that bounds the ENI drain and ages the roles the
 	// orphan-role sweep finds.
 	now func() time.Time
+
+	// sts reads the account of the caller's credentials; nil means a client
+	// from the default AWS config of the cleaner's region.
+	sts internalaws.STSClient
+	// account, when set, is the account the caller's credentials must
+	// belong to.
+	account string
+	// githubToken authenticates the GitHub API calls.
+	githubToken string
+	// githubAPI is the base URL of the GitHub REST API, and githubTransport
+	// the transport its requests use (nil: http.DefaultTransport).
+	githubAPI       string
+	githubTransport http.RoundTripper
 }
 
 // CleanerOption is a functional option for configuring the Cleaner.
@@ -152,6 +168,38 @@ func WithClock(now func() time.Time) CleanerOption {
 	}
 }
 
+// WithSTSClient sets the STS client the Cleaner reads the caller's account
+// with.
+func WithSTSClient(client internalaws.STSClient) CleanerOption {
+	return func(c *Cleaner) {
+		c.sts = client
+	}
+}
+
+// WithAccount sets the AWS account the caller's credentials must belong to.
+func WithAccount(account string) CleanerOption {
+	return func(c *Cleaner) {
+		c.account = account
+	}
+}
+
+// WithGitHubToken sets the token for the GitHub API calls.
+func WithGitHubToken(token string) CleanerOption {
+	return func(c *Cleaner) {
+		c.githubToken = token
+	}
+}
+
+// WithGitHubAPI sets the base URL of the GitHub REST API and the transport
+// of its requests; nil means http.DefaultTransport. Tests point it at a
+// local server.
+func WithGitHubAPI(baseURL string, transport http.RoundTripper) CleanerOption {
+	return func(c *Cleaner) {
+		c.githubAPI = baseURL
+		c.githubTransport = transport
+	}
+}
+
 // sleepContext waits for d, or returns the context's error if it ends first.
 func sleepContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
@@ -170,10 +218,11 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 func New(log *logger.FunLogger, region string,
 	opts ...CleanerOption) (*Cleaner, error) {
 	c := &Cleaner{
-		log:    log,
-		region: region,
-		sleep:  sleepContext,
-		now:    time.Now,
+		log:       log,
+		region:    region,
+		sleep:     sleepContext,
+		now:       time.Now,
+		githubAPI: defaultGitHubAPI,
 	}
 
 	// Apply functional options
@@ -256,7 +305,7 @@ func (c *Cleaner) CheckGitHubJobsCompleted(ctx context.Context, repository, runI
 		return false, fmt.Errorf("invalid runID format: %s", runID)
 	}
 
-	url := fmt.Sprintf("https://api.github.com/repos/%s/actions/runs/%s/jobs", repository, runID)
+	url := fmt.Sprintf("%s/repos/%s/actions/runs/%s/jobs", c.githubAPI, repository, runID)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -268,7 +317,7 @@ func (c *Cleaner) CheckGitHubJobsCompleted(ctx context.Context, repository, runI
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "holodeck-cleanup/1.0")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: c.githubTransport}
 	resp, err := client.Do(req) //nolint:gosec // G704: URL components validated by repoPattern/runIDPattern
 	if err != nil {
 		return false, fmt.Errorf("failed to make request: %w", err)
@@ -317,8 +366,11 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 		return fmt.Errorf("failed to get GitHubRunId tag: %w", err)
 	}
 
-	// Get GitHub token from environment
-	token := os.Getenv("GITHUB_TOKEN")
+	// Get GitHub token from the option or the environment
+	token := c.githubToken
+	if token == "" {
+		token = os.Getenv("GITHUB_TOKEN")
+	}
 	if token == "" {
 		c.log.Warning("GITHUB_TOKEN not set, skipping job status check")
 	} else if repository != "" && runID != "" {
