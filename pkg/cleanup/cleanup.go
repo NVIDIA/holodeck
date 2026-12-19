@@ -18,10 +18,8 @@ package cleanup
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -98,6 +96,10 @@ type Cleaner struct {
 	// the transport its requests use (nil: http.DefaultTransport).
 	githubAPI       string
 	githubTransport http.RoundTripper
+
+	// scope, when set, is what a VPC cleanup verified before its first
+	// write; its clients then refuse writes to anything else (scoped).
+	scope *vpcScope
 }
 
 // CleanerOption is a functional option for configuring the Cleaner.
@@ -287,109 +289,37 @@ func (c *Cleaner) GetTagValue(ctx context.Context, vpcID, key string) (string, e
 	return *result.Tags[0].Value, nil
 }
 
-// GitHubJobsResponse represents the GitHub API response for job status
-type GitHubJobsResponse struct {
-	Jobs []struct {
-		Status string `json:"status"`
-	} `json:"jobs"`
-}
-
-// CheckGitHubJobsCompleted checks if all GitHub jobs are completed.
-// The provided context controls cancellation and timeout for the HTTP request.
-func (c *Cleaner) CheckGitHubJobsCompleted(ctx context.Context, repository, runID, token string) (bool, error) {
-	// Validate input parameters to prevent URL injection
-	if !repoPattern.MatchString(repository) {
-		return false, fmt.Errorf("invalid repository format: %s", repository)
-	}
-	if !runIDPattern.MatchString(runID) {
-		return false, fmt.Errorf("invalid runID format: %s", runID)
-	}
-
-	url := fmt.Sprintf("%s/repos/%s/actions/runs/%s/jobs", c.githubAPI, repository, runID)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if err != nil {
-		return false, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "holodeck-cleanup/1.0")
-
-	client := &http.Client{Timeout: 10 * time.Second, Transport: c.githubTransport}
-	resp, err := client.Do(req) //nolint:gosec // G704: URL components validated by repoPattern/runIDPattern
-	if err != nil {
-		return false, fmt.Errorf("failed to make request: %w", err)
-	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			c.log.Warning("Failed to close response body: %v", err)
-		}
-	}()
-
-	if resp.StatusCode == http.StatusNotFound {
-		// If not found, consider it safe to delete
-		return true, nil
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-	}
-
-	var jobsResp GitHubJobsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&jobsResp); err != nil {
-		return false, fmt.Errorf("failed to decode response: %w", err)
-	}
-
-	// Check if all jobs are completed
-	for _, job := range jobsResp.Jobs {
-		if job.Status != "completed" {
-			return false, nil
-		}
-	}
-
-	return true, nil
-}
-
-// CleanupVPC checks job status and deletes VPC resources if jobs are completed.
-// The provided context controls cancellation and timeout for all operations.
+// CleanupVPC deletes vpcID and everything in it, as DeleteVPCResources
+// does, once the GitHub Actions run that made it is proven finished: the
+// run its tags name (GitHubRepository, GitHubRunId, GitHubRunAttempt,
+// GitHubRunNumber, GitHubWorkflow, CommitSHA) is completed and every job of
+// the tagged and of the latest attempt is completed (proveRunFinished).
+// Without that proof, whatever the reason (no token, an HTTP error, a
+// redirect, a malformed or incomplete answer, a running job), it deletes
+// nothing and returns a *RunProofError. The token is the one WithGitHubToken
+// gave.
 func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
-	// Get GitHub-related tags
-	repository, err := c.GetTagValue(ctx, vpcID, "GitHubRepository")
-	if err != nil {
-		return fmt.Errorf("failed to get GitHubRepository tag: %w", err)
-	}
-
-	runID, err := c.GetTagValue(ctx, vpcID, "GitHubRunId")
-	if err != nil {
-		return fmt.Errorf("failed to get GitHubRunId tag: %w", err)
-	}
-
-	// Get GitHub token from the option or the environment
-	token := c.githubToken
-	if token == "" {
-		token = os.Getenv("GITHUB_TOKEN")
-	}
-	if token == "" {
-		c.log.Warning("GITHUB_TOKEN not set, skipping job status check")
-	} else if repository != "" && runID != "" {
-		// Check if jobs are completed
-		completed, err := c.CheckGitHubJobsCompleted(ctx, repository, runID, token)
-		if err != nil {
-			c.log.Warning("Failed to check GitHub job status: %v", err)
-		} else if !completed {
-			return fmt.Errorf("github jobs are still running for vpc %s", vpcID)
-		}
-	}
-
-	c.log.Info("All jobs completed or no job information found, proceeding with cleanup of VPC %s", vpcID)
-	return c.DeleteVPCResources(ctx, vpcID)
+	return c.cleanVPC(ctx, vpcID, true)
 }
 
-// DeleteVPCResources deletes all resources associated with a VPC.
+// DeleteVPCResources deletes all resources associated with a VPC, without
+// asking GitHub whether the run that made it finished: the forced cleanup.
 // The provided context controls cancellation and timeout for all operations.
 // If the context is cancelled, cleanup will stop and return an error.
+//
+// Before its first write it verifies the VPC and everything it would write
+// to, and deletes nothing unless all of it passes (*VPCOwnershipError):
+// the cleaner has a region; the credentials are of the account WithAccount
+// pinned, when it did; the VPC is of that account, tagged Project=holodeck
+// with a Name; and each subnet, route table, internet gateway, security
+// group, instance, network interface, load balancer, target group, EKS
+// cluster, node group and node role is of that account and region and
+// carries the VPC's Project and GitHub run tags, or, for what Kubernetes
+// and EKS make, is tagged for one of the VPC's clusters. AWS's main route
+// table and default security group need only the account. Each write
+// then goes only to what passed; a write to anything else, or one AWS
+// denies, stops the cleanup there, and a later run resumes from what is
+// left.
 //
 // It first tears down the EKS clusters in the VPC (TeardownEKSClustersInVPC).
 // An error there is returned and nothing else is deleted: deleting subnets
@@ -400,7 +330,36 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // the VPC's available network interfaces after its instances, so a VPC
 // whose cluster is already gone does not keep the ones the VPC CNI leaked.
 func (c *Cleaner) DeleteVPCResources(ctx context.Context, vpcID string) error {
-	return c.deleteVPCResources(ctx, vpcID)
+	return c.cleanVPC(ctx, vpcID, false)
+}
+
+// cleanVPC verifies vpcID and what is in it (checkVPC, inventory), and the
+// run that made it when proof is set, then deletes it with clients that
+// refuse writes to anything it did not verify.
+func (c *Cleaner) cleanVPC(ctx context.Context, vpcID string, proof bool) error {
+	s, tags, err := c.checkVPC(ctx, vpcID)
+	if err != nil {
+		return err
+	}
+	if proof {
+		if err := c.proveRunFinished(ctx, tags); err != nil {
+			return &RunProofError{VpcID: vpcID, Reason: err.Error()}
+		}
+	}
+	if err := c.inventory(ctx, s); err != nil {
+		return err
+	}
+	return c.scoped(s).deleteVPCResources(ctx, vpcID)
+}
+
+// vpcClusters returns the EKS clusters in vpcID that the cleanup tears
+// down: those its scope verified, or, without a scope, those
+// findEKSClustersInVPC finds.
+func (c *Cleaner) vpcClusters(ctx context.Context, vpcID string) ([]eksCluster, error) {
+	if c.scope != nil {
+		return c.scope.clusters, nil
+	}
+	return c.findEKSClustersInVPC(ctx, vpcID)
 }
 
 // deleteVPCResources runs the steps DeleteVPCResources documents.
@@ -412,7 +371,11 @@ func (c *Cleaner) deleteVPCResources(ctx context.Context, vpcID string) error {
 		return fmt.Errorf("cleanup cancelled: %w", err)
 	}
 
-	hadCluster, err := c.TeardownEKSClustersInVPC(ctx, vpcID)
+	clusters, err := c.vpcClusters(ctx, vpcID)
+	if err != nil {
+		return fmt.Errorf("find and tear down eks clusters in %s: %w", vpcID, err)
+	}
+	hadCluster, err := c.teardownEKSClusters(ctx, vpcID, clusters)
 	if err != nil {
 		return fmt.Errorf("find and tear down eks clusters in %s: %w", vpcID, err)
 	}
@@ -423,6 +386,9 @@ func (c *Cleaner) deleteVPCResources(ctx context.Context, vpcID string) error {
 
 	// Delete load balancers (NLBs/ALBs) — must happen before subnets/IGW/VPC
 	if err := c.deleteLoadBalancers(ctx, vpcID); err != nil {
+		if stopsCleanup(err) {
+			return fmt.Errorf("failed to delete load balancers: %w", err)
+		}
 		c.log.Warning("Failed to delete load balancers: %v", err)
 	}
 
@@ -444,6 +410,9 @@ func (c *Cleaner) deleteVPCResources(ctx context.Context, vpcID string) error {
 	// stopped after its cluster was gone but before its own drain leaves them
 	// in a VPC that no longer holds a cluster.
 	if _, err := c.deleteAvailableNetworkInterfaces(ctx, vpcID); err != nil {
+		if stopsCleanup(err) {
+			return fmt.Errorf("failed to delete network interfaces: %w", err)
+		}
 		c.log.Warning("Failed to delete available network interfaces: %v", err)
 	}
 
@@ -614,6 +583,10 @@ func (c *Cleaner) deleteSecurityGroups(ctx context.Context, vpcID string) error 
 				}
 
 				_, err = c.ec2.ModifyNetworkInterfaceAttribute(ctx, modifyInput)
+				if stopsCleanup(err) {
+					return fmt.Errorf("move network interface %s to the default security group: %w",
+						safeString(eni.NetworkInterfaceId), err)
+				}
 				if err != nil {
 					c.log.Warning("Failed to modify ENI %s: %v", safeString(eni.NetworkInterfaceId), err)
 				}
@@ -634,6 +607,9 @@ func (c *Cleaner) deleteSecurityGroups(ctx context.Context, vpcID string) error 
 				GroupId:       sg.GroupId,
 				IpPermissions: sg.IpPermissions,
 			})
+			if stopsCleanup(err) {
+				return fmt.Errorf("revoke ingress rules of security group %s: %w", safeString(sg.GroupId), err)
+			}
 			if err != nil {
 				c.log.Warning("Failed to revoke ingress rules for %s: %v", safeString(sg.GroupId), err)
 			}
@@ -644,6 +620,9 @@ func (c *Cleaner) deleteSecurityGroups(ctx context.Context, vpcID string) error 
 				GroupId:       sg.GroupId,
 				IpPermissions: sg.IpPermissionsEgress,
 			})
+			if stopsCleanup(err) {
+				return fmt.Errorf("revoke egress rules of security group %s: %w", safeString(sg.GroupId), err)
+			}
 			if err != nil {
 				c.log.Warning("Failed to revoke egress rules for %s: %v", safeString(sg.GroupId), err)
 			}
@@ -657,6 +636,9 @@ func (c *Cleaner) deleteSecurityGroups(ctx context.Context, vpcID string) error 
 		}
 
 		_, err = c.ec2.DeleteSecurityGroup(ctx, deleteInput)
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete security group %s: %w", safeString(sg.GroupId), err)
+		}
 		if err != nil {
 			if !strings.Contains(err.Error(), "InvalidGroup.NotFound") {
 				c.log.Warning("Failed to delete security group %s: %v", safeString(sg.GroupId), err)
@@ -691,6 +673,9 @@ func (c *Cleaner) deleteSubnets(ctx context.Context, vpcID string) error {
 		}
 
 		_, err = c.ec2.DeleteSubnet(ctx, deleteInput)
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete subnet %s: %w", safeString(subnet.SubnetId), err)
+		}
 		if err != nil {
 			if !strings.Contains(err.Error(), "InvalidSubnetID.NotFound") {
 				c.log.Warning("Failed to delete subnet %s: %v", safeString(subnet.SubnetId), err)
@@ -749,6 +734,9 @@ func (c *Cleaner) deleteRouteTables(ctx context.Context, vpcID string) error {
 					}
 
 					_, err = c.ec2.ReplaceRouteTableAssociation(ctx, replaceInput)
+					if stopsCleanup(err) {
+						return fmt.Errorf("replace route table association %s: %w", safeString(assoc.RouteTableAssociationId), err)
+					}
 					if err != nil {
 						c.log.Warning("Failed to replace route table association: %v", err)
 					}
@@ -764,6 +752,9 @@ func (c *Cleaner) deleteRouteTables(ctx context.Context, vpcID string) error {
 		}
 
 		_, err = c.ec2.DeleteRouteTable(ctx, deleteInput)
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete route table %s: %w", safeString(rt.RouteTableId), err)
+		}
 		if err != nil {
 			if !strings.Contains(err.Error(), "InvalidRouteTableID.NotFound") {
 				c.log.Warning("Failed to delete route table %s: %v", safeString(rt.RouteTableId), err)
@@ -800,6 +791,9 @@ func (c *Cleaner) deleteInternetGateways(ctx context.Context, vpcID string) erro
 		}
 
 		_, err = c.ec2.DetachInternetGateway(ctx, detachInput)
+		if stopsCleanup(err) {
+			return fmt.Errorf("detach internet gateway %s: %w", safeString(igw.InternetGatewayId), err)
+		}
 		if err != nil {
 			errMsg := err.Error()
 			if !strings.Contains(errMsg, "Gateway.NotAttached") &&
@@ -814,6 +808,9 @@ func (c *Cleaner) deleteInternetGateways(ctx context.Context, vpcID string) erro
 		}
 
 		_, err = c.ec2.DeleteInternetGateway(ctx, deleteInput)
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete internet gateway %s: %w", safeString(igw.InternetGatewayId), err)
+		}
 		if err != nil {
 			if !strings.Contains(err.Error(), "InvalidInternetGatewayID.NotFound") {
 				c.log.Warning("Failed to delete internet gateway %s: %v", safeString(igw.InternetGatewayId), err)
@@ -851,6 +848,9 @@ func (c *Cleaner) deleteVPC(ctx context.Context, vpcID string) error {
 			c.log.Info("VPC %s already deleted", vpcID)
 			return nil
 		}
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete vpc %s: %w", vpcID, err)
+		}
 
 		attempts++
 		if attempts < maxAttempts {
@@ -887,11 +887,17 @@ func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 
 		// Delete listeners
 		if err := c.deleteLBListeners(ctx, lbArn); err != nil {
+			if stopsCleanup(err) {
+				return err
+			}
 			c.log.Warning("Failed to delete listeners for %s: %v", lbName, err)
 		}
 
 		// Delete target groups
 		if err := c.deleteLBTargetGroups(ctx, lbArn); err != nil {
+			if stopsCleanup(err) {
+				return err
+			}
 			c.log.Warning("Failed to delete target groups for %s: %v", lbName, err)
 		}
 
@@ -899,6 +905,9 @@ func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 		_, err := c.elbv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{
 			LoadBalancerArn: aws.String(lbArn),
 		})
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete load balancer %s: %w", lbArn, err)
+		}
 		if err != nil {
 			c.log.Warning("Failed to delete load balancer %s: %v", lbName, err)
 			continue
@@ -930,6 +939,9 @@ func (c *Cleaner) deleteLBListeners(ctx context.Context, lbArn string) error {
 		_, err := c.elbv2.DeleteListener(ctx, &elasticloadbalancingv2.DeleteListenerInput{
 			ListenerArn: listener.ListenerArn,
 		})
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete listener %s: %w", safeString(listener.ListenerArn), err)
+		}
 		if err != nil {
 			c.log.Warning("Failed to delete listener %s: %v", safeString(listener.ListenerArn), err)
 		}
@@ -949,6 +961,9 @@ func (c *Cleaner) deleteLBTargetGroups(ctx context.Context, lbArn string) error 
 		_, err := c.elbv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{
 			TargetGroupArn: tg.TargetGroupArn,
 		})
+		if stopsCleanup(err) {
+			return fmt.Errorf("delete target group %s: %w", safeString(tg.TargetGroupArn), err)
+		}
 		if err != nil {
 			c.log.Warning("Failed to delete target group %s: %v", safeString(tg.TargetGroupArn), err)
 		}

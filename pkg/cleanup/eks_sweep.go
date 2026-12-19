@@ -49,6 +49,17 @@ const (
 type eksCluster struct {
 	status     v1alpha1.EKSStatus
 	extraRoles []string
+	// arn and tags are the cluster's, and nodegroups the node groups
+	// discovery described: what the ownership check of a VPC reads.
+	arn        string
+	tags       map[string]string
+	nodegroups []eksNodegroup
+}
+
+// eksNodegroup is a node group discovery described.
+type eksNodegroup struct {
+	name, arn string
+	tags      map[string]string
 }
 
 // TeardownEKSClustersInVPC tears down every EKS cluster in vpcID and reports
@@ -71,18 +82,31 @@ type eksCluster struct {
 // from describing a listed cluster or its node groups: the cluster is
 // visible, and its VPC must not be deleted blindly.
 func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (bool, error) {
+	clusters, err := c.findEKSClustersInVPC(ctx, vpcID)
+	if err != nil {
+		return false, err
+	}
+	return c.teardownEKSClusters(ctx, vpcID, clusters)
+}
+
+// findEKSClustersInVPC lists the clusters of the cleaner's region and
+// returns those in vpcID, as TeardownEKSClustersInVPC finds them: a denied
+// eks:ListClusters is a warning and no cluster.
+func (c *Cleaner) findEKSClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
 	names, err := c.eksClusterNames(ctx)
 	if isAccessDenied(err) {
 		c.log.Warning("VPC %s: eks:ListClusters is denied, so it is cleaned without looking for EKS clusters: %v", vpcID, err)
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	clusters, err := c.discoverEKSClusters(ctx, names, vpcID)
-	if err != nil {
-		return false, err
-	}
+	return c.discoverEKSClusters(ctx, names, vpcID)
+}
+
+// teardownEKSClusters tears down clusters, found in vpcID, then the VPC, as
+// TeardownEKSClustersInVPC documents.
+func (c *Cleaner) teardownEKSClusters(ctx context.Context, vpcID string, clusters []eksCluster) (bool, error) {
 	if len(clusters) == 0 {
 		return false, nil
 	}
@@ -192,6 +216,7 @@ func (c *Cleaner) discoverEKSCluster(ctx context.Context, name, vpcID string) (e
 		return eksCluster{}, false, err
 	}
 	var nodeRoles []string
+	var described []eksNodegroup
 	for _, ng := range nodegroups {
 		out, err := c.eks.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{
 			ClusterName: aws.String(name), NodegroupName: aws.String(ng),
@@ -207,12 +232,15 @@ func (c *Cleaner) discoverEKSCluster(ctx context.Context, name, vpcID string) (e
 		if out.Nodegroup == nil {
 			continue
 		}
+		described = append(described, eksNodegroup{
+			name: ng, arn: aws.ToString(out.Nodegroup.NodegroupArn), tags: out.Nodegroup.Tags,
+		})
 		role, ok := holodeckRoleName(aws.ToString(out.Nodegroup.NodeRole))
 		if ok && role != s.ClusterRoleName && !slices.Contains(nodeRoles, role) {
 			nodeRoles = append(nodeRoles, role)
 		}
 	}
-	cl := eksCluster{status: s}
+	cl := eksCluster{status: s, arn: aws.ToString(cluster.Arn), tags: cluster.Tags, nodegroups: described}
 	if len(nodeRoles) > 0 {
 		cl.status.NodeRoleName = nodeRoles[0]
 		cl.extraRoles = nodeRoles[1:]

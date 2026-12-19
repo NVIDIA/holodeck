@@ -1,7 +1,8 @@
 # Cleanup Command
 
-The `cleanup` command deletes AWS VPC resources, with optional GitHub job status
-checking.
+The `cleanup` command deletes AWS VPC resources that holodeck created, after it
+verifies their ownership and, unless forced, that the GitHub Actions run that
+created them finished.
 
 ## Usage
 
@@ -23,20 +24,26 @@ The cleanup command performs comprehensive deletion of AWS VPC resources includi
 - Internet gateways
 - The VPC itself
 
-Before deletion, it can optionally check GitHub Actions job status using VPC tags
-to ensure jobs are completed.
+Before it deletes anything in a VPC, it verifies the VPC and every resource in
+it (see [Ownership](#ownership)) and, without `--force`, the GitHub Actions run
+that created them (see [GitHub Run Check](#github-run-check)). A VPC that fails
+either check is kept, with nothing in it deleted.
 
 ## Options
 
 - `--region, -r`: AWS region (overrides AWS_REGION environment variable)
-- `--force, -f`: Force cleanup without checking GitHub job status
+- `--force, -f`: Force cleanup without checking GitHub job status. Ownership,
+  account and region are still verified.
+- `--account`: AWS account ID the credentials must belong to. The cleanup
+  refuses every VPC when they belong to another account.
 - `--timeout, -t`: Timeout per VPC cleanup operation (default: 75m)
 
 ## Environment Variables
 
 - `AWS_REGION`: Default AWS region if not specified via flag
 - `AWS_DEFAULT_REGION`: Fallback region if AWS_REGION is not set
-- `GITHUB_TOKEN`: GitHub token for checking job status (optional)
+- `GITHUB_TOKEN`: GitHub token for the run check, with `actions: read` on the
+  repository. Without it, only `--force` deletes.
 
 ## Examples
 
@@ -58,6 +65,12 @@ holodeck cleanup vpc-12345678 vpc-87654321
 holodeck cleanup --force vpc-12345678
 ```
 
+### Refuse unless the credentials are for one account
+
+```bash
+holodeck cleanup --account 123456789012 vpc-12345678
+```
+
 ### Clean up in a specific region
 
 ```bash
@@ -70,15 +83,43 @@ holodeck cleanup --region us-west-2 vpc-12345678
 holodeck cleanup --timeout 90m vpc-12345678
 ```
 
-## GitHub Job Status Checking
+## Ownership
 
-If the VPC has the following tags and `GITHUB_TOKEN` is set:
+Every VPC is checked, `--force` included. The cleanup reads the account of its
+credentials (`sts:GetCallerIdentity`), compares it with `--account` when set,
+and keeps the VPC unless:
 
-- `GitHubRepository`: The repository in format `owner/repo`
-- `GitHubRunId`: The GitHub Actions run ID
+- the VPC is in that account and in the cleanup's region, and carries the
+  tags `Project=holodeck` and `Name`, each once;
+- each subnet, route table, internet gateway, security group, instance and
+  network interface in the VPC is in that account, and a subnet is in an
+  availability zone of the region;
+- each of those, other than the main route table and the default security
+  group, carries the VPC's values of `Project`, `GitHubRepository`,
+  `GitHubWorkflow`, `GitHubRunId`, `GitHubRunAttempt` and `GitHubJob`, or
+  else the tags EKS or Kubernetes set on what a cluster of the VPC created;
+- each load balancer, target group, EKS cluster, node group and IAM role is in
+  that account and region, by its ARN, and carries the same tags.
 
-The command will check if all jobs in that run are completed before proceeding with
-deletion. Use `--force` to skip this check.
+A delete call is made only for a resource that passed. When a delete is
+denied, the cleanup of that VPC stops with the error. Run it again once the
+permission is fixed: the checks run again, and it deletes what is left.
+
+## GitHub Run Check
+
+Without `--force`, the VPC must carry the tags `GitHubRepository`
+(`owner/name`), `GitHubWorkflow`, `GitHubRunId`, `GitHubRunNumber`,
+`GitHubRunAttempt` and `CommitSHA`, which holodeck sets when it runs in GitHub
+Actions. The cleanup reads that run from the GitHub API with `GITHUB_TOKEN`
+and deletes only when:
+
+- the run's ID, number, repository, workflow file and commit match the tags;
+- the run is completed, and so is every job of the tagged attempt and of the
+  latest attempt, on every page of their job lists.
+
+Any other answer keeps the VPC: a missing token or tag, an HTTP status other
+than 200, a redirect, a response that is not JSON, or a job list that is
+incomplete, repeated or for another run.
 
 ## EKS Clusters
 
@@ -143,8 +184,10 @@ whose tags or cluster cannot be read is kept with a warning. See
 
 The steps in [Description](#description) need the EC2 and ELB permissions
 they needed before EKS support, and also `ec2:DeleteNetworkInterface` for the
-network interfaces in state `available`. When that one is denied, the cleanup
-warns and goes on with the remaining steps. The EKS and IAM read actions
+network interfaces in state `available`, `sts:GetCallerIdentity`, and
+`elasticloadbalancing:DescribeTags` for the load balancer and target group
+tags. When a delete is denied, the cleanup of that VPC stops with the error.
+The EKS and IAM read actions
 below are optional: without them the cleanup warns and cleans as before; with
 them it also tears down the EKS clusters in each VPC, and the GitHub Action
 sweeps orphaned roles.
@@ -183,4 +226,5 @@ exits 3 and selects no VPC.
 - Security groups attached to ENIs are detached before deletion
 - Non-main route tables are handled appropriately
 - VPC deletion includes retry logic (3 attempts with 30-second delays)
-- Partial failures are logged but don't stop the cleanup process
+- A failed delete is logged and the cleanup goes on, except a denied delete,
+  which stops the cleanup of that VPC

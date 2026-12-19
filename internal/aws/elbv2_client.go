@@ -61,6 +61,8 @@ type ELBv2Client interface {
 	// Tag operations
 	AddTags(ctx context.Context, params *elasticloadbalancingv2.AddTagsInput,
 		optFns ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.AddTagsOutput, error)
+	DescribeTags(ctx context.Context, params *elasticloadbalancingv2.DescribeTagsInput,
+		optFns ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTagsOutput, error)
 }
 
 // Ensure *elasticloadbalancingv2.Client implements ELBv2Client at compile time.
