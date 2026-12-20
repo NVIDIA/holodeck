@@ -1240,3 +1240,60 @@ func TestELBv2DeleteDependenciesFollowAWS(t *testing.T) {
 		}
 	})
 }
+
+// TestELBv2StrictDependenciesAloneKeepsTheLoadBalancerPath: StrictDependencies
+// on its own leaves listeners, target group links and the target group and
+// subnet deletes as they were before the load balancer delete rules.
+// pkg/cleanup and pkg/provider/eks turn it on, and pkg/cleanup lists a load
+// balancer's target groups after deleting its listeners.
+func TestELBv2StrictDependenciesAloneKeepsTheLoadBalancerPath(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T, f *Fake, c elbv2Cluster)
+	}{
+		{"a listener delete keeps the target group linked", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.ELBv2.DeleteListener(ctx, &elasticloadbalancingv2.DeleteListenerInput{ListenerArn: aws.String(c.listener)}); err != nil {
+				t.Fatalf("DeleteListener: %v", err)
+			}
+			out, err := f.ELBv2.DescribeTargetGroups(ctx, &elasticloadbalancingv2.DescribeTargetGroupsInput{LoadBalancerArn: aws.String(c.lb)})
+			if err != nil {
+				t.Fatalf("DescribeTargetGroups: %v", err)
+			}
+			var got []string
+			for _, tg := range out.TargetGroups {
+				got = append(got, aws.ToString(tg.TargetGroupArn))
+			}
+			if !slices.Equal(got, []string{c.tg}) {
+				t.Errorf("after the listener delete, load balancer %s lists target groups %q, want %q", c.lb, got, c.tg)
+			}
+		}},
+		{"a load balancer delete keeps its listeners and target group link", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.ELBv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{LoadBalancerArn: aws.String(c.lb)}); err != nil {
+				t.Fatalf("DeleteLoadBalancer: %v", err)
+			}
+			if _, ok := f.Store.Listeners[c.listener]; !ok {
+				t.Errorf("listener %s went with its load balancer", c.listener)
+			}
+			if got := usedBy(t, f, c.tg); !slices.Equal(got, []string{c.lb}) {
+				t.Errorf("after the load balancer delete, the target group is used by %q, want %q", got, c.lb)
+			}
+		}},
+		{"a target group a listener forwards to can be deleted", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.ELBv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{TargetGroupArn: aws.String(c.tg)}); err != nil {
+				t.Errorf("DeleteTargetGroup: %v", err)
+			}
+		}},
+		{"a subnet a load balancer uses can be deleted", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.EC2.DeleteSubnet(ctx, &ec2.DeleteSubnetInput{SubnetId: aws.String(c.subnet)}); err != nil {
+				t.Errorf("DeleteSubnet: %v", err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := New()
+			f.Store.StrictDependencies()
+			tt.run(t, f, newELBv2Cluster(t, f))
+		})
+	}
+}
