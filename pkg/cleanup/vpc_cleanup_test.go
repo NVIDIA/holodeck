@@ -313,7 +313,7 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			api:    "http://ghes.example.com/api/v3",
 			reason: `GitHub API URL "http://ghes.example.com/api/v3" is not https://<host>[/<path>]`,
 		},
-		{
+		{ //nolint:gosec // G101: a made-up URL whose password the refusal must hide, not a credential
 			name:   "API URL with user info",
 			api:    "https://user:secret@ghes.example.com/api/v3",
 			reason: `GitHub API URL "https://user:xxxxx@ghes.example.com/api/v3" is not https://<host>[/<path>]`,
