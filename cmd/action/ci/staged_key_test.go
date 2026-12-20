@@ -17,19 +17,63 @@
 package ci
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/checkpoint"
 	awsprovider "github.com/NVIDIA/holodeck/pkg/provider/aws"
 )
+
+// hookedSTS calls before with the number, from 1, of each account lookup
+// it receives, then fails the lookup with the error before returns or
+// passes it to the wrapped client.
+type hookedSTS struct {
+	internalaws.STSClient
+	before func(n int) error
+	n      int
+}
+
+func (s *hookedSTS) GetCallerIdentity(ctx context.Context, params *sts.GetCallerIdentityInput,
+	optFns ...func(*sts.Options)) (*sts.GetCallerIdentityOutput, error) {
+	s.n++
+	if err := s.before(s.n); err != nil {
+		return nil, err
+	}
+	return s.STSClient.GetCallerIdentity(ctx, params, optFns...)
+}
+
+// watchFirstAWSRequest records, when a's next phase sends its first AWS
+// request, the account lookup, whether the SSH key is still staged in the
+// checkpoint. The function it returns fails the test unless that request
+// was sent and the key was gone by then.
+func watchFirstAWSRequest(t *testing.T, a *actionRun) func() {
+	t.Helper()
+	key := filepath.Join(a.checkpointDir(), sshKeyFileName)
+	sent, staged := false, false
+	a.r.sts = &hookedSTS{STSClient: a.r.sts, before: func(n int) error {
+		if n == 1 {
+			sent = true
+			_, err := os.Lstat(key)
+			staged = err == nil
+		}
+		return nil
+	}}
+	return func() {
+		t.Helper()
+		require.True(t, sent, "the phase sent no AWS request")
+		require.False(t, staged, "the SSH key was still staged at the first AWS request")
+	}
+}
 
 // requireKeyGoneRecordKept fails unless the checkpoint of a's main phase
 // holds no SSH key and still records the environment named name, active,
@@ -85,18 +129,38 @@ func failEveryTry(a *actionRun, method string, err error) {
 	}
 }
 
+// denySecondAccountLookup lets a's first account lookup, the main phase's,
+// pass and denies the second, the one its rollback starts with, so that a
+// failed create keeps its record.
+func denySecondAccountLookup(a *actionRun) {
+	a.r.sts = &hookedSTS{STSClient: a.r.sts, before: func(n int) error {
+		if n == 2 {
+			return denied
+		}
+		return nil
+	}}
+}
+
+// rollbackDenied is the error of a main phase whose rollback is denied at
+// its account lookup.
+const rollbackDenied = "get the AWS account: get caller identity: api error AccessDenied: denied"
+
 // TestActionMainPhaseRemovesStagedKey: the main phase removes the SSH key
-// it staged once provisioning ends, whether the environment is ready or
-// its rollback is denied; the record stays, and the post phase deletes
-// what it records.
+// it staged when it ends, whether the environment is ready, provisioning
+// fails, or the provider fails to create the environment, and the rollback
+// is denied; the record stays, and the post phase deletes what it records.
 // Mutations: remove the key only when the main phase succeeds -> the
-// denied rollback row RED; never remove it -> both rows RED.
+// failure rows RED; remove it only after provisioning, not on every return
+// -> the create failure rows RED; never remove it -> every row RED.
 func TestActionMainPhaseRemovesStagedKey(t *testing.T) {
 	tests := []struct {
 		name string
 		// fail makes the main phase fail; nil lets it succeed.
 		fail    func(t *testing.T, a *actionRun)
 		wantErr func(props map[string]string) string
+		// partial: the create failed before the instance existed, so the
+		// post phase deletes less than a full environment.
+		partial bool
 	}{
 		{name: "the environment is ready"},
 		{
@@ -109,6 +173,31 @@ func TestActionMainPhaseRemovesStagedKey(t *testing.T) {
 			},
 			wantErr: func(props map[string]string) string {
 				return "injected: ssh handshake failed\nfailed to delete environment: " + terminateDenied
+			},
+		},
+		{
+			name:    "the instance is not created and the rollback is denied",
+			partial: true,
+			fail: func(t *testing.T, a *actionRun) {
+				a.f.Store.FailNext("RunInstances", &smithy.GenericAPIError{
+					Code: "InsufficientInstanceCapacity", Message: "no capacity",
+				})
+				denySecondAccountLookup(a)
+			},
+			wantErr: func(map[string]string) string {
+				return "error creating EC2 instance: error creating instance: " +
+					"api error InsufficientInstanceCapacity: no capacity\n" + rollbackDenied
+			},
+		},
+		{
+			name:    "the network is not created and the rollback is denied",
+			partial: true,
+			fail: func(t *testing.T, a *actionRun) {
+				a.f.Store.FailNext("CreateSubnet", denied)
+				denySecondAccountLookup(a)
+			},
+			wantErr: func(map[string]string) string {
+				return "error creating subnet: error creating subnet: api error AccessDenied: denied\n" + rollbackDenied
 			},
 		},
 	}
@@ -133,7 +222,9 @@ func TestActionMainPhaseRemovesStagedKey(t *testing.T) {
 
 			require.NoError(t, a.post())
 
-			requireCalls(t, ec2Teardown(props), deleteCalls(a.f, from))
+			if !tc.partial {
+				requireCalls(t, ec2Teardown(props), deleteCalls(a.f, from))
+			}
 			require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
 			require.NoDirExists(t, a.checkpointDir())
 		})
@@ -142,12 +233,14 @@ func TestActionMainPhaseRemovesStagedKey(t *testing.T) {
 
 // TestActionPostRemovesStagedKey: a post phase that finds an SSH key in
 // the checkpoint, as a main phase stopped before removing it leaves it,
-// removes it whether the delete fails before any request, is denied, or
-// stops partway. The record stays active, and a later post phase, once the
-// failure is gone, deletes what it records.
+// removes it before its first AWS request, whether the delete then fails
+// before any request, is denied, or stops partway. The record stays
+// active, and a later post phase, once the failure is gone, deletes what
+// it records.
 // Mutations: remove the key only when the delete succeeds -> every row
-// RED; remove the whole checkpoint on a failure -> the retry deletes
-// nothing -> RED.
+// RED; remove it after the delete, whatever the delete returns -> every
+// row that sends a request, and the undescribed run row, RED; remove the
+// whole checkpoint on a failure -> the retry deletes nothing -> RED.
 func TestActionPostRemovesStagedKey(t *testing.T) {
 	tests := []struct {
 		name string
@@ -158,6 +251,8 @@ func TestActionPostRemovesStagedKey(t *testing.T) {
 		// afterFail checks what the failed post phase deleted; nil means
 		// nothing.
 		afterFail func(t *testing.T, a *actionRun, props map[string]string)
+		// noRequest: the post phase fails before it sends an AWS request.
+		noRequest bool
 	}{
 		{
 			name: "the AWS config does not load",
@@ -172,6 +267,20 @@ func TestActionPostRemovesStagedKey(t *testing.T) {
 			wantErr: func(map[string]string) string {
 				return "get the AWS account: failed to get shared config profile, holodeck-missing-profile"
 			},
+			noRequest: true,
+		},
+		{
+			name: "the run is not described",
+			fail: func(t *testing.T, _ *actionRun) {
+				unset(t, "GITHUB_RUN_ID")
+			},
+			restore: func(t *testing.T, _ *actionRun) {
+				t.Setenv("GITHUB_RUN_ID", testRunID)
+			},
+			wantErr: func(map[string]string) string {
+				return "GITHUB_RUN_ID is not set"
+			},
+			noRequest: true,
 		},
 		{
 			name: "the account lookup is denied",
@@ -241,10 +350,14 @@ func TestActionPostRemovesStagedKey(t *testing.T) {
 			env := a.recorded()
 			props := properties(env)
 			restageKey(t, a)
+			keyGoneAtFirstRequest := watchFirstAWSRequest(t, a)
 			tc.fail(t, a)
 
 			require.EqualError(t, a.post(), tc.wantErr(props))
 
+			if !tc.noRequest {
+				keyGoneAtFirstRequest()
+			}
 			requireKeyGoneRecordKept(t, a, env.Name)
 			if tc.afterFail != nil {
 				tc.afterFail(t, a, props)
@@ -261,4 +374,27 @@ func TestActionPostRemovesStagedKey(t *testing.T) {
 			require.NoDirExists(t, a.checkpointDir())
 		})
 	}
+}
+
+// TestActionPostRemovesKeyOfDeletedCheckpoint: a post phase that finds the
+// checkpoint marked deleted, as a main phase leaves it when it deletes the
+// environment and then fails to remove the checkpoint, sends no request but
+// still removes the SSH key the checkpoint holds.
+// Mutation: remove the key after the return for a deleted checkpoint ->
+// RED.
+func TestActionPostRemovesKeyOfDeletedCheckpoint(t *testing.T) {
+	a := newEC2Run(t)
+	require.NoError(t, a.create())
+	cp, err := checkpoint.NewStore(a.home).Open(a.handle())
+	require.NoError(t, err)
+	require.NoError(t, cp.MarkDeleted())
+	require.NoError(t, cp.Close())
+	restageKey(t, a)
+	from := a.f.Store.CallCount()
+
+	require.NoError(t, a.post())
+
+	require.NoFileExists(t, filepath.Join(a.checkpointDir(), sshKeyFileName))
+	require.Equal(t, from, a.f.Store.CallCount(), "the post phase sent a request")
+	require.FileExists(t, filepath.Join(a.checkpointDir(), checkpoint.EnvironmentFile))
 }
