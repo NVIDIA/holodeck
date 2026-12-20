@@ -577,14 +577,15 @@ type ContainerToolkit struct {
 	EnableCDI        bool
 
 	// Source configuration
-	Source      string // "package", "git", "latest"
-	Version     string // For package source
-	Channel     string // stable/experimental
-	GitRepo     string
-	GitRef      string
-	GitCommit   string // Resolved short SHA
-	ImageDigest string // Packaging image digest for git source
-	TrackBranch string // For latest source
+	Source       string // "package", "git", "latest"
+	Version      string // For package source
+	Channel      string // stable/experimental
+	GitRepo      string
+	GitRef       string
+	GitCommit    string // Resolved short SHA
+	GitCommitSHA string // Resolved full SHA
+	ImageDigest  string // Packaging image digest for git source
+	TrackBranch  string // For latest source
 }
 
 // NewContainerToolkit creates a ContainerToolkit from an Environment spec.

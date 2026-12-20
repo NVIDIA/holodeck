@@ -34,6 +34,9 @@ const (
 	testCTKImageDigest = "sha256:221214735ff4e28551b1f7041af66d0b699d9fc9bf5ef7cef7479b14256229ee"
 	testCTKImage       = "ghcr.io/nvidia/container-toolkit@" + testCTKImageDigest
 	testCTKCommit      = "13bccdda73173237d5cd72a99f4fab5063401663"
+	// testCTKCommitSamePrefix shares its first eight digits with
+	// testCTKCommit.
+	testCTKCommitSamePrefix = "13bccdda0000000000000000000000000000beef"
 )
 
 // testCTKImagePackages lists the package files of the 1.17.5 packaging
@@ -83,11 +86,15 @@ func ctkGitEnv(imageDigest string) v1alpha1.Environment {
 	}
 }
 
-func renderContainerToolkit(t *testing.T, env v1alpha1.Environment, commit string) string {
+// renderContainerToolkit renders env with the commit set the way the
+// provisioner sets a resolved ref: the first eight digits as the short SHA
+// and fullSHA as the full SHA.
+func renderContainerToolkit(t *testing.T, env v1alpha1.Environment, fullSHA string) string {
 	t.Helper()
 	ctk, err := NewContainerToolkit(env)
 	require.NoError(t, err)
-	ctk.SetResolvedCommit(commit)
+	ctk.SetResolvedCommit(fullSHA[:min(8, len(fullSHA))])
+	ctk.GitCommitSHA = fullSHA
 	var buf bytes.Buffer
 	require.NoError(t, ctk.Execute(&buf, env))
 	return buf.String()
@@ -127,17 +134,18 @@ func TestNewContainerToolkit_ImageDigest(t *testing.T) {
 }
 
 func TestContainerToolkitTemplates_PullImagesOnlyByDigest(t *testing.T) {
-	git := renderContainerToolkit(t, ctkGitEnv(testCTKImageDigest), "13bccdda")
+	git := renderContainerToolkit(t, ctkGitEnv(testCTKImageDigest), testCTKCommit)
 	assert.Contains(t, git, `IMAGE_DIGEST="`+testCTKImageDigest+`"`)
+	assert.Contains(t, git, "\nGIT_COMMIT=\"13bccdda\"\nGIT_COMMIT_SHA=\""+testCTKCommit+"\"\n")
 	assert.Contains(t, git,
-		`if holodeck_ctk_image_packages "${IMAGE_DIGEST}" "${GIT_COMMIT}" "${WORK_DIR}" "${CTK_PACKAGE_FORMAT}" "${CTK_PACKAGE_ARCH}"; then`,
+		`if holodeck_ctk_image_packages "${IMAGE_DIGEST}" "${GIT_COMMIT_SHA}" "${WORK_DIR}" "${CTK_PACKAGE_FORMAT}" "${CTK_PACKAGE_ARCH}"; then`,
 		"git template must take packages only from the digest-pinned image")
 	assert.NotContains(t, git, "container-toolkit:${", "git template must not pull an image by tag")
 	assert.NotContains(t, git, "PKG_PATTERN", "git template must not install every file in the image")
 	assert.Contains(t, git, `sudo dpkg -i "${CTK_PACKAGES[@]}"`)
 	assert.Contains(t, git, `sudo rpm -Uvh "${CTK_PACKAGES[@]}"`)
 
-	noDigest := renderContainerToolkit(t, ctkGitEnv(""), "13bccdda")
+	noDigest := renderContainerToolkit(t, ctkGitEnv(""), testCTKCommit)
 	assert.Contains(t, noDigest, `IMAGE_DIGEST=""`)
 
 	latestEnv := v1alpha1.Environment{
@@ -194,7 +202,7 @@ fi
 `
 
 func TestHolodeckCTKImagePackages(t *testing.T) {
-	script := renderContainerToolkit(t, ctkGitEnv(testCTKImageDigest), "13bccdda")
+	script := renderContainerToolkit(t, ctkGitEnv(testCTKImageDigest), testCTKCommit)
 	fn := extractShellFunc(t, script, "holodeck_ctk_image_packages")
 
 	const debDir = "artifacts/packages/ubuntu18.04/amd64/"
@@ -237,7 +245,7 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:        "no digest never contacts a registry",
 			digest:      "",
-			commit:      "13bccdda",
+			commit:      testCTKCommit,
 			format:      "deb",
 			arch:        "amd64",
 			manifest:    testCTKCommit,
@@ -248,7 +256,7 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:     "deb packages for the host architecture only",
 			digest:   testCTKImageDigest,
-			commit:   "13bccdda",
+			commit:   testCTKCommit,
 			format:   "deb",
 			arch:     "amd64",
 			manifest: testCTKCommit,
@@ -264,7 +272,7 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:     "rpm packages for the host architecture only",
 			digest:   testCTKImageDigest,
-			commit:   "13bccdda",
+			commit:   testCTKCommit,
 			format:   "rpm",
 			arch:     "x86_64",
 			manifest: testCTKCommit,
@@ -280,25 +288,61 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:        "image built from another commit",
 			digest:      testCTKImageDigest,
-			commit:      "6b7ed26f",
+			commit:      "6b7ed26f0123456789abcdef0123456789abcdef",
 			format:      "deb",
 			arch:        "amd64",
 			manifest:    testCTKCommit,
 			packages:    testCTKImagePackages,
 			wantCode:    12,
-			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '" + testCTKCommit + "', expected 6b7ed26f\n",
+			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '" + testCTKCommit + "', expected 6b7ed26f0123456789abcdef0123456789abcdef\n",
+			wantCalls:   pulled,
+		},
+		{
+			name:        "image from another commit with the same short SHA",
+			digest:      testCTKImageDigest,
+			commit:      testCTKCommit,
+			format:      "deb",
+			arch:        "amd64",
+			manifest:    testCTKCommitSamePrefix,
+			packages:    testCTKImagePackages,
+			wantCode:    12,
+			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '" + testCTKCommitSamePrefix + "', expected " + testCTKCommit + "\n",
+			wantCalls:   pulled,
+		},
+		{
+			name:        "image manifest names only the short SHA",
+			digest:      testCTKImageDigest,
+			commit:      testCTKCommit,
+			format:      "deb",
+			arch:        "amd64",
+			manifest:    "13bccdda",
+			packages:    testCTKImagePackages,
+			wantCode:    12,
+			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '13bccdda', expected " + testCTKCommit + "\n",
+			wantCalls:   pulled,
+		},
+		{
+			name:        "a short expected commit never matches",
+			digest:      testCTKImageDigest,
+			commit:      "13bccdda",
+			format:      "deb",
+			arch:        "amd64",
+			manifest:    testCTKCommit,
+			packages:    testCTKImagePackages,
+			wantCode:    12,
+			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '" + testCTKCommit + "', expected 13bccdda\n",
 			wantCalls:   pulled,
 		},
 		{
 			name:        "image without a manifest",
 			digest:      testCTKImageDigest,
-			commit:      "13bccdda",
+			commit:      testCTKCommit,
 			format:      "deb",
 			arch:        "amd64",
 			manifest:    "",
 			packages:    testCTKImagePackages,
 			wantCode:    12,
-			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '', expected 13bccdda\n",
+			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '', expected " + testCTKCommit + "\n",
 			wantCalls:   pulled,
 		},
 		{
@@ -316,7 +360,7 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:        "two versions of one package",
 			digest:      testCTKImageDigest,
-			commit:      "13bccdda",
+			commit:      testCTKCommit,
 			format:      "deb",
 			arch:        "amd64",
 			manifest:    testCTKCommit,
@@ -328,7 +372,7 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:        "package missing for the host architecture",
 			digest:      testCTKImageDigest,
-			commit:      "13bccdda",
+			commit:      testCTKCommit,
 			format:      "rpm",
 			arch:        "aarch64",
 			manifest:    testCTKCommit,
@@ -340,7 +384,7 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 		{
 			name:        "pull fails",
 			digest:      testCTKImageDigest,
-			commit:      "13bccdda",
+			commit:      testCTKCommit,
 			format:      "deb",
 			arch:        "amd64",
 			manifest:    testCTKCommit,
@@ -393,6 +437,149 @@ func TestHolodeckCTKImagePackages(t *testing.T) {
 				gotCalls = strings.Split(strings.TrimSuffix(string(recorded), "\n"), "\n")
 			}
 			assert.Equal(t, tt.wantCalls(work), gotCalls)
+		})
+	}
+}
+
+// ctkGitImageSection returns the commit and digest assignments and the
+// image call of the rendered git template, with a body that lists the
+// packages the call selected or reports a source build.
+func ctkGitImageSection(t *testing.T, script string) string {
+	t.Helper()
+	var b strings.Builder
+	call := ""
+	for _, line := range strings.Split(script, "\n") {
+		switch {
+		case strings.HasPrefix(line, "GIT_COMMIT="), strings.HasPrefix(line, "GIT_COMMIT_SHA="),
+			strings.HasPrefix(line, "IMAGE_DIGEST="):
+			b.WriteString(line + "\n")
+		case strings.HasPrefix(line, "if holodeck_ctk_image_packages "):
+			call = line
+		}
+	}
+	require.NotEmpty(t, call, "rendered git template has no holodeck_ctk_image_packages call")
+	b.WriteString(extractShellFunc(t, script, "holodeck_ctk_image_packages"))
+	b.WriteString(call + `
+    for p in "${CTK_PACKAGES[@]}"; do printf 'pkg %s\n' "${p#"$WORK_DIR"/}"; done
+else
+    echo "build from source"
+fi
+`)
+	return b.String()
+}
+
+// TestContainerToolkitGitTemplate_ImageMatchesFullCommit runs the rendered
+// git template's image step against images whose manifest names the
+// resolved commit or another commit with the same short SHA.
+func TestContainerToolkitGitTemplate_ImageMatchesFullCommit(t *testing.T) {
+	section := ctkGitImageSection(t, renderContainerToolkit(t, ctkGitEnv(testCTKImageDigest), testCTKCommit))
+
+	tests := []struct {
+		name         string
+		manifest     string
+		wantCode     int
+		wantPackages []string
+		wantMessage  string
+	}{
+		{
+			name:     "image built from the resolved commit",
+			manifest: testCTKCommit,
+			wantPackages: []string{
+				"artifacts/packages/ubuntu18.04/amd64/libnvidia-container-tools_1.17.5-1_amd64.deb",
+				"artifacts/packages/ubuntu18.04/amd64/libnvidia-container1_1.17.5-1_amd64.deb",
+				"artifacts/packages/ubuntu18.04/amd64/nvidia-container-toolkit-base_1.17.5-1_amd64.deb",
+				"artifacts/packages/ubuntu18.04/amd64/nvidia-container-toolkit_1.17.5-1_amd64.deb",
+			},
+		},
+		{
+			name:        "image built from another commit with the same short SHA",
+			manifest:    testCTKCommitSamePrefix,
+			wantCode:    12,
+			wantMessage: "[ERROR] [nvidia-container-toolkit] " + testCTKImage + " was built from commit '" + testCTKCommitSamePrefix + "', expected " + testCTKCommit + "\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fixture := filepath.Join(dir, "image")
+			work := filepath.Join(dir, "work")
+			require.NoError(t, os.MkdirAll(work, 0o750))
+			writeCTKImageFixture(t, fixture, tt.manifest, testCTKImagePackages)
+			res := runShell(t, dir, []string{
+				"CALLS=" + filepath.Join(dir, "calls"), "FIXTURE=" + fixture, "PULL_RC=0",
+				"WORK_DIR=" + work, "CTK_PACKAGE_FORMAT=deb", "CTK_PACKAGE_ARCH=amd64",
+			}, ctkImageHarness+section)
+
+			assert.Equal(t, tt.wantCode, res.Code, res.Output)
+			var pkgs []string
+			for _, line := range strings.Split(res.Output, "\n") {
+				if p, ok := strings.CutPrefix(line, "pkg "); ok {
+					pkgs = append(pkgs, p)
+				}
+			}
+			sort.Strings(pkgs)
+			assert.Equal(t, tt.wantPackages, pkgs)
+			if tt.wantMessage != "" {
+				assert.True(t, strings.HasSuffix(res.Output, tt.wantMessage),
+					"output %q does not end with %q", res.Output, tt.wantMessage)
+			}
+		})
+	}
+}
+
+// TestContainerToolkitExecute_ChecksResolvedFullCommit checks that the git
+// template is rendered only with a full lowercase SHA for the image check.
+func TestContainerToolkitExecute_ChecksResolvedFullCommit(t *testing.T) {
+	tests := []struct {
+		name        string
+		imageDigest string
+		fullSHA     string
+		wantErr     string
+	}{
+		{name: "digest and full SHA", imageDigest: testCTKImageDigest, fullSHA: testCTKCommit},
+		{name: "no digest and no full SHA", imageDigest: "", fullSHA: ""},
+		{name: "no digest and full SHA", imageDigest: "", fullSHA: testCTKCommit},
+		{
+			name:        "digest without full SHA",
+			imageDigest: testCTKImageDigest,
+			fullSHA:     "",
+			wantErr:     `nvidia container toolkit: resolved commit "" is not a 40-digit lowercase hex SHA`,
+		},
+		{
+			name:        "digest with short SHA",
+			imageDigest: testCTKImageDigest,
+			fullSHA:     "13bccdda",
+			wantErr:     `nvidia container toolkit: resolved commit "13bccdda" is not a 40-digit lowercase hex SHA`,
+		},
+		{
+			name:        "digest with upper-case SHA",
+			imageDigest: testCTKImageDigest,
+			fullSHA:     strings.ToUpper(testCTKCommit),
+			wantErr:     `nvidia container toolkit: resolved commit "13BCCDDA73173237D5CD72A99F4FAB5063401663" is not a 40-digit lowercase hex SHA`,
+		},
+		{
+			name:        "shell syntax without digest",
+			imageDigest: "",
+			fullSHA:     `13bccdda"; touch /tmp/x; "`,
+			wantErr:     `nvidia container toolkit: resolved commit "13bccdda\"; touch /tmp/x; \"" is not a 40-digit lowercase hex SHA`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := ctkGitEnv(tt.imageDigest)
+			ctk, err := NewContainerToolkit(env)
+			require.NoError(t, err)
+			ctk.SetResolvedCommit("13bccdda")
+			ctk.GitCommitSHA = tt.fullSHA
+			var buf bytes.Buffer
+			err = ctk.Execute(&buf, env)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				assert.Empty(t, buf.String())
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, buf.String(), "\nGIT_COMMIT_SHA=\""+tt.fullSHA+"\"\n")
 		})
 	}
 }
