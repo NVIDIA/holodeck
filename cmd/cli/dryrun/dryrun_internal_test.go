@@ -30,7 +30,7 @@ import (
 )
 
 func TestDryrunDialer_HasHandshakeTimeout(t *testing.T) {
-	d := dryrunDialer("/tmp/none", "u", logger.NewLogger())
+	d := dryrunDialer("/tmp/none", "u", nil, logger.NewLogger())
 	assert.NotZero(t, d.Timeouts.Handshake, "dryrun must set a handshake timeout (was missing)")
 	assert.Equal(t, 20, d.Retry.MaxAttempts, "dryrun keeps its 20-attempt envelope")
 }
@@ -39,5 +39,5 @@ func TestDryrunConnect_Succeeds(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	keyPath, pub := sshtest.GenerateKey(t)
 	srv := sshtest.NewServer(t, pub)
-	require.NoError(t, connectOrDie(keyPath, "tester", srv.Addr()))
+	require.NoError(t, connectOrDie(keyPath, "tester", srv.Addr(), nil))
 }

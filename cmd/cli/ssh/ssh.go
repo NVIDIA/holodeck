@@ -190,8 +190,13 @@ func (m command) runCommand(client *ssh.Client, cmd []string) error {
 // This provides better terminal support (colors, window resize, etc.)
 func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, policy sshutil.HostKeyPolicy) error {
 	// Use holodeck's known_hosts file for TOFU-consistent host key verification.
-	cacheBase, _ := os.UserCacheDir()
-	knownHostsPath := filepath.Join(cacheBase, "holodeck", "known_hosts")
+	// Under off, which skips verification, use no file, so the system client
+	// neither reads nor records host keys there, as the Go client does.
+	knownHostsPath := os.DevNull
+	if policy != sshutil.HostKeyPolicyOff {
+		cacheBase, _ := os.UserCacheDir()
+		knownHostsPath = filepath.Join(cacheBase, "holodeck", "known_hosts")
+	}
 
 	args := []string{
 		"-i", keyPath,
@@ -211,7 +216,8 @@ func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, poli
 
 // strictHostKeyChecking returns the OpenSSH StrictHostKeyChecking value for a
 // knownHostsPolicy. OpenSSH has no value that skips the check, so off maps to
-// "no", which accepts unknown and changed keys with a warning.
+// "no", which accepts unknown and changed keys; the caller pairs it with an
+// empty known_hosts file.
 func strictHostKeyChecking(policy sshutil.HostKeyPolicy) string {
 	switch policy {
 	case sshutil.HostKeyPolicyStrict:

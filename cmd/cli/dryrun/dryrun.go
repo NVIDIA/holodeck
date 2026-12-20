@@ -122,7 +122,7 @@ func (m command) run(opts *options) error {
 		if opts.cfg.Spec.Username == "" {
 			opts.cfg.Spec.Username = os.Getenv("USER")
 		}
-		if err := connectOrDie(opts.cfg.Spec.PrivateKey, opts.cfg.Spec.Username, opts.cfg.Spec.HostUrl); err != nil {
+		if err := connectOrDie(opts.cfg.Spec.PrivateKey, opts.cfg.Spec.Username, opts.cfg.Spec.HostUrl, opts.cfg.Spec.SSHConfig); err != nil {
 			return err
 		}
 	case v1alpha1.ProviderEKS:
@@ -179,10 +179,12 @@ func validateEKS(log *logger.FunLogger, opts *options, eksOpts []eks.Option) err
 // it is independently testable: it must carry a non-zero handshake timeout
 // (the reported bug — dryrun previously set none and could block forever on
 // an unresponsive host) while keeping the historical 20x1s retry envelope.
-func dryrunDialer(keyPath, userName string, log *logger.FunLogger) *sshutil.Dialer {
+// It applies the knownHostsPolicy of cfg, which may be nil, as create does,
+// so a dryrun records a host key only when that policy would.
+func dryrunDialer(keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) *sshutil.Dialer {
 	return &sshutil.Dialer{
 		Auth:     sshutil.AuthConfig{User: userName, KeyPath: keyPath},
-		HostKey:  sshutil.HostKeyPolicyAcceptNew,
+		HostKey:  provisioner.HostKeyPolicy(cfg),
 		Retry:    sshutil.RetryPolicy{MaxAttempts: 20, Delay: 1 * time.Second},
 		Timeouts: sshutil.TimeoutConfig{Handshake: 15 * time.Second},
 		Log:      log,
@@ -190,8 +192,8 @@ func dryrunDialer(keyPath, userName string, log *logger.FunLogger) *sshutil.Dial
 }
 
 // connectOrDie creates a ssh client, and retries if it fails to connect.
-func connectOrDie(keyPath, userName, hostUrl string) error {
-	client, err := dryrunDialer(keyPath, userName, logger.NewLogger()).Dial(context.Background(), hostUrl, nil) //nolint:contextcheck // CLI action boundary; no ctx to thread yet
+func connectOrDie(keyPath, userName, hostUrl string, cfg *v1alpha1.SSHConfig) error {
+	client, err := dryrunDialer(keyPath, userName, cfg, logger.NewLogger()).Dial(context.Background(), hostUrl, nil) //nolint:contextcheck // CLI action boundary; no ctx to thread yet
 	if err != nil {
 		return err
 	}
