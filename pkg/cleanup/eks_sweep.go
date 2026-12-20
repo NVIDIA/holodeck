@@ -62,36 +62,22 @@ type eksNodegroup struct {
 	tags      map[string]string
 }
 
-// TeardownEKSClustersInVPC tears down every EKS cluster in vpcID and reports
-// whether there was one. Each cluster goes through TeardownEKSCluster, which
-// lists its node groups itself, on a status built by discovery: the cluster,
-// its VPC and subnets, and its roles from the cluster's roleArn and the
-// nodeRole of each node group ListNodegroups returns, kept only when the ARN
-// path is /holodeck/. Then the VPC goes through the EKS VPC teardown, and
-// VerifyEKSTeardown checks each cluster's status. With no cluster in the
-// VPC, nothing is deleted. It stops at the first error.
+// findEKSClustersInVPC lists the clusters of the cleaner's region and
+// returns those in vpcID, each with the status discovery builds: the
+// cluster, its VPC and subnets, and its roles from the cluster's roleArn and
+// the nodeRole of each node group ListNodegroups returns, kept only when the
+// ARN path is /holodeck/.
 //
 // A caller whose eks:ListClusters is denied cannot see EKS: holodeck is open
 // source and each user runs it with their own AWS identity, which may hold
 // only the EC2 and ELB permissions of the cleanup before EKS support. It
-// gets a warning and reports no cluster, so DeleteVPCResources cleans the
-// VPC as that code did. That cannot delete a cluster it does not see:
-// deleting the subnets of a VPC that still holds a live EKS cluster fails
-// with DependencyViolation, so it is no worse than the code before EKS
-// support. Any other ListClusters error is returned. So is an AccessDenied
-// from describing a listed cluster or its node groups: the cluster is
-// visible, and its VPC must not be deleted blindly.
-func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (bool, error) {
-	clusters, err := c.findEKSClustersInVPC(ctx, vpcID)
-	if err != nil {
-		return false, err
-	}
-	return c.teardownEKSClusters(ctx, vpcID, clusters)
-}
-
-// findEKSClustersInVPC lists the clusters of the cleaner's region and
-// returns those in vpcID, as TeardownEKSClustersInVPC finds them: a denied
-// eks:ListClusters is a warning and no cluster.
+// gets a warning and no cluster, so DeleteVPCResources cleans the VPC as
+// that code did. That cannot delete a cluster it does not see: deleting the
+// subnets of a VPC that still holds a live EKS cluster fails with
+// DependencyViolation, so it is no worse than the code before EKS support.
+// Any other ListClusters error is returned. So is an AccessDenied from
+// describing a listed cluster or its node groups: the cluster is visible,
+// and its VPC must not be deleted blindly.
 func (c *Cleaner) findEKSClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
 	names, err := c.eksClusterNames(ctx)
 	if isAccessDenied(err) {
@@ -104,8 +90,14 @@ func (c *Cleaner) findEKSClustersInVPC(ctx context.Context, vpcID string) ([]eks
 	return c.discoverEKSClusters(ctx, names, vpcID)
 }
 
-// teardownEKSClusters tears down clusters, found in vpcID, then the VPC, as
-// TeardownEKSClustersInVPC documents.
+// teardownEKSClusters tears down clusters, found in vpcID by
+// findEKSClustersInVPC, and reports whether there was one. Each cluster
+// goes through TeardownEKSCluster, which lists its node groups itself, on
+// the status discovery built. Then the VPC goes through the EKS VPC
+// teardown, and VerifyEKSTeardown checks each cluster's status. With no
+// cluster, nothing is deleted. It stops at the first error. A VPC cleanup
+// calls it only with what its scope verified, through clients that refuse
+// any other write.
 func (c *Cleaner) teardownEKSClusters(ctx context.Context, vpcID string, clusters []eksCluster) (bool, error) {
 	if len(clusters) == 0 {
 		return false, nil

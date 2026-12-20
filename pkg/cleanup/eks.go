@@ -63,13 +63,13 @@ const (
 // first one stopped. It stops at the first error.
 //
 // When s records a VPC but no cluster, the clusters in that VPC are torn
-// down first, found as TeardownEKSClustersInVPC finds them, and each is
+// down first, found as a VPC cleanup finds them, and each is
 // leak-checked with the rest: CreateCluster can make a cluster while its
 // caller sees an error, or the caller can be killed during the call, and the
 // name is then never recorded. A cluster in the environment's own VPC is the
 // environment's. A failed discovery deletes nothing and reads
 // "find eks clusters in vpc <vpc>: <cause>". An eks:ListClusters
-// AccessDenied fails it too, unlike in TeardownEKSClustersInVPC: the caller
+// AccessDenied fails it too, unlike in a VPC cleanup: the caller
 // created an eks environment, so it must be able to see EKS, and a cluster
 // that this discovery missed would keep billing.
 func (c *Cleaner) TeardownEKS(ctx context.Context, s *v1alpha1.EKSStatus) error {

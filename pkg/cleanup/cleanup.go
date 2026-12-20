@@ -333,7 +333,7 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // denies, stops the cleanup there, and a later run resumes from what is
 // left.
 //
-// It first tears down the EKS clusters in the VPC (TeardownEKSClustersInVPC).
+// It first tears down the EKS clusters in the VPC (teardownEKSClusters).
 // An error there is returned and nothing else is deleted: deleting subnets
 // under a live cluster only fails later and leaves the cluster billing. When
 // the VPC held a cluster, that teardown also deleted the VPC and the steps
