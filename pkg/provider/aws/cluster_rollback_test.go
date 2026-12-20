@@ -1186,3 +1186,36 @@ func TestDelete_FinishesAnEarlierClusterPastAFailedLoadBalancerStep(t *testing.T
 		})
 	}
 }
+
+// TestDelete_StopsWhenItCannotRecordTheTargetGroupItFound: Delete records the
+// target group it found through the load balancer of a cache file an
+// earlier holodeck wrote before any request that changes a resource. When
+// the cache file cannot be written, it stops there and changes nothing.
+func TestDelete_StopsWhenItCannotRecordTheTargetGroupItFound(t *testing.T) {
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	cacheFile := createEnv(t, f, haClusterEnv("delete-unrecorded-tg"))
+	dropRecord(t, cacheFile, TargetGroupArn)
+	nlb := findClusterNLB(t, f, cacheFile)
+	before := liveResources(f)
+
+	p := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile)
+	injected := errors.New("injected: read-only file system")
+	p.writeCache = func(*v1alpha1.Environment, string) error { return injected }
+	mark := f.Store.CallCount()
+	err := p.Delete()
+	want := "error recording target group " + nlb.tgArn + " in the cache file: " + injected.Error() + "; no resources were deleted"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Delete error:\n got: %v\nwant: %s", err, want)
+	}
+	if !errors.Is(err, injected) {
+		t.Errorf("Delete error %v does not wrap %q", err, injected)
+	}
+	assertRequests(t, requestsSince(f, mark), nil)
+	assertLive(t, f, before, "after the refused delete")
+	env := readCache(t, cacheFile)
+	if got := propertyValue(&env.Status, TargetGroupArn); got != "" {
+		t.Errorf("the cache file records target group %q, want none", got)
+	}
+}
