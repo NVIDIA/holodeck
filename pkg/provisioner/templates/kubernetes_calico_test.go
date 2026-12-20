@@ -342,3 +342,139 @@ func TestCalicoTemplates_RenderManifestDigests(t *testing.T) {
 		})
 	}
 }
+
+// Cluster init installs Calico with kubeadm whatever the single-node
+// installer is, so it must check the manifests for every installer.
+func TestKubeadmInitConfig_CalicoDigestsForEveryInstaller(t *testing.T) {
+	operator := []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: tigera-operator\n")
+	resources := []byte("apiVersion: operator.tigera.io/v1\nkind: Installation\nmetadata:\n  name: default\n")
+	digest := func(b []byte) string {
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:])
+	}
+	srv, caEnv := newTLSFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/projectcalico/calico/v3.99.0/manifests/") {
+		case "tigera-operator.yaml":
+			_, _ = w.Write(operator)
+		case "custom-resources.yaml":
+			_, _ = w.Write(resources)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	download := extractShellFunc(t, CommonFunctions, "holodeck_download_verified")
+
+	for _, installer := range []string{"", "kubeadm", "kind", "microk8s"} {
+		t.Run("installer "+installer, func(t *testing.T) {
+			env := v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{
+				Kubernetes: v1alpha1.Kubernetes{
+					KubernetesInstaller:         installer,
+					CalicoVersion:               "v3.99.0",
+					CalicoOperatorSHA256:        digest(operator),
+					CalicoCustomResourcesSHA256: digest(resources),
+				},
+				ContainerRuntime: v1alpha1.ContainerRuntime{Name: "containerd"},
+				Cluster:          &v1alpha1.ClusterSpec{},
+			}}
+			initCfg := KubeadmInitConfig{Environment: &env, ControlPlaneEndpoint: "10.0.0.10"}
+			var buf bytes.Buffer
+			require.NoError(t, initCfg.Execute(&buf))
+
+			dir := t.TempDir()
+			calls := filepath.Join(dir, "calls")
+			res := runShell(t, dir, []string{caEnv, "CALLS=" + calls, "CALICO_SERVER=" + srv.URL, "TMPDIR=" + dir},
+				calicoHarness+download+calicoSection(t, buf.String()))
+			require.Equal(t, 0, res.Code, res.Output)
+			got, err := os.ReadFile(calls) //nolint:gosec // path is inside t.TempDir
+			require.NoError(t, err)
+			assert.Equal(t, "create file tigera-operator.yaml "+digest(operator)+"\n"+
+				"apply file custom-resources.yaml "+digest(resources)+"\n", string(got))
+		})
+		t.Run("installer "+installer+" built-in release", func(t *testing.T) {
+			env := v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{
+				Kubernetes:       v1alpha1.Kubernetes{KubernetesInstaller: installer},
+				ContainerRuntime: v1alpha1.ContainerRuntime{Name: "containerd"},
+				Cluster:          &v1alpha1.ClusterSpec{},
+			}}
+			initCfg := KubeadmInitConfig{Environment: &env, ControlPlaneEndpoint: "10.0.0.10"}
+			var buf bytes.Buffer
+			require.NoError(t, initCfg.Execute(&buf))
+			assert.Contains(t, buf.String(), "\nCALICO_OPERATOR_SHA256=\""+testCalicoOperatorSHA256+"\"\n")
+			assert.Contains(t, buf.String(), "\nCALICO_CUSTOM_RESOURCES_SHA256=\""+testCalicoCustomResourcesSHA256+"\"\n")
+		})
+		t.Run("installer "+installer+" custom release without digests", func(t *testing.T) {
+			env := v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{
+				Kubernetes:       v1alpha1.Kubernetes{KubernetesInstaller: installer, CalicoVersion: "v3.99.0"},
+				ContainerRuntime: v1alpha1.ContainerRuntime{Name: "containerd"},
+				Cluster:          &v1alpha1.ClusterSpec{},
+			}}
+			initCfg := KubeadmInitConfig{Environment: &env, ControlPlaneEndpoint: "10.0.0.10"}
+			var buf bytes.Buffer
+			assert.EqualError(t, initCfg.Execute(&buf), "failed to create kubernetes config: "+
+				"kubernetes CalicoVersion v3.99.0 requires CalicoOperatorSHA256 and CalicoCustomResourcesSHA256")
+		})
+	}
+}
+
+func TestValidateCalicoManifests(t *testing.T) {
+	const custom = "kubernetes CalicoVersion v3.99.0 requires CalicoOperatorSHA256 and CalicoCustomResourcesSHA256"
+	cluster := &v1alpha1.ClusterSpec{}
+	tests := []struct {
+		name    string
+		spec    v1alpha1.EnvironmentSpec
+		wantErr string
+	}{
+		{
+			name: "single node built-in release",
+			spec: v1alpha1.EnvironmentSpec{Kubernetes: v1alpha1.Kubernetes{Install: true}},
+		},
+		{
+			name:    "single node kubeadm custom release without digests",
+			spec:    v1alpha1.EnvironmentSpec{Kubernetes: v1alpha1.Kubernetes{Install: true, CalicoVersion: "v3.99.0"}},
+			wantErr: custom,
+		},
+		{
+			name: "single node kubeadm custom release with digests",
+			spec: v1alpha1.EnvironmentSpec{Kubernetes: v1alpha1.Kubernetes{
+				Install: true, CalicoVersion: "v3.99.0",
+				CalicoOperatorSHA256: testCalicoOperatorSHA256, CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
+			}},
+		},
+		{
+			name: "single node kind does not install Calico",
+			spec: v1alpha1.EnvironmentSpec{Kubernetes: v1alpha1.Kubernetes{
+				Install: true, KubernetesInstaller: "kind", CalicoVersion: "v3.99.0",
+			}},
+		},
+		{
+			name: "single node without Kubernetes",
+			spec: v1alpha1.EnvironmentSpec{Kubernetes: v1alpha1.Kubernetes{CalicoVersion: "v3.99.0"}},
+		},
+		{
+			name: "cluster with the kind installer custom release without digests",
+			spec: v1alpha1.EnvironmentSpec{
+				Kubernetes: v1alpha1.Kubernetes{KubernetesInstaller: "kind", CalicoVersion: "v3.99.0"},
+				Cluster:    cluster,
+			},
+			wantErr: custom,
+		},
+		{
+			name: "cluster with one digest only",
+			spec: v1alpha1.EnvironmentSpec{
+				Kubernetes: v1alpha1.Kubernetes{CalicoOperatorSHA256: testCalicoOperatorSHA256},
+				Cluster:    cluster,
+			},
+			wantErr: "kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateCalicoManifests(v1alpha1.Environment{Spec: tc.spec})
+			if tc.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tc.wantErr)
+		})
+	}
+}

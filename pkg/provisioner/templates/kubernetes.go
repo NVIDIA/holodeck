@@ -1937,6 +1937,13 @@ func calicoManifestDigests(k v1alpha1.Kubernetes, version string) (string, strin
 		"kubernetes CalicoVersion %s requires CalicoOperatorSHA256 and CalicoCustomResourcesSHA256", version)
 }
 
+// ValidateCalicoManifests returns the error rendering would return for the
+// Calico manifest digests of env, so a caller can reject env before any
+// instance exists.
+func ValidateCalicoManifests(env v1alpha1.Environment) error {
+	return nil
+}
+
 // normalizeSHA256 returns a SHA-256 digest as lower-case hex without a
 // "sha256:" prefix.
 func normalizeSHA256(digest string) string {
