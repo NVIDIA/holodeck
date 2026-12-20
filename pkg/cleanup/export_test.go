@@ -16,7 +16,39 @@
 
 package cleanup
 
-import "context"
+import (
+	"context"
+	"errors"
+
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
+)
+
+// ScopedClients are the clients the writes of a VPC cleanup go through.
+type ScopedClients struct {
+	EC2   internalaws.EC2Client
+	ELBv2 internalaws.ELBv2Client
+	ELB   internalaws.ELBClient
+	EKS   internalaws.EKSClient
+	IAM   internalaws.IAMClient
+}
+
+// VerifiedClients verifies vpcID as a VPC cleanup does before its first
+// write and returns the clients its writes then go through, for the tests
+// of each write's own check.
+func (c *Cleaner) VerifiedClients(ctx context.Context, vpcID string) (ScopedClients, error) {
+	s, _, err := c.checkVPC(ctx, vpcID)
+	if err != nil {
+		return ScopedClients{}, err
+	}
+	if s == nil {
+		return ScopedClients{}, errors.New("vpc " + vpcID + " is gone")
+	}
+	if err := c.inventory(ctx, s); err != nil {
+		return ScopedClients{}, err
+	}
+	g := c.scoped(s)
+	return ScopedClients{EC2: g.ec2, ELBv2: g.elbv2, ELB: g.elb, EKS: g.eks, IAM: g.iam}, nil
+}
 
 // TeardownEKSClustersInVPC finds the EKS clusters in vpcID and tears them
 // down, then the VPC, without the checks of a VPC cleanup, and reports

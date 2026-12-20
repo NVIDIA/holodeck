@@ -17,10 +17,13 @@
 package cleanup_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -301,6 +304,11 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			reason: "tag GitHubWorkflow is not set",
 		},
 		{
+			name:   "run over 4 MiB",
+			run:    func(r *ghRun) { r.Override = paddedRun(r, 4<<20+1) },
+			reason: "GET " + runPath + ": response over 4194304 bytes",
+		},
+		{
 			name:   "API URL over http",
 			api:    "http://ghes.example.com/api/v3",
 			reason: `GitHub API URL "http://ghes.example.com/api/v3" is not https://<host>[/<path>]`,
@@ -382,6 +390,7 @@ func TestCleanupVPCDeletesWithRunProof(t *testing.T) {
 		},
 		{name: "repository name in another case", run: func(r *ghRun) { r.Repo = "nvidia/Holodeck" }},
 		{name: "pinned account", opts: []cleanup.CleanerOption{cleanup.WithAccount(sweepAccount)}},
+		{name: "run of 4 MiB", run: func(r *ghRun) { r.Override = paddedRun(r, 4<<20) }},
 		{
 			// GITHUB_SHA, which CommitSHA holds, is the test merge commit of
 			// a pull_request run; head_sha is the head of the pull request.
@@ -764,6 +773,57 @@ func ownershipCases() []ownershipCase {
 			},
 		},
 		{
+			name: "iam role of another cluster",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				putClusterWithRole(t, f, e, owned, testRole{name: "ci-main-eks-cluster", path: "/holodeck/", cluster: "ci-other"})
+				return e.vpc, `iam role ci-main-eks-cluster: tag holodeck.nvidia.com/cluster is "ci-other", not "ci-main"`
+			},
+		},
+		{
+			name: "iam role of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				putClusterWithRole(t, f, e, owned, testRole{name: "ci-main-eks-cluster", path: "/holodeck/", cluster: mainEnvName})
+				arn := "arn:aws:iam::999999999999:role/holodeck/ci-main-eks-cluster"
+				f.Store.Roles["ci-main-eks-cluster"].Arn = aws.String(arn)
+				return e.vpc, `iam role ci-main-eks-cluster: ARN "` + arn + `" is not in account "123456789012"`
+			},
+		},
+		{
+			name: "node group of another run",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				putClusterWithRole(t, f, e, owned, testRole{name: "ci-main-eks-cluster", path: "/holodeck/", cluster: mainEnvName})
+				f.Store.Nodegroups[mainEnvName+"/ng"] = &ekstypes.Nodegroup{
+					ClusterName: aws.String(mainEnvName), NodegroupName: aws.String("ng"),
+					NodegroupArn: aws.String("arn:aws:eks:us-west-2:123456789012:nodegroup/ci-main/ng/abc"),
+					Status:       ekstypes.NodegroupStatusActive, Subnets: []string{e.subnet}, Tags: tagMap(foreignTags),
+				}
+				return e.vpc, `node group ci-main/ng: tag GitHubRunId is "5151", not "4242"`
+			},
+		},
+		{
+			name: "node group of another account",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				putClusterWithRole(t, f, e, owned, testRole{name: "ci-main-eks-cluster", path: "/holodeck/", cluster: mainEnvName})
+				f.Store.Nodegroups[mainEnvName+"/ng"] = &ekstypes.Nodegroup{
+					ClusterName: aws.String(mainEnvName), NodegroupName: aws.String("ng"),
+					NodegroupArn: aws.String("arn:aws:eks:us-west-2:999999999999:nodegroup/ci-main/ng/abc"),
+					Status:       ekstypes.NodegroupStatusActive, Subnets: []string{e.subnet}, Tags: tagMap(owned),
+				}
+				return e.vpc, `node group ci-main/ng: ARN is in account "999999999999", not "123456789012"`
+			},
+		},
+		{
+			name: "security group a cluster shares",
+			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
+				f.Store.SecurityGroups["sg-shared"] = &ec2types.SecurityGroup{
+					GroupId: aws.String("sg-shared"), GroupName: aws.String("k8s-shared"), VpcId: aws.String(e.vpc),
+					OwnerId: aws.String(sweepAccount),
+					Tags:    []ec2types.Tag{{Key: aws.String("kubernetes.io/cluster/" + mainEnvName), Value: aws.String("shared")}},
+				}
+				return e.vpc, `security group sg-shared: tag Project is "", not "holodeck"`
+			},
+		},
+		{
 			name: "eks cluster of another run",
 			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
 				putCluster(f, e, "ci-intruder", "arn:aws:eks:us-west-2:123456789012:cluster/ci-intruder", foreignTags)
@@ -777,6 +837,32 @@ func ownershipCases() []ownershipCase {
 				return e.vpc, `eks cluster ci-main: ARN is in account "999999999999", not "123456789012"`
 			},
 		},
+	}
+}
+
+// putClusterWithRole stores an ACTIVE EKS cluster named mainEnvName in e's
+// VPC, tagged tags, whose cluster role is role, created in the fake.
+func putClusterWithRole(t *testing.T, f *awsfake.Fake, e sweepEnv, tags []ec2types.Tag, role testRole) {
+	t.Helper()
+	putCluster(f, e, mainEnvName, "arn:aws:eks:us-west-2:123456789012:cluster/"+mainEnvName, tags)
+	f.Store.Clusters[mainEnvName].RoleArn = aws.String(seedRole(t, f, time.Now(), role))
+}
+
+// paddedRun returns an Override that serves run's run object as JSON
+// padded with spaces to size bytes, and leaves the other paths to the
+// defaults.
+func paddedRun(run *ghRun, size int) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != runPath {
+			return false
+		}
+		body, _ := json.Marshal(map[string]any{
+			"id": run.ID, "run_number": run.Number, "run_attempt": run.Attempt, "status": run.Status,
+			"path": run.Path, "head_sha": run.HeadSHA, "repository": map[string]any{"full_name": run.Repo},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(append(body, bytes.Repeat([]byte(" "), size-len(body))...))
+		return true
 	}
 }
 
@@ -830,36 +916,173 @@ func TestCleanupRefusesUnprovenOwnership(t *testing.T) {
 
 // TestCleanupStopsAtDeniedWriteAndResumes: a write AWS denies stops the
 // cleanup at that write, and a later cleanup, forced or not, deletes only
-// what is left of the environment and nothing of the other run's.
+// what is left of the environment and nothing of the other run's. EC2
+// denies with UnauthorizedOperation, Elastic Load Balancing with
+// AccessDenied.
+// Mutations: log a denied load balancer, internet gateway or VPC delete
+// instead of stopping -> its row writes past it -> RED; stop only on
+// UnauthorizedOperation -> the "load balancer" row writes past it -> RED.
 func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
+	ec2Denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
+	elbDenied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "User is not authorized to perform: elasticloadbalancing:DeleteLoadBalancer"}
+	tests := []struct {
+		name   string
+		method string
+		denied error
+		// lb adds a load balancer of the environment.
+		lb bool
+		// want is the error; stopped and resumed are the write lists of the
+		// denied cleanup and of the one after it. lb is "" without one.
+		want             func(e sweepEnv, lb string) string
+		stopped, resumed func(e sweepEnv, lb string) []string
+	}{
+		{
+			name:   "security group egress",
+			method: "RevokeSecurityGroupEgress",
+			denied: ec2Denied,
+			want: func(e sweepEnv, _ string) string {
+				return fmt.Sprintf("failed to delete security groups: revoke egress rules of security group %s: %v", e.sg, ec2Denied)
+			},
+			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e)[:3] },
+			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[2:] },
+		},
+		{
+			name:   "load balancer",
+			method: "DeleteLoadBalancer",
+			denied: elbDenied,
+			lb:     true,
+			want: func(_ sweepEnv, lb string) string {
+				return fmt.Sprintf("failed to delete load balancers: delete load balancer %s: %v", lb, elbDenied)
+			},
+			stopped: func(_ sweepEnv, lb string) []string { return []string{"DeleteLoadBalancer " + lb} },
+			resumed: func(e sweepEnv, lb string) []string {
+				return append([]string{"DeleteLoadBalancer " + lb}, fullDelete(e)...)
+			},
+		},
+		{
+			name:   "internet gateway detach",
+			method: "DetachInternetGateway",
+			denied: ec2Denied,
+			want: func(e sweepEnv, _ string) string {
+				return fmt.Sprintf("failed to delete internet gateways: detach internet gateway %s: %v", e.igw, ec2Denied)
+			},
+			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e)[:7] },
+			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[6:] },
+		},
+		{
+			name:   "vpc",
+			method: "DeleteVpc",
+			denied: ec2Denied,
+			want: func(e sweepEnv, _ string) string {
+				return fmt.Sprintf("failed to delete VPC: delete vpc %s: %v", e.vpc, ec2Denied)
+			},
+			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e) },
+			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[8:] },
+		},
+	}
 	entries := map[string]func(c *cleanup.Cleaner, ctx context.Context, vpc string) error{
 		"CleanupVPC":         (*cleanup.Cleaner).CleanupVPC,
 		"DeleteVPCResources": (*cleanup.Cleaner).DeleteVPCResources,
 	}
-	for entry, resume := range entries {
-		t.Run(entry, func(t *testing.T) {
+	for _, tc := range tests {
+		for entry, resume := range entries {
+			t.Run(tc.name+"/"+entry, func(t *testing.T) {
+				f := awsfake.New()
+				env, foreign := seedSweep(t, f, nil)
+				var lb string
+				if tc.lb {
+					lb = createLoadBalancer(t, f, env, "ci-main-nlb", sweepTags(mainEnvName, "1"))
+				}
+				c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()))
+				f.Store.FailNext(tc.method, tc.denied)
+				from := len(f.Store.CallLog())
+
+				err := c.CleanupVPC(t.Context(), env.vpc)
+
+				require.EqualError(t, err, tc.want(env, lb))
+				assert.Equal(t, tc.stopped(env, lb), writesSince(f, from))
+				assert.Contains(t, f.Store.Vpcs, env.vpc)
+
+				from = len(f.Store.CallLog())
+				require.NoError(t, resume(c, t.Context(), env.vpc))
+
+				assert.Equal(t, tc.resumed(env, lb), writesSince(f, from))
+				assert.NotContains(t, f.Store.Vpcs, env.vpc)
+				requireIntact(t, f, foreign)
+			})
+		}
+	}
+}
+
+// TestCleanupDeletesClusterMadeSecurityGroup: a security group that
+// Kubernetes or EKS made for the VPC's cluster carries only the cluster's
+// tag, not the run's, and is deleted with the VPC.
+// Mutation: check it against the run's tags like a holodeck-made group ->
+// the cleanup refuses -> RED.
+func TestCleanupDeletesClusterMadeSecurityGroup(t *testing.T) {
+	for _, key := range []string{"kubernetes.io/cluster/" + mainEnvName, "aws:eks:cluster-name", "elbv2.k8s.aws/cluster", "eks:cluster-name"} {
+		t.Run(key, func(t *testing.T) {
+			value := mainEnvName
+			if strings.HasPrefix(key, "kubernetes.io/cluster/") {
+				value = "owned"
+			}
 			f := awsfake.New()
 			env, foreign := seedSweep(t, f, nil)
+			f.Store.SecurityGroups["sg-k8s"] = &ec2types.SecurityGroup{
+				GroupId: aws.String("sg-k8s"), GroupName: aws.String("k8s-elb"), VpcId: aws.String(env.vpc),
+				OwnerId: aws.String(sweepAccount), Tags: []ec2types.Tag{{Key: aws.String(key), Value: aws.String(value)}},
+			}
 			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()))
-			denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
-			f.Store.FailNext("RevokeSecurityGroupEgress", denied)
 			from := len(f.Store.CallLog())
 
-			err := c.CleanupVPC(t.Context(), env.vpc)
+			require.NoError(t, c.DeleteVPCResources(t.Context(), env.vpc))
 
-			require.EqualError(t, err, fmt.Sprintf(
-				"failed to delete security groups: revoke egress rules of security group %s: %v", env.sg, denied))
-			assert.Equal(t, fullDelete(env)[:3], writesSince(f, from))
-			assert.Contains(t, f.Store.Vpcs, env.vpc)
-
-			from = len(f.Store.CallLog())
-			require.NoError(t, resume(c, t.Context(), env.vpc))
-
-			assert.Equal(t, fullDelete(env)[2:], writesSince(f, from))
+			writes := writesSince(f, from)
+			assert.Contains(t, writes, "DeleteSecurityGroup sg-k8s")
+			assert.NotContains(t, f.Store.SecurityGroups, "sg-k8s")
 			assert.NotContains(t, f.Store.Vpcs, env.vpc)
 			requireIntact(t, f, foreign)
 		})
 	}
+}
+
+// extraTagsELBv2 answers each DescribeTags with one more description, of
+// extra, a resource it was not asked about, tagged as the environment.
+type extraTagsELBv2 struct {
+	internalaws.ELBv2Client
+	extra string
+}
+
+func (c extraTagsELBv2) DescribeTags(ctx context.Context, in *elasticloadbalancingv2.DescribeTagsInput,
+	opts ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTagsOutput, error) {
+	out, err := c.ELBv2Client.DescribeTags(ctx, in, opts...)
+	if err != nil {
+		return nil, err
+	}
+	out.TagDescriptions = append(out.TagDescriptions, elbv2types.TagDescription{
+		ResourceArn: aws.String(c.extra), Tags: elbv2Tags(sweepTags(mainEnvName, "1")),
+	})
+	return out, nil
+}
+
+// TestCleanupRefusesTagsOfUnaskedResource: a DescribeTags answer that
+// describes a resource the cleanup did not ask about is an error, and
+// nothing is deleted, rather than tags read for the wrong resource.
+// Mutation: accept the extra description -> the VPC is deleted -> RED.
+func TestCleanupRefusesTagsOfUnaskedResource(t *testing.T) {
+	f := awsfake.New()
+	env, foreign := seedSweep(t, f, nil)
+	createLoadBalancer(t, f, env, "ci-main-nlb", sweepTags(mainEnvName, "1"))
+	extra := "arn:aws:elasticloadbalancing:us-west-2:123456789012:loadbalancer/net/ci-other-nlb/abc"
+	c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()), cleanup.WithELBv2Client(extraTagsELBv2{ELBv2Client: f.ELBv2, extra: extra}))
+	from := len(f.Store.CallLog())
+
+	err := c.DeleteVPCResources(t.Context(), env.vpc)
+
+	require.EqualError(t, err, "inventory of vpc "+env.vpc+": describe tags: unexpected resource "+extra)
+	assert.Equal(t, []string{}, writesSince(f, from))
+	requireIntact(t, f, env)
+	requireIntact(t, f, foreign)
 }
 
 // plantingEC2 runs plant after the first TerminateInstances call, which
