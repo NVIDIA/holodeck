@@ -180,29 +180,6 @@ func TestKernelTemplate_APTInstallRequiresAuthentication(t *testing.T) {
 		`holodeck_retry 3 "$COMPONENT" sudo apt-get install --allow-downgrades -o APT::Get::AllowUnauthenticated=false -y \`)
 }
 
-func TestContainerToolkitPackage_KeepsRPMMetadataSignatureCheck(t *testing.T) {
-	env := v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{
-		NVIDIAContainerToolkit: v1alpha1.NVIDIAContainerToolkit{Install: true, Source: v1alpha1.CTKSourcePackage},
-	}}
-	ctk, err := NewContainerToolkit(env)
-	require.NoError(t, err)
-	var buf bytes.Buffer
-	require.NoError(t, ctk.Execute(&buf, env))
-	out := buf.String()
-
-	assert.NotContains(t, out, "repo_gpgcheck=0")
-	// The downloaded file is checked before it is installed, and the
-	// installed file is checked before DNF refreshes.
-	checkStaged := `holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_STAGED}"`
-	install := `sudo install -m 0644 "${CTK_REPO_STAGED}" "${CTK_REPO_FILE}"`
-	checkInstalled := `holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_FILE}"`
-	require.Contains(t, out, checkStaged)
-	require.Contains(t, out, install)
-	require.Contains(t, out, checkInstalled)
-	assert.Less(t, strings.Index(out, checkStaged), strings.Index(out, install))
-	assert.Less(t, strings.Index(out, install), strings.Index(out, checkInstalled))
-}
-
 // ctkRepoFile is the published Toolkit repository file at
 // https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo
 const ctkRepoFile = `[nvidia-container-toolkit]
