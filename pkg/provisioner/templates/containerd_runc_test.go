@@ -35,17 +35,10 @@ import (
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 )
 
-// SHA-256 digests from the runc.sha256sum file of each release. Earlier
-// holodeck versions installed 1.2.3, 1.2.6 or 1.3.0 at /usr/local/sbin/runc.
+// SHA-256 digests of the pinned runc release, from its runc.sha256sum file.
 const (
 	runc161AMD64SHA256 = "6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"
 	runc161ARM64SHA256 = "ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"
-	runc123AMD64SHA256 = "e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d"
-	runc123ARM64SHA256 = "4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451"
-	runc126AMD64SHA256 = "0774f49d1b1eebb5849e644db5e4dc6f2b06cee05f13b3d17d5d6ba62d6f2ebc"
-	runc126ARM64SHA256 = "12c612e2ebe6ca198de676ce75ed557e79fe6109032209bb8e25166c967fe170"
-	runc130AMD64SHA256 = "028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2"
-	runc130ARM64SHA256 = "85c5e4e4f72e442c8c17bac07527cd4f961ee48e4f2b71797f7533c94f4a52b9"
 )
 
 func renderContainerdSource(t *testing.T, source v1alpha1.RuntimeSource) string {
@@ -74,21 +67,63 @@ func fixtureSHA256(b []byte) string {
 
 func TestContainerdSourceTemplates_PinRuncRelease(t *testing.T) {
 	const url = "https://github.com/opencontainers/runc/releases/download/v1.6.1/runc."
+	// Holodeck v0.2.8 to v0.2.14 installed the latest runc release when
+	// they ran, and later versions installed 1.2.3, so every stable release
+	// from 1.2.3 on may be at /usr/local/sbin/runc. The digests come from
+	// the runc.sha256sum file of each release.
+	earlier := []struct{ version, amd64, arm64 string }{
+		{"1.2.3", "e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d", "4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451"},
+		{"1.2.4", "e83565aa78ec8f52a4d2b4eb6c4ca262b74c5f6770c1f43670c3029c20175502", "285f6c4c3de1d78d9f536a0299ae931219527b2ebd9ad89df5a1072896b7e82a"},
+		{"1.2.5", "fbd851fce6a8e0d67a9d184ea544c2abf67c9fd29b80fcc1adf67dfe9eb036a1", "bfc6575f4c601740539553b639ad6f635c23f76695ed484171bd864df6a23f76"},
+		{"1.2.6", "0774f49d1b1eebb5849e644db5e4dc6f2b06cee05f13b3d17d5d6ba62d6f2ebc", "12c612e2ebe6ca198de676ce75ed557e79fe6109032209bb8e25166c967fe170"},
+		{"1.2.7", "7c6564ab7b562a275778e59dd6bd43404768e5462e31cbac6b15e36e14693ca8", "b540e52e2e2d285b7ac9336d788195eb832292e4aa311dbd936ff7e8514e6cb7"},
+		{"1.2.8", "09d2b25f31d3a819c97854c223ff9b36be7fdb0ce57fec709af499e1e19e8e89", "7c463d49d83f2da9f5ba6db395600c8da6c5445fd4597c2de8e8b0f82eb1bebb"},
+		{"1.2.9", "b21fda1d5a1510b19c3f6fb43ecb3a92887654a9d0c2b64e84b8b08f24ff0e30", "c155ae4716480be73a1c3bbedfa23df179800ba39ca83eb59f5b1b9b72a7ecbd"},
+		{"1.3.0", "028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2", "85c5e4e4f72e442c8c17bac07527cd4f961ee48e4f2b71797f7533c94f4a52b9"},
+		{"1.3.1", "53bfce31ca047e537e0767b21c9d529d4b5b3e1cb9c590ca81654f9a5615d80d", "e531c276312ec701be7edf2b998ac4220c858d02d274bef5546945964792d074"},
+		{"1.3.2", "e7a8e30bd6d248f494aae9163521ff4eb112a30602ac56ada0871e3531269c2d", "06fbccb4528ecd490f3f333d6dcf22c876bd72a024813a0c0a46312121f4c5fd"},
+		{"1.3.3", "8781ab9f71c12f314d21c8e85f13ca1a82d90cf475aa5131a7b543fcc5487543", "3c9a8e9e6dafd00db61f4611692447ebab4a56388bae4f82192aed67b66df712"},
+		{"1.3.4", "5966ca40b6187b30e33bfc299c5f1fe72e8c1aa01cf3fefdadf391668f47f103", "d6dcab36d1b6af1b72c7f0662e5fcf446a291271ba6006532b95c4144e19d428"},
+		{"1.3.5", "66fa8390be8fb3b23dfbb60c767368bb5b51f1acfa88692bbff1a82953d4d9e9", "bd843d75a788e612c9df286b1fa519a44fcbb7a7b8d01e2268431433cc7c718c"},
+		{"1.3.6", "3f3921dbbee7723e9868f97e88e51ffc910206e3ba55646e74d93d24ea76023c", "6be27a061ef89bb14c6cb495405bba80f46cea213b8f79378a6086b1bac6b747"},
+		{"1.3.7", "3c8d24628a006cf52d8791cf8c4586f3a0cb7e29bed8ae4264aca3cb1edb972d", "9edac6cba77b34d955bcdbf7001a1193f8964b255f0a7cf06ced3adf11f7cc00"},
+		{"1.4.0", "c5d4995c5aec204d7e1827d9d9a6b45042602736f7f415f484252e576dcdac28", "2adbeed4c751d6f2201c642ed06269ff4370fcc4165abd3f323e19c653716c31"},
+		{"1.4.1", "b6d50dad89a420cafcdc0eebf4bed132a45b161d5bc1ba4ddd8cc4422d24a983", "80d5757c46152c35151621cf394ee08cec881716169d0fdd40f9ce124d3c85f5"},
+		{"1.4.2", "ac8a90f9e225bb9322189937b230cdc5478d5753f0e31e1bda98a5cf06bd9539", "ea54032310588e115633aa2f4bba8bf9500257f657e1deca88df5778775138db"},
+		{"1.4.3", "f6ae8efc0fa40079e1475e97cbe9d1bd3f106a28d6af78a11d9f1bd565515e60", "633301e2e32f8a5ad54031aab4901eb00308bec677dd15faa2751e8f9dab5ca4"},
+		{"1.4.4", "378e4c545dee19f310bf470fae5b4d1362d740f3f10a5eb6f788ca392c4592de", "c8a884f3d884664feef2ad227d980f28963798b61c9351a1882b7a675393403f"},
+		{"1.4.5", "22e59962a5735051866690cbc71ccfd529dbbd35d912078b4f3bc313435f1b41", "f5ff61e55b266cfeff005d3a12878a420a167151cc2303fa29ae1d52e0b3991e"},
+		{"1.5.0", "0363e69bebd3a027d1239364ab9b4f4873f6bc4e7a7878e94b4ea59f08551297", "1f6d8c553add066a6aaf838d3172d4c5ed3c6b065b6f7eed2f4a4aa4af261e59"},
+		{"1.5.1", "177df879d50c913eb205e898d5c1c05a18f574053c0ce5524c471208eaf06f6f", "ca70e7dbd6616ca782a59b5d3ac86909123fdaa9fa3f89dcf29051c70eee7ce9"},
+		{"1.5.2", "599f6f94ff8c5057241eff0d54c3c74f95c34935b6457b33fe545defc61e9488", "d10ecae898361832a059be2089bab92d158aec54661b18ed7346ed79628b46b0"},
+		{"1.5.3", "50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e", "07b52aee923cc432c38fe4fb6809a08fc6471994efed650af3635350588a20be"},
+		{"1.5.4", "cb3340bc6f990d86cb1bd0167f2e74fdf0c035238adac367960f623838f95a1c", "bfe0d025eef4c1da81e025e8cca5cc542063ae166d0c870fa63ebee640ca8124"},
+		{"1.6.0", "84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4", "604f08e0fabd63a58853210cee48f1edd16aa79bbef15a1a7d8f07f9f4fe2f72"},
+	}
+	var earlierAMD64, earlierARM64 []string
+	for _, r := range earlier {
+		earlierAMD64 = append(earlierAMD64, r.amd64)
+		earlierARM64 = append(earlierARM64, r.arm64)
+	}
 	arches := []struct {
-		machine    string
-		wantCode   int
-		wantCall   string
-		wantOutput string
+		machine      string
+		wantCode     int
+		wantURL      string
+		wantSHA256   string
+		wantPrevious []string
+		wantOutput   string
 	}{
 		{
-			machine: "x86_64",
-			wantCall: url + "amd64|" + runc161AMD64SHA256 + "|" +
-				runc123AMD64SHA256 + " " + runc126AMD64SHA256 + " " + runc130AMD64SHA256 + "|/usr/local/sbin/runc",
+			machine:      "x86_64",
+			wantURL:      url + "amd64",
+			wantSHA256:   runc161AMD64SHA256,
+			wantPrevious: earlierAMD64,
 		},
 		{
-			machine: "aarch64",
-			wantCall: url + "arm64|" + runc161ARM64SHA256 + "|" +
-				runc123ARM64SHA256 + " " + runc126ARM64SHA256 + " " + runc130ARM64SHA256 + "|/usr/local/sbin/runc",
+			machine:      "aarch64",
+			wantURL:      url + "arm64",
+			wantSHA256:   runc161ARM64SHA256,
+			wantPrevious: earlierARM64,
 		},
 		{
 			machine:    "riscv64",
@@ -117,7 +152,7 @@ holodeck_install_pinned_runc
 `)
 				require.Equal(t, a.wantCode, res.Code, res.Output)
 				assert.Equal(t, a.wantOutput, res.Output)
-				if a.wantCall == "" {
+				if a.wantURL == "" {
 					_, err := os.Stat(calls)
 					assert.True(t, os.IsNotExist(err), "holodeck_install_runc must not run")
 					return
@@ -126,7 +161,12 @@ holodeck_install_pinned_runc
 				require.NoError(t, err)
 				lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
 				require.Len(t, lines, 2, "the call and its existing work directory")
-				assert.Equal(t, a.wantCall, lines[0])
+				call := strings.Split(lines[0], "|")
+				require.Len(t, call, 4, lines[0])
+				assert.Equal(t, a.wantURL, call[0])
+				assert.Equal(t, a.wantSHA256, call[1])
+				assert.ElementsMatch(t, a.wantPrevious, strings.Fields(call[2]), "earlier release digests")
+				assert.Equal(t, "/usr/local/sbin/runc", call[3])
 				assert.True(t, strings.HasPrefix(lines[1], dir+"/"), "work directory %s is under TMPDIR", lines[1])
 				_, err = os.Stat(lines[1]) //nolint:gosec // G703: the path is checked to be under t.TempDir above
 				assert.True(t, os.IsNotExist(err), "work directory must be removed: %v", err)
@@ -218,6 +258,84 @@ printf 'build\n' >> "$CALLS"
 				require.NoError(t, err)
 				assert.Equal(t, tc.wantCalls, string(got))
 			})
+		}
+	}
+}
+
+// holodeck_install_pinned_runc runs holodeck_install_runc in a subshell. A
+// failure there, a tampered download or any failed command, must stop the
+// script before containerd is installed or reported as installed.
+func TestContainerdSourceTemplates_RuncFailureStopsInstall(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not available")
+	}
+	sources := []struct {
+		source  v1alpha1.RuntimeSource
+		comment string
+	}{
+		{v1alpha1.RuntimeSourceGit, "# Check if already installed with this commit"},
+		{v1alpha1.RuntimeSourceLatest, "# Check if already at latest"},
+	}
+	failures := []struct {
+		name       string
+		install    string
+		wantCode   int
+		wantOutput string
+	}{
+		{
+			name:       "tampered download",
+			install:    `holodeck_error 5 "$COMPONENT" "runc download has the wrong sha256"`,
+			wantCode:   5,
+			wantOutput: "[ERROR] [containerd] runc download has the wrong sha256\n",
+		},
+		{
+			name:     "failed command",
+			install:  "false",
+			wantCode: 1,
+		},
+	}
+	for _, src := range sources {
+		out := renderContainerdSource(t, src.source)
+		const build = "\nholodeck_install_pinned_runc\nsudo make install\n"
+		require.Contains(t, out, build, src.source)
+		fn := extractShellFunc(t, out, "holodeck_install_pinned_runc")
+
+		for _, path := range []string{"build", "existing build"} {
+			for _, f := range failures {
+				t.Run(string(src.source)+"/"+path+"/"+f.name, func(t *testing.T) {
+					dir := t.TempDir()
+					bin := filepath.Join(dir, "bin")
+					require.NoError(t, os.Mkdir(bin, 0o750))
+					require.NoError(t, os.WriteFile(filepath.Join(bin, "containerd"), []byte("#!/bin/sh\n"), 0o755)) //nolint:gosec // G306: an executable fixture
+					provenance := filepath.Join(dir, "PROVENANCE.json")
+					require.NoError(t, os.WriteFile(provenance, []byte(`{"commit":"1c4457e0"}`), 0o600))
+					tmp := filepath.Join(dir, "tmp")
+					require.NoError(t, os.Mkdir(tmp, 0o750))
+					calls := filepath.Join(dir, "calls")
+
+					body := build
+					if path == "existing build" {
+						body = earlyExitBlock(t, out, src.comment, provenance) + "sudo make install\n"
+					}
+					script := fn + `
+uname() { [[ "$1" == -m ]] && echo x86_64; }
+holodeck_verify_containerd() { return 0; }
+holodeck_install_runc() { ` + f.install + `; }
+make() { printf 'make %s\n' "$*" >> "$CALLS"; }
+COMPONENT=containerd
+GIT_COMMIT=1c4457e0
+SHORT_COMMIT=1c4457e0
+` + body
+					res := runShell(t, dir, []string{"CALLS=" + calls, "TMPDIR=" + tmp, "PATH=" + bin + ":" + os.Getenv("PATH")}, script)
+					assert.Equal(t, f.wantCode, res.Code, res.Output)
+					assert.Equal(t, f.wantOutput, res.Output)
+					_, err := os.Stat(calls)
+					assert.True(t, os.IsNotExist(err), "make install must not run: %v", err)
+					left, err := os.ReadDir(tmp)
+					require.NoError(t, err)
+					assert.Empty(t, left, "the runc work directory must be removed")
+				})
+			}
 		}
 	}
 }
@@ -365,11 +483,12 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			wantRequests: 1,
 		},
 		{
-			name:         "unknown existing binary stops the install unchanged",
-			served:       release,
-			existing:     writeDest(foreign, 0o755),
-			wantCode:     5,
-			wantOutput:   "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes\n",
+			name:     "unknown existing binary stops the install unchanged",
+			served:   release,
+			existing: writeDest(foreign, 0o755),
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes\n" +
+				"[HINT] [containerd] Holodeck replaces only the runc release binaries that earlier holodeck versions installed; move DEST aside, then rerun\n",
 			wantDest:     foreign,
 			wantMode:     0o755,
 			wantRequests: 0,
@@ -402,7 +521,9 @@ func TestHolodeckInstallRunc(t *testing.T) {
 				tc.existing(t, dest)
 			}
 
+			// holodeck_error prints its remediation as a HINT line here.
 			res := runShell(t, work, []string{fx.caEnv}, fn+
+				`holodeck_error() { holodeck_log "ERROR" "$2" "$3"; if [[ -n "${4:-}" ]]; then holodeck_log "HINT" "$2" "$4"; fi; exit "$1"; }`+"\n"+
 				"COMPONENT=containerd\n"+
 				"holodeck_install_runc '"+url+"' '"+want+"' '"+prev+"' '"+dest+"' '"+work+"'\n")
 
