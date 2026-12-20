@@ -495,3 +495,97 @@ func TestCopyDirFromRemoteHostileListing(t *testing.T) {
 		}
 	}
 }
+
+// TestCopyDirFromRemoteFollowsRemoteLinks pins that the remote host resolves
+// remote symlinks, as scp -r does: a link to a file outside the remote root
+// downloads that file's content, and the copy still lands inside the local root.
+func TestCopyDirFromRemoteFollowsRemoteLinks(t *testing.T) {
+	t.Parallel()
+	remote := t.TempDir()
+	writeFile(t, filepath.Join(remote, "remote-outside", "secret.txt"), "remote-secret")
+	writeFile(t, filepath.Join(remote, "src", "a.txt"), "alpha")
+	symlink(t, filepath.Join("..", "remote-outside", "secret.txt"), filepath.Join(remote, "src", "leak.txt"))
+	local := t.TempDir()
+	writeFile(t, filepath.Join(local, "witness.txt"), outsideMarker)
+	dst := filepath.Join(local, "dst")
+	before := treeDigest(t, local, dst)
+
+	require.NoError(t, recursiveCommand().copyFromRemote(fsPeer(t, remote), "src", dst))
+
+	assert.Equal(t, map[string]string{"a.txt": "alpha", "leak.txt": "remote-secret"}, treeContents(t, dst))
+	assert.Equal(t, before, treeDigest(t, local, dst), "files outside the local root changed")
+}
+
+// TestCopyDirFromRemoteRootSpellings checks that every spelling of the remote
+// root puts the directory's contents directly in the destination, whether or
+// not the destination already exists.
+func TestCopyDirFromRemoteRootSpellings(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{"a.txt": "alpha", "sub": "dir", "sub/b.txt": "bravo"}
+	spellings := []struct {
+		name string
+		root func(remote string) string
+	}{
+		{name: "up", root: func(string) string { return "up" }},
+		{name: "up/", root: func(string) string { return "up/" }},
+		{name: "./up/", root: func(string) string { return "./up/" }},
+		{name: "/abs/up", root: func(remote string) string { return filepath.ToSlash(filepath.Join(remote, "up")) }},
+	}
+	for _, sp := range spellings {
+		for _, exists := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s destination exists %t", sp.name, exists), func(t *testing.T) {
+				t.Parallel()
+				base := t.TempDir()
+				remote := filepath.Join(base, "remote")
+				writeFile(t, filepath.Join(remote, "up", "a.txt"), "alpha")
+				writeFile(t, filepath.Join(remote, "up", "sub", "b.txt"), "bravo")
+				dst := filepath.Join(base, "dst")
+				if exists {
+					require.NoError(t, os.MkdirAll(dst, 0o750))
+				}
+
+				require.NoError(t, recursiveCommand().copyFromRemote(fsPeer(t, remote), sp.root(remote), dst))
+
+				assert.Equal(t, want, treeContents(t, dst))
+			})
+		}
+	}
+}
+
+// TestRecursiveCopyRefusesAbsoluteLinks checks that an absolute symlink stops
+// a recursive copy with an error that says so, even when it points inside the
+// root, in both directions.
+func TestRecursiveCopyRefusesAbsoluteLinks(t *testing.T) {
+	t.Parallel()
+	t.Run("upload of a source link", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		src := filepath.Join(base, "src")
+		writeFile(t, filepath.Join(src, "a.txt"), "alpha")
+		symlink(t, filepath.Join(src, "a.txt"), filepath.Join(src, "abs.txt"))
+		remote := filepath.Join(base, "remote")
+		require.NoError(t, os.MkdirAll(remote, 0o750))
+
+		err := recursiveCommand().copyToRemote(fsPeer(t, remote), src, filepath.Join(remote, "dst"))
+
+		assert.EqualError(t, err, "failed to open local file "+filepath.Join(src, "abs.txt")+
+			": symbolic link to absolute path "+filepath.Join(src, "a.txt")+
+			" refused: recursive copies follow only relative links inside "+src)
+	})
+	t.Run("download over a destination link", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		remote := filepath.Join(base, "remote")
+		writeFile(t, filepath.Join(remote, "src", "file.txt"), remotePayload)
+		dst := filepath.Join(base, "dst")
+		writeFile(t, filepath.Join(dst, "kept.txt"), "kept")
+		symlink(t, filepath.Join(dst, "kept.txt"), filepath.Join(dst, "file.txt"))
+
+		err := recursiveCommand().copyFromRemote(fsPeer(t, remote), "src", dst)
+
+		assert.EqualError(t, err, "failed to create local file "+filepath.Join(dst, "file.txt")+
+			": symbolic link to absolute path "+filepath.Join(dst, "kept.txt")+
+			" refused: recursive copies follow only relative links inside "+dst)
+		assert.Equal(t, map[string]string{"file.txt": "link:" + filepath.Join(dst, "kept.txt"), "kept.txt": "kept"}, treeContents(t, dst))
+	})
+}
