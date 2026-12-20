@@ -19,6 +19,7 @@ package templates
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 	"text/template"
 
@@ -557,6 +558,9 @@ holodeck_git_checkout_commit() {
 }
 `
 
+// containerdFullCommitPattern matches a full git commit SHA.
+var containerdFullCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 var (
 	containerdV1Tmpl     = template.Must(template.New("containerd-v1").Parse(containerdV1Template))
 	containerdGitTmpl    = template.Must(template.New("containerd-git").Parse(containerdGitTemplate))
@@ -655,6 +659,12 @@ func (t *Containerd) Execute(tpl *bytes.Buffer, env v1alpha1.Environment) error 
 	case "package", "":
 		tmpl = containerdV1Tmpl
 	case "git":
+		// The SHA is rendered into the script. An empty one is refused by
+		// the script before any fetch; refuse any other malformed value
+		// here, before it reaches the script.
+		if t.GitCommitSHA != "" && !containerdFullCommitPattern.MatchString(t.GitCommitSHA) {
+			return fmt.Errorf("containerd: resolved commit %q is not a 40-digit lowercase hex SHA", t.GitCommitSHA)
+		}
 		tmpl = containerdGitTmpl
 	case "latest":
 		tmpl = containerdLatestTmpl
