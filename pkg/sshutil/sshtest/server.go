@@ -39,13 +39,14 @@ import (
 
 // Server is a running in-process SSH server. Construct via NewServer.
 type Server struct {
-	ln         net.Listener
-	hostKey    ssh.PublicKey
-	execOutput string
-	forwarding bool
-	sftp       bool
-	keepalives atomic.Int32
-	forwards   atomic.Int32
+	ln          net.Listener
+	hostKey     ssh.PublicKey
+	execOutput  string
+	forwarding  bool
+	sftp        bool
+	keepalives  atomic.Int32
+	forwards    atomic.Int32
+	connections atomic.Int32
 }
 
 // Option configures a Server.
@@ -138,12 +139,17 @@ func (s *Server) Keepalives() int { return int(s.keepalives.Load()) }
 // Forwards returns the count of direct-tcpip channels opened (bastion hops).
 func (s *Server) Forwards() int { return int(s.forwards.Load()) }
 
+// Connections returns the count of TCP connections accepted, including those
+// whose handshake then failed.
+func (s *Server) Connections() int { return int(s.connections.Load()) }
+
 func (s *Server) serve(cfg *ssh.ServerConfig) {
 	for {
 		nConn, err := s.ln.Accept()
 		if err != nil {
 			return
 		}
+		s.connections.Add(1)
 		go s.handleConn(nConn, cfg)
 	}
 }

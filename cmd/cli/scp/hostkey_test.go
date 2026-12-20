@@ -45,6 +45,9 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 		pinTarget  bool // record the target's real host key before the copy
 		pinBastion bool // record the bastion's real host key before the copy
 		wantErr    func(target, bastion string) string
+		// bastionDials is the number of connections the bastion accepts: one
+		// per attempt of the CLI's 3 while the bastion hop is rejected, else 1.
+		bastionDials int
 	}{
 		{
 			name:   "direct strict rejects an unknown host key",
@@ -67,20 +70,22 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			wantErr: func(string, string) string { return `invalid knownHostsPolicy "Strict"` },
 		},
 		{
-			name:       "bastion strict rejects an unknown bastion host key",
-			viaBastion: true,
-			policy:     "strict",
-			pinTarget:  true,
+			name:         "bastion strict rejects an unknown bastion host key",
+			viaBastion:   true,
+			policy:       "strict",
+			pinTarget:    true,
+			bastionDials: 3,
 			wantErr: func(_, bastion string) string {
 				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", bastion)
 			},
 		},
 		{
-			name:       "bastion strict accepts the recorded host keys",
-			viaBastion: true,
-			policy:     "strict",
-			pinTarget:  true,
-			pinBastion: true,
+			name:         "bastion strict accepts the recorded host keys",
+			viaBastion:   true,
+			policy:       "strict",
+			pinTarget:    true,
+			pinBastion:   true,
+			bastionDials: 1,
 		},
 	}
 	for _, tc := range cases {
@@ -88,7 +93,9 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
-			knownHostsPath := filepath.Join(home, ".cache", "holodeck", "known_hosts")
+			userCache, err := os.UserCacheDir()
+			require.NoError(t, err)
+			knownHostsPath := filepath.Join(userCache, "holodeck", "known_hosts")
 
 			keyPath, pub := sshtest.GenerateKey(t)
 			target := sshtest.NewServer(t, pub, sshtest.WithSFTP())
@@ -132,6 +139,9 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			m := command{log: logger.NewLogger(), cachePath: cacheDir}
 			err = m.run(src, hostKeyInstanceID+":"+dst)
 
+			if bastion != nil {
+				assert.Equal(t, tc.bastionDials, bastion.Connections(), "connections the bastion accepted")
+			}
 			if tc.wantErr != nil {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr(target.Addr(), bastionAddr))
