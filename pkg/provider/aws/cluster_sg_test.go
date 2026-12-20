@@ -28,6 +28,8 @@ import (
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
 )
 
+// newTestProvider returns a provider over client, with an STS fake of its
+// own for the account CreateCluster records.
 func newTestProvider(client internalaws.EC2Client) *Provider {
 	env := v1alpha1.Environment{}
 	env.Name = "test-cluster"
@@ -36,6 +38,7 @@ func newTestProvider(client internalaws.EC2Client) *Provider {
 	env.Spec.KeyName = "test-key"
 	return &Provider{
 		ec2:         client,
+		sts:         awsfake.New().STS,
 		Environment: &env,
 		log:         mockLogger(),
 		sleep:       noopSleep,

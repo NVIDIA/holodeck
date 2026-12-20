@@ -59,6 +59,7 @@ func newDeleteTestProvider(t *testing.T, f *awsfake.Fake, env v1alpha1.Environme
 		WithEC2Client(f.EC2),
 		WithSSMClient(f.SSM),
 		WithELBv2Client(f.ELBv2),
+		WithSTSClient(f.STS),
 		WithSleep(func(time.Duration) {
 			if sleeps.Add(1) > maxTestSleeps {
 				t.Fatalf("provider for %s slept more than %d times: it is polling for a change that does not come", env.Name, maxTestSleeps)

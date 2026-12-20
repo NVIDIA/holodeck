@@ -100,6 +100,7 @@ type Provider struct {
 	ec2         internalaws.EC2Client
 	ssm         internalaws.SSMClient
 	elbv2       internalaws.ELBv2Client
+	sts         internalaws.STSClient
 	amiResolver *ami.Resolver
 	cacheFile   string
 	sleep       func(time.Duration)
@@ -146,6 +147,14 @@ func WithSSMClient(client internalaws.SSMClient) Option {
 func WithELBv2Client(client internalaws.ELBv2Client) Option {
 	return func(p *Provider) {
 		p.elbv2 = client
+	}
+}
+
+// WithSTSClient sets a custom STS client for the Provider.
+// This is primarily used for testing to inject mock clients.
+func WithSTSClient(client internalaws.STSClient) Option {
+	return func(p *Provider) {
+		p.sts = client
 	}
 }
 

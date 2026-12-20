@@ -62,6 +62,7 @@ func newMockProvider(cfgFile string) (provider.Provider, *awsfake.Fake, *v1alpha
 		aws.WithEC2Client(fake.EC2),
 		aws.WithSSMClient(fake.SSM),
 		aws.WithELBv2Client(fake.ELBv2),
+		aws.WithSTSClient(fake.STS),
 		aws.WithSleep(func(time.Duration) {}))
 	Expect(err).NotTo(HaveOccurred(), "failed to build mock provider")
 
