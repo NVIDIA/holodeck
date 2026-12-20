@@ -635,7 +635,8 @@ func TestCreateCluster_RecordsEachInstanceBeforeItsWait(t *testing.T) {
 // error, a dependency or a failed ownership check stops the rollback, the
 // create returns both errors, the cache file keeps every resource that may
 // remain and a Degraded condition with the error, and a delete from that
-// cache file removes the rest.
+// cache file removes the rest. A failed load balancer step does not stop the
+// rollback: it goes on to the instances and the network.
 func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
 	everything := with(haGroups, "listener", "targets", "target-group", "load-balancer", "instances")
 	tests := []struct {
@@ -655,18 +656,23 @@ func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
 		retry  []string
 	}{
 		{
+			// The rollback goes on past the load balancer; its subnet stays
+			// while the load balancer uses it.
 			name:  "load balancer delete denied",
 			fault: "CreateTargetGroup", deny: "DeleteLoadBalancer", denials: 1,
 			denyErr: "AccessDenied: elasticloadbalancing:DeleteLoadBalancer is not allowed",
-			failed:  []string{"load-balancer"},
-			retry:   with(haGroups, "load-balancer"),
+			failed:  []string{"load-balancer", "cp-rules", "worker-rules", "worker-sg", "cp-sg", "public-subnet"},
+			extra: func(w *createWatch) []string {
+				return slices.Repeat([]string{"DeleteSubnet " + w.id("public-subnet")}, maxRetries-1)
+			},
+			retry: with(haNetwork, "load-balancer"),
 		},
 		{
 			name:  "delete of a target group no listener attached is denied",
 			fault: "CreateListener", deny: "DeleteTargetGroup", denials: 1,
 			denyErr: "AccessDenied: elasticloadbalancing:DeleteTargetGroup is not allowed",
-			failed:  []string{"target-group"},
-			retry:   with(haGroups, "target-group", "load-balancer"),
+			failed:  with(haGroups, "target-group", "load-balancer"),
+			retry:   []string{"target-group"},
 		},
 		{
 			name:  "a dependency keeps the VPC",
@@ -936,6 +942,109 @@ func TestCreateCluster_SaysWhenTheRollbackCannotWriteTheCacheFile(t *testing.T) 
 			}
 			assertRequests(t, requestsSince(f, mark), tt.requests(t, w))
 			assertLive(t, f, append(controls, tt.left(w)...), "after the rollback")
+		})
+	}
+}
+
+// TestDelete_ContinuesPastAFailedLoadBalancerStep: when a listener or target
+// group step fails, holodeck delete still deletes the load balancer, the
+// instances, the security groups and the network, then fails naming what
+// is left. The cache file keeps the target group and does not say
+// Terminated, so a second delete removes the target group.
+func TestDelete_ContinuesPastAFailedLoadBalancerStep(t *testing.T) {
+	const own = "delete-lb-step"
+	inUse := func(nlb clusterNLB) string {
+		return fmt.Sprintf("error deleting target group %[1]s: ResourceInUse: Target group '%[1]s' is currently in use by a listener or a rule", nlb.tgArn)
+	}
+	tests := []struct {
+		name string
+		// method fails once with failure.
+		method, failure string
+		// skipped is the request the failure keeps the delete from making.
+		skipped func(nlb clusterNLB) string
+		// want returns the error of the load balancer step.
+		want func(nlb clusterNLB) string
+	}{
+		{
+			name:   "target group delete denied",
+			method: "DeleteTargetGroup", failure: "AccessDenied: elasticloadbalancing:DeleteTargetGroup is not allowed",
+			want: func(nlb clusterNLB) string {
+				return "error deleting target group " + nlb.tgArn + ": AccessDenied: elasticloadbalancing:DeleteTargetGroup is not allowed"
+			},
+		},
+		{
+			name:   "listener describe throttled",
+			method: "DescribeListeners", failure: "Throttling: Rate exceeded",
+			skipped: func(nlb clusterNLB) string { return "DeleteListener " + nlb.listenerArn },
+			want: func(nlb clusterNLB) string {
+				return "error describing the listeners of load balancer " + nlb.lbArn + ": Throttling: Rate exceeded\n" + inUse(nlb)
+			},
+		},
+		{
+			name:   "listener delete denied",
+			method: "DeleteListener", failure: "AccessDenied: elasticloadbalancing:DeleteListener is not allowed",
+			want: func(nlb clusterNLB) string {
+				return "error deleting listener " + nlb.listenerArn + ": AccessDenied: elasticloadbalancing:DeleteListener is not allowed\n" + inUse(nlb)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			createEnv(t, f, haClusterEnv("delete-lb-step-other"))
+			foreign := liveResources(f)
+			cacheFile := createEnv(t, f, haClusterEnv(own))
+			props := cacheProps(t, cacheFile)
+			nlb := findClusterNLB(t, f, cacheFile)
+			nodes := clusterInstanceIDs(t, cacheFile)
+			f.Store.FailNext(tt.method, errors.New(tt.failure))
+
+			mark := f.Store.CallCount()
+			err := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile).Delete()
+			want := "error destroying AWS resources: failed to delete load balancer resources: " + tt.want(nlb)
+			if err == nil || err.Error() != want {
+				t.Fatalf("Delete error:\n got: %v\nwant: %s", err, want)
+			}
+			requests := []string{
+				"DeleteListener " + nlb.listenerArn,
+				"DeregisterTargets " + nlb.tgArn + " " + strings.Join(nlb.targets, ","),
+				"DeleteTargetGroup " + nlb.tgArn,
+				"DeleteLoadBalancer " + nlb.lbArn,
+				"TerminateInstances " + strings.Join(nodes, ","),
+				"RevokeSecurityGroupIngress " + props[CPSecurityGroupID],
+				"RevokeSecurityGroupIngress " + props[WorkerSecurityGroupID],
+				"DeleteSecurityGroup " + props[WorkerSecurityGroupID],
+				"DeleteSecurityGroup " + props[CPSecurityGroupID],
+				"DeleteSubnet " + props[PublicSubnetID],
+				"DeleteRouteTable " + props[PublicRouteTable],
+				"DeleteSubnet " + props[SubnetID],
+				"DetachInternetGateway " + props[InternetGwID] + " " + props[VpcID],
+				"DeleteInternetGateway " + props[InternetGwID],
+				"DeleteVpc " + props[VpcID],
+			}
+			if tt.skipped != nil {
+				requests = slices.DeleteFunc(requests, func(r string) bool { return r == tt.skipped(nlb) })
+			}
+			assertRequests(t, requestsSince(f, mark), requests)
+			assertLive(t, f, append(slices.Clone(foreign), "target-group "+nlb.tgArn), "after the failed delete")
+			env := readCache(t, cacheFile)
+			if got := propertyValue(&env.Status, "target-group-arn"); got != nlb.tgArn {
+				t.Errorf("after the failed delete, the cache file records target group %q, want %q", got, nlb.tgArn)
+			}
+			if meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+				t.Errorf("after the failed delete, the cache file says Terminated: %+v", env.Status.Conditions)
+			}
+
+			retryMark := f.Store.CallCount()
+			if err := newDeleteTestProvider(t, f, env, cacheFile).Delete(); err != nil {
+				t.Fatalf("second Delete: %v", err)
+			}
+			assertRequests(t, requestsSince(f, retryMark), []string{"DeleteTargetGroup " + nlb.tgArn})
+			assertLive(t, f, foreign, "after the second delete")
+			if env := readCache(t, cacheFile); !meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+				t.Errorf("after the second delete, conditions = %+v, want Terminated", env.Status.Conditions)
+			}
 		})
 	}
 }
