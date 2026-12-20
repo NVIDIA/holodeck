@@ -18,6 +18,7 @@ package utils
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -26,30 +27,46 @@ import (
 	"syscall"
 )
 
-// WriteKubeconfigFile writes data to path as a new regular file, mode 0600,
+// WriteKubeconfigFile writes data to path as a regular file, mode 0600,
 // owned by the calling user, and replaces whatever path named before.
 //
-// The directory that holds path is opened once, and the write fails when
-// that directory is a symbolic link; everything after happens in the
-// directory that was opened, whatever is renamed or linked at its path
-// meanwhile. The file is created there under a new random name,
-// exclusively, written, synced and renamed to the last element of path. A
-// symbolic link at path is replaced, not followed, so the file it pointed
-// to is left alone. A file at path is replaced as well, so its mode does
-// not carry over and another hard link to it keeps the old content. A
-// reader of path sees the old file or the whole new one.
+// Symbolic links in the directory part of path are resolved once, and the
+// directory they lead to is opened and checked to be the one resolved;
+// everything after happens in that directory, whatever is renamed or
+// linked at its path meanwhile. The file is created there under a new
+// random name, .kubeconfig.<random>, exclusively, written, synced and
+// renamed to the last element of path. A symbolic link at path is
+// replaced, not followed, so the file it pointed to is left alone. A file
+// at path is replaced as well, so its mode does not carry over and another
+// hard link to it keeps the old content. A reader of path sees the old
+// file or the whole new one.
+//
+// A path that names a directory, a FIFO, a device or a socket, or a
+// symbolic link to one, is refused. When the rename cannot replace path
+// because it is a mount point, as a file bind-mounted into a container is,
+// or another file system, the file is written in place instead, provided
+// it is a regular file with one link.
 func WriteKubeconfigFile(path string, data []byte) error {
 	d, err := openKubeconfigDir(path)
 	if err != nil {
 		return err
 	}
 	defer d.close()
-	return d.replace(data, nil)
+	return d.replace(data)
 }
 
-// fileOwner is the owner and group a kubeconfig is given.
-type fileOwner struct {
-	uid, gid int
+// kubeconfigHooks lets a test act between the steps of a write. The zero
+// value does nothing.
+type kubeconfigHooks struct {
+	// beforeOpenDir runs after the directory is resolved and checked,
+	// before it is opened.
+	beforeOpenDir func()
+	// beforeOpenFile runs after the kubeconfig is checked, before it is
+	// opened to be read or written in place.
+	beforeOpenFile func()
+	// rename, when set, replaces the rename of the new file over the
+	// kubeconfig.
+	rename func(oldname, newname string) error
 }
 
 // kubeconfigDir is the directory that holds a kubeconfig, opened once, and
@@ -58,51 +75,56 @@ type kubeconfigDir struct {
 	root *os.Root
 	// path is the kubeconfig path the caller gave, for messages.
 	path string
-	name string
+	// dir is the directory's path with its symbolic links resolved.
+	dir   string
+	name  string
+	hooks kubeconfigHooks
 }
 
-// openKubeconfigDir opens the directory that holds path. It fails when the
-// last element of that directory's path is a symbolic link, or when the
-// path no longer names the directory it opened.
+// openKubeconfigDir opens the directory that holds path.
 func openKubeconfigDir(path string) (*kubeconfigDir, error) {
-	return openKubeconfigDirWith(path, os.Lstat)
+	return openKubeconfigDirWith(path, kubeconfigHooks{})
 }
 
-// openKubeconfigDirWith is openKubeconfigDir with lstat in place of
-// os.Lstat for the check after the open. Tests pass one that swaps the
-// directory before it looks.
-func openKubeconfigDirWith(path string, lstat func(string) (fs.FileInfo, error)) (*kubeconfigDir, error) {
+// openKubeconfigDirWith resolves the symbolic links of the directory that
+// holds path, opens the directory they lead to, and fails unless the
+// directory opened is the one resolved, by device and inode: a directory
+// or a symbolic link swapped in at the resolved path in between fails the
+// check. hooks are kept for the steps after the open.
+func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, error) {
 	clean := filepath.Clean(path)
 	dir, name := filepath.Dir(clean), filepath.Base(clean)
 	if name == "." || name == ".." || name == string(filepath.Separator) {
 		return nil, fmt.Errorf("%q does not name a file", path)
 	}
-	root, err := os.OpenRoot(dir)
+	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, err
 	}
-	// OpenRoot follows a link at dir. Checking dir after the open, not
-	// before, leaves no window between the check and the use: a link
-	// swapped in after the open cannot move the directory root holds.
+	resolvedInfo, err := os.Lstat(resolved)
+	if err != nil {
+		return nil, err
+	}
+	if !resolvedInfo.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", resolved)
+	}
+	if hooks.beforeOpenDir != nil {
+		hooks.beforeOpenDir()
+	}
+	root, err := os.OpenRoot(resolved)
+	if err != nil {
+		return nil, err
+	}
 	opened, err := root.Stat(".")
 	if err != nil {
 		_ = root.Close()
 		return nil, err
 	}
-	named, err := lstat(dir)
-	if err != nil {
+	if !os.SameFile(resolvedInfo, opened) {
 		_ = root.Close()
-		return nil, err
+		return nil, fmt.Errorf("%s changed while it was opened", resolved)
 	}
-	if named.Mode()&os.ModeSymlink != 0 {
-		_ = root.Close()
-		return nil, fmt.Errorf("%s is a symbolic link", dir)
-	}
-	if !os.SameFile(opened, named) {
-		_ = root.Close()
-		return nil, fmt.Errorf("%s changed while it was opened", dir)
-	}
-	return &kubeconfigDir{root: root, path: path, name: name}, nil
+	return &kubeconfigDir{root: root, path: path, dir: resolved, name: name, hooks: hooks}, nil
 }
 
 // close releases the directory handle.
@@ -115,6 +137,18 @@ func (d *kubeconfigDir) close() {
 // link, a second hard link, or a file swapped in after the check, is not
 // read.
 func (d *kubeconfigDir) read() ([]byte, error) {
+	f, err := d.openChecked(os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close() //nolint:errcheck // read-only
+	return io.ReadAll(f)
+}
+
+// openChecked opens the kubeconfig with flag after checking that it is a
+// regular file with one link, and fails unless the file opened is the one
+// checked.
+func (d *kubeconfigDir) openChecked(flag int) (*os.File, error) {
 	checked, err := d.root.Lstat(d.name)
 	if err != nil {
 		return nil, err
@@ -125,47 +159,74 @@ func (d *kubeconfigDir) read() ([]byte, error) {
 	if n, ok := linkCount(checked); ok && n != 1 {
 		return nil, fmt.Errorf("%s has %d links", d.path, n)
 	}
-	// O_NONBLOCK: a FIFO swapped in after the check opens without
-	// waiting for a writer, and then fails the comparison below.
-	f, err := d.root.OpenFile(d.name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if d.hooks.beforeOpenFile != nil {
+		d.hooks.beforeOpenFile()
+	}
+	// os.Root follows a symbolic link that stays in the directory, so the
+	// comparison below is what keeps a link swapped in after the check
+	// out. O_NONBLOCK: a FIFO swapped in opens without waiting for the
+	// other end, and then fails the comparison.
+	f, err := d.root.OpenFile(d.name, flag|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close() //nolint:errcheck // read-only
 	opened, err := f.Stat()
 	if err != nil {
+		_ = f.Close()
 		return nil, err
 	}
 	if !os.SameFile(checked, opened) {
+		_ = f.Close()
 		return nil, fmt.Errorf("%s changed while it was opened", d.path)
 	}
-	return io.ReadAll(f)
+	return f, nil
 }
 
-// owner returns the owner and group of the directory, and true, when the
-// calling user does not own it. In the GitHub Action container the
-// directory is the workspace, which the runner's user owns, while the
-// Action runs as root.
-func (d *kubeconfigDir) owner() (fileOwner, bool, error) {
-	info, err := d.root.Stat(".")
-	if err != nil {
-		return fileOwner{}, false, err
+// checkOutput fails when the kubeconfig's name holds something a write
+// must not replace: a directory, a FIFO, a device or a socket, or a
+// symbolic link to one, such as /dev/stdout or a shell's /dev/fd/63. A
+// missing name, a regular file, and a link to a regular file or to nothing
+// pass.
+func (d *kubeconfigDir) checkOutput() error {
+	info, err := d.root.Lstat(d.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	owner, ok := otherOwner(info)
-	return owner, ok, nil
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() == fs.ModeSymlink {
+		// Only a look at what the link names: nothing is written through
+		// it.
+		info, err = os.Stat(filepath.Join(d.dir, d.name))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s exists and is not a regular file", d.path)
+	}
+	return nil
 }
 
-// replace writes data to a new file in the directory, mode 0600, gives it
-// to owner when owner is not nil, syncs it and renames it to the
-// kubeconfig's name. The new file is removed on any failure, which leaves
-// the kubeconfig as it was.
-func (d *kubeconfigDir) replace(data []byte, owner *fileOwner) error {
+// replace writes data to a new file in the directory, mode 0600, syncs it
+// and renames it to the kubeconfig's name. The new file is removed on any failure, which leaves
+// the kubeconfig as it was. When the rename fails because the kubeconfig is
+// a mount point or on another file system, replace writes the kubeconfig in
+// place instead.
+func (d *kubeconfigDir) replace(data []byte) error {
+	if err := d.checkOutput(); err != nil {
+		return err
+	}
 	tmp := ".kubeconfig." + rand.Text()
 	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	if err := d.fill(f, data, owner); err != nil {
+	if err := d.fill(f, data); err != nil {
 		_ = f.Close()
 		_ = d.root.Remove(tmp)
 		return err
@@ -174,27 +235,49 @@ func (d *kubeconfigDir) replace(data []byte, owner *fileOwner) error {
 		_ = d.root.Remove(tmp)
 		return err
 	}
-	if err := d.root.Rename(tmp, d.name); err != nil {
+	rename := d.root.Rename
+	if d.hooks.rename != nil {
+		rename = d.hooks.rename
+	}
+	if err := rename(tmp, d.name); err != nil {
 		_ = d.root.Remove(tmp)
+		if errors.Is(err, syscall.EBUSY) || errors.Is(err, syscall.EXDEV) {
+			return d.overwrite(data)
+		}
 		return err
 	}
 	return nil
 }
 
-// fill writes data to f, the new kubeconfig, sets its mode to 0600 (the
-// mode given to the open is subject to the umask), gives it to owner
-// through its descriptor when owner is not nil, and syncs it.
-func (d *kubeconfigDir) fill(f *os.File, data []byte, owner *fileOwner) error {
-	if _, err := f.Write(data); err != nil {
+// overwrite writes data over the kubeconfig in place, for a kubeconfig a
+// rename cannot replace. The kubeconfig must be a regular file with one
+// link, and the file opened is checked to be that file before it is
+// truncated, given mode 0600 and written.
+func (d *kubeconfigDir) overwrite(data []byte) error {
+	f, err := d.openChecked(os.O_WRONLY)
+	if err != nil {
 		return err
 	}
+	if err := f.Truncate(0); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := d.fill(f, data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// fill sets the mode of f, the new kubeconfig, to 0600 (the mode given to
+// the open is subject to the umask, and a file written in place keeps its
+// own), then writes data and syncs it. The owner stays the calling user.
+func (d *kubeconfigDir) fill(f *os.File, data []byte) error {
 	if err := f.Chmod(0o600); err != nil {
 		return err
 	}
-	if owner != nil {
-		if err := f.Chown(owner.uid, owner.gid); err != nil {
-			return fmt.Errorf("%w: chown %q to %d:%d: %w", ErrChownFailed, d.path, owner.uid, owner.gid, err)
-		}
+	if _, err := f.Write(data); err != nil {
+		return err
 	}
 	return f.Sync()
 }

@@ -48,23 +48,26 @@ type kubeConfigCluster struct {
 	CertificateAuthorityData string `json:"certificate-authority-data,omitempty"`
 }
 
-// Errors returned by ApplyRemoteAccess so callers and tests can
-// distinguish failure modes via errors.Is without string matching.
+// Errors of ApplyRemoteAccess, so callers and tests can distinguish
+// failure modes via errors.Is without string matching.
 var (
+	// ErrRewriteFailed wraps every error ApplyRemoteAccess returns.
 	ErrRewriteFailed = errors.New("kubeconfig server URL rewrite failed")
-	ErrChownFailed   = errors.New("kubeconfig chown failed")
+	// ErrChownFailed was returned when ApplyRemoteAccess could not give
+	// the kubeconfig to the owner of its directory.
+	//
+	// Deprecated: ApplyRemoteAccess no longer changes the owner of the
+	// kubeconfig, and nothing returns ErrChownFailed.
+	ErrChownFailed = errors.New("kubeconfig chown failed")
 )
 
 // ApplyRemoteAccess rewrites the kubeconfig server URL to a publicly
-// reachable endpoint and, when the calling user does not own the
-// kubeconfig's directory, gives the file to the directory's owner, as in
-// the bind-mounted workspace of the GitHub Action. No-op when
-// Spec.Kubernetes.RemoteAccess is false.
+// reachable endpoint. No-op when Spec.Kubernetes.RemoteAccess is false.
 //
-// The rewritten kubeconfig replaces the file at path in one rename, owner
-// and all, so a failed rewrite or chown leaves the file as it was. It
-// returns an error wrapping ErrChownFailed when the chown fails, and one
-// wrapping ErrRewriteFailed for any other failure.
+// The rewritten kubeconfig replaces the file at path as WriteKubeconfigFile
+// does, a new regular file, mode 0600, owned by the calling user whoever
+// owns the directory, so a failed rewrite leaves the file as it was. A
+// failure returns an error wrapping ErrRewriteFailed.
 func ApplyRemoteAccess(cfg *v1alpha1.Environment, hostUrl, path string) error {
 	if !cfg.Spec.Kubernetes.RemoteAccess {
 		return nil
@@ -73,10 +76,7 @@ func ApplyRemoteAccess(cfg *v1alpha1.Environment, hostUrl, path string) error {
 		return fmt.Errorf("ApplyRemoteAccess: hostUrl is empty")
 	}
 	serverURL := fmt.Sprintf("https://%s:6443", hostUrl)
-	if err := rewriteKubeConfig(path, serverURL, true); err != nil {
-		if errors.Is(err, ErrChownFailed) {
-			return err
-		}
+	if err := rewriteKubeConfig(path, serverURL); err != nil {
 		return fmt.Errorf("%w: %w", ErrRewriteFailed, err)
 	}
 	return nil
@@ -90,13 +90,12 @@ func RewriteKubeConfigServer(path string, serverURL string) error {
 	if serverURL == "" {
 		return nil
 	}
-	return rewriteKubeConfig(path, serverURL, false)
+	return rewriteKubeConfig(path, serverURL)
 }
 
 // rewriteKubeConfig sets the server of every cluster in the kubeconfig at
-// path to serverURL. With toDirOwner it gives the new file to the owner of
-// its directory when the calling user does not own that directory.
-func rewriteKubeConfig(path, serverURL string, toDirOwner bool) error {
+// path to serverURL.
+func rewriteKubeConfig(path, serverURL string) error {
 	d, err := openKubeconfigDir(path)
 	if err != nil {
 		return fmt.Errorf("reading kubeconfig: %w", err)
@@ -122,20 +121,7 @@ func rewriteKubeConfig(path, serverURL string, toDirOwner bool) error {
 		return fmt.Errorf("marshaling kubeconfig: %w", err)
 	}
 
-	var owner *fileOwner
-	if toDirOwner {
-		o, ok, err := d.owner()
-		if err != nil {
-			return fmt.Errorf("%w: stat directory of %q: %w", ErrChownFailed, path, err)
-		}
-		if ok {
-			owner = &o
-		}
-	}
-	if err := d.replace(out, owner); err != nil {
-		if errors.Is(err, ErrChownFailed) {
-			return err
-		}
+	if err := d.replace(out); err != nil {
 		return fmt.Errorf("writing kubeconfig: %w", err)
 	}
 

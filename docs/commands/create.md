@@ -38,6 +38,12 @@ holodeck create -f environment.yaml --provision
 holodeck create -f environment.yaml --kubeconfig=mykubeconfig --cachepath=/tmp/holodeck-cache
 ```
 
+`--kubeconfig` writes the file as `get kubeconfig` does: a new file, mode
+`0600`, owned by the user that runs `holodeck`. Links in the directory part
+of the path are followed, a link at the path is replaced, and a directory,
+FIFO or device at the path fails. See
+[How the file is written](get.md#how-the-file-is-written).
+
 ## Configuration File Format
 
 The environment configuration file should be in YAML format.

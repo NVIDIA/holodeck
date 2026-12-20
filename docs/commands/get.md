@@ -57,6 +57,36 @@ To use: export KUBECONFIG=./kubeconfig
 
 `create -k <path>` writes the same file when it creates the cluster.
 
+### How the file is written
+
+Every provider writes the kubeconfig the same way:
+
+- The file is new, mode `0600`, and owned by the user that runs `holodeck`
+    (root under `sudo`). Holodeck gives it to no other user.
+- Symbolic links in the directory part of the path are followed, so a
+    `~/.kube` that a dotfile manager links, `/tmp` on macOS, or a home
+    directory on shared storage work. The links are resolved once; the
+    directory they lead to is opened and checked to be the one resolved.
+    A directory above it that is replaced in between is not detected.
+- A symbolic link at the path itself is replaced by the new file, not
+    followed: the file it pointed to is left alone.
+- The file is first written as `.kubeconfig.<random>` in the same directory
+    and then renamed over the path, so a reader sees the old file or the
+    whole new one. If `holodeck` is killed between the two steps, that file
+    stays behind and holds the kubeconfig: delete it.
+- The user must be able to create a file in the directory and to read the
+    directory: a writable file in a directory the user cannot write to fails,
+    and so does a directory the user may write to and search but not read,
+    such as another user's drop directory of mode `0733`.
+- A path that is a directory, a FIFO, a device or a socket, or a symbolic
+    link to one, fails with `<path> exists and is not a regular file`: so do
+    a shell's `>(...)` and `/dev/stdout` when standard output is a terminal
+    or a pipe.
+- A file that the rename cannot replace because it is a mount point, as a
+    file bind-mounted into a container is (a Docker `-v file:file` or a
+    Kubernetes `subPath`), is written in place instead, provided it is a
+    regular file with one link.
+
 ## get ssh-config
 
 ### Flags
@@ -99,6 +129,10 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
 - `failed to download kubeconfig: ...`: the SSH download failed.
 - `failed to write kubeconfig: ...`: the EKS kubeconfig could not be written,
     for example because `DescribeCluster` failed.
+- `<path> exists and is not a regular file`: `-o` names a directory, a FIFO,
+    a device or a socket; see [How the file is written](#how-the-file-is-written).
+- `<dir> changed while it was opened`: the output's directory was replaced
+    while the kubeconfig was written; run the command again.
 - `get ssh-config is not supported for provider eks`: see above.
 
 ## Related Commands
