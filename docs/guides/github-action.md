@@ -366,9 +366,13 @@ the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`, mode
 `0600`, owned by the owner of the workspace. It writes the file under a new
 name and renames it into place, so a file or symbolic link already at that
 path is replaced, not written through. The workspace itself must be a
-directory: when it is a symbolic link, the action does not follow it, fails
-with `workspace /github/workspace is a symbolic link` and deletes the
-environment it created. Subsequent steps can reference it directly:
+directory: the action reads and writes nothing through a symbolic link at
+the workspace path. When the workspace is a link, the main phase fails with
+`workspace /github/workspace is a symbolic link` before it reads the config
+or sends any request. When a step replaces it with a link during the create,
+the main phase fails the same way and deletes the environment; after the
+main phase, the post phase deletes the environment and leaves the
+kubeconfig where it is. Subsequent steps can reference it directly:
 
 ```yaml
 - name: Run kubectl

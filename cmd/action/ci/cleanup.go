@@ -131,7 +131,7 @@ func (r *runner) finish(cp *checkpoint.Checkpoint) error {
 		return fmt.Errorf("mark checkpoint deleted: %w", err)
 	}
 	if cp.KubeconfigInstalled() {
-		if err := removeWorkspaceFile(r.workspace, kubeconfigFile); err != nil {
+		if err := r.removeWorkspaceFile(kubeconfigFile); err != nil {
 			r.log.Warning("Could not remove the kubeconfig: %v", err)
 		}
 	}
@@ -141,10 +141,11 @@ func (r *runner) finish(cp *checkpoint.Checkpoint) error {
 	return nil
 }
 
-// removeWorkspaceFile removes name from ws through os.Root; a missing file
-// is not an error.
-func removeWorkspaceFile(ws, name string) error {
-	root, err := os.OpenRoot(ws)
+// removeWorkspaceFile removes name from the workspace, opened by
+// openWorkspace, so nothing is removed where a link at the workspace
+// leads; a missing file is not an error.
+func (r *runner) removeWorkspaceFile(name string) error {
+	root, _, err := r.openWorkspace()
 	if err != nil {
 		return err
 	}
