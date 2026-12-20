@@ -26,6 +26,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pkg/sftp"
 
@@ -254,8 +255,9 @@ func (m command) upload(client *sftp.Client, src io.Reader, localName, remotePat
 }
 
 // copyDirToRemote uploads the tree under localPath. Entries are opened through
-// an os.Root, so a symlink is followed only while it resolves inside localPath;
-// a symlink that leads outside it stops the copy with an error.
+// an os.Root, so a relative symlink is followed only while it resolves inside
+// localPath; an absolute symlink, or one that leads outside, stops the copy
+// with an error.
 func (m command) copyDirToRemote(client *sftp.Client, localPath, remotePath string) error {
 	root, err := os.OpenRoot(localPath)
 	if err != nil {
@@ -284,10 +286,19 @@ func (m command) copyDirToRemote(client *sftp.Client, localPath, remotePath stri
 }
 
 // copyRootFileToRemote uploads the regular file name, resolved inside root.
+// The open does not block, so a FIFO cannot stall it, and the file type is
+// checked on the opened handle, so the entry cannot change between the check
+// and the read.
 func (m command) copyRootFileToRemote(client *sftp.Client, root *os.Root, name, remotePath string) error {
 	localName := filepath.Join(root.Name(), name)
 
-	info, err := root.Stat(name)
+	localFile, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("failed to open local file %s: %w", localName, explainRootError(root, name, err))
+	}
+	defer localFile.Close() //nolint:errcheck
+
+	info, err := localFile.Stat()
 	if err != nil {
 		return fmt.Errorf("failed to stat local file %s: %w", localName, err)
 	}
@@ -295,13 +306,18 @@ func (m command) copyRootFileToRemote(client *sftp.Client, root *os.Root, name, 
 		return fmt.Errorf("%s is not a regular file", localName)
 	}
 
-	localFile, err := root.Open(name)
-	if err != nil {
-		return fmt.Errorf("failed to open local file %s: %w", localName, err)
-	}
-	defer localFile.Close() //nolint:errcheck
-
 	return m.upload(client, localFile, localName, remotePath)
+}
+
+// explainRootError replaces the error that os.Root returns for an absolute
+// symlink, which reports the path as escaping the root even when the link
+// points inside it.
+func explainRootError(root *os.Root, name string, err error) error {
+	target, linkErr := root.Readlink(name)
+	if linkErr != nil || !filepath.IsAbs(target) {
+		return err
+	}
+	return fmt.Errorf("symbolic link to absolute path %s refused: recursive copies follow only relative links inside %s", target, root.Name())
 }
 
 func (m command) copyFromRemote(client *sftp.Client, remotePath, localPath string) error {
@@ -358,9 +374,11 @@ func (m command) download(client *sftp.Client, remotePath, localName string, cre
 }
 
 // copyDirFromRemote downloads the tree under remotePath into localPath. Each
-// name in a remote listing must be a single path element, so every remote path
-// stays under remotePath. Local files are created through an os.Root, so a
-// link that already exists under localPath cannot redirect a write outside it.
+// name in a remote listing must be a single path element, so every path the
+// client requests is under remotePath. The remote host resolves remote
+// symlinks itself, so a link to a file is followed wherever it points, as with
+// scp -r. Local files are created through an os.Root, so a link that already
+// exists under localPath cannot redirect a write outside it.
 func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath string) error {
 	if err := os.MkdirAll(localPath, 0750); err != nil {
 		return fmt.Errorf("failed to create local directory: %w", err)
@@ -400,7 +418,13 @@ func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath st
 				continue
 			}
 
-			create := func() (*os.File, error) { return root.Create(localName) }
+			create := func() (*os.File, error) {
+				f, err := root.Create(localName)
+				if err != nil {
+					return nil, explainRootError(root, localName, err)
+				}
+				return f, nil
+			}
 			if err := m.download(client, path.Join(remotePath, rel), filepath.Join(localPath, localName), create); err != nil {
 				return err
 			}

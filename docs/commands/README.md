@@ -12,6 +12,7 @@ commands.
 - [status](status.md) - Check the status of an environment
 - [dryrun](dryrun.md) - Perform a dry run of environment creation
 - [get](get.md) - Write a kubeconfig or print an SSH config entry
+- [scp](scp.md) - Copy files to or from an instance
 
 ### EKS Environments
 
