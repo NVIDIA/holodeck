@@ -75,7 +75,8 @@ type Dialer struct {
 }
 
 // Dial establishes an *ssh.Client to target over transport t, retrying per the
-// RetryPolicy and honoring ctx cancellation between attempts. t == nil selects
+// RetryPolicy and honoring ctx cancellation between attempts. A host key the
+// policy rejects, on any hop, ends the dial at once. t == nil selects
 // NewDirectTransport(target). On success a self-terminating keepalive goroutine
 // is started.
 func (d *Dialer) Dial(ctx context.Context, target string, t Transport) (*ssh.Client, error) {
@@ -114,6 +115,11 @@ func (d *Dialer) Dial(ctx context.Context, target string, t Transport) (*ssh.Cli
 			return client, nil
 		}
 		lastErr = derr
+		// A host key the policy rejects stays rejected, so no retry can
+		// change the verdict: report it at once.
+		if isHostKeyRejection(derr) {
+			return nil, fmt.Errorf("failed to connect to %s: %w", target, derr)
+		}
 		if attempt < maxAttempts-1 {
 			select {
 			case <-ctx.Done():

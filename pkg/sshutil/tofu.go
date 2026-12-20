@@ -96,6 +96,15 @@ func verifyOrRecord(path string, policy HostKeyPolicy, hostname string, remote n
 	return verr
 }
 
+// isHostKeyRejection reports whether err comes from a host key that
+// known_hosts rejects: an unknown host under strict, or a changed or revoked
+// key.
+func isHostKeyRejection(err error) bool {
+	var keyErr *knownhosts.KeyError
+	var revokedErr *knownhosts.RevokedError
+	return errors.As(err, &keyErr) || errors.As(err, &revokedErr)
+}
+
 func appendKnownHost(path, hostname string, key ssh.PublicKey) error {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600) //nolint:gosec // path from UserCacheDir
 	if err != nil {

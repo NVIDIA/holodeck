@@ -271,9 +271,16 @@ func (m command) runSSHConfig(instanceID string) error {
 	}
 	keyPath := env.Spec.PrivateKey
 
+	// The printed options make the system ssh client check host keys, and
+	// reach the host, as holodeck does for the environment's sshConfig.
+	sshOpts, err := common.NewSystemSSHOptions(keyPath, userName, env.Spec.SSHConfig)
+	if err != nil {
+		return err
+	}
+
 	// For multinode clusters, generate config for all or specific nodes
 	if env.Spec.Cluster != nil && env.Status.Cluster != nil && len(env.Status.Cluster.Nodes) > 0 {
-		return m.generateClusterSSHConfig(instanceID, &env, userName, keyPath)
+		return m.generateClusterSSHConfig(instanceID, &env, userName, keyPath, sshOpts)
 	}
 
 	// Single node
@@ -287,15 +294,26 @@ func (m command) runSSHConfig(instanceID string) error {
 	fmt.Printf("    HostName %s\n", hostUrl)
 	fmt.Printf("    User %s\n", userName)
 	fmt.Printf("    IdentityFile %s\n", keyPath)
-	fmt.Printf("    StrictHostKeyChecking no\n")
-	fmt.Printf("    UserKnownHostsFile /dev/null\n")
+	printHostKeyOptions(sshOpts)
 	fmt.Printf("\n")
 
 	return nil
 }
 
+// printHostKeyOptions prints the host-key options, and the bastion route if
+// any, of one Host block.
+//
 //nolint:errcheck // stdout writes for SSH config output
-func (m command) generateClusterSSHConfig(instanceID string, env *v1alpha1.Environment, userName, keyPath string) error {
+func printHostKeyOptions(opts common.SystemSSHOptions) {
+	fmt.Printf("    StrictHostKeyChecking %s\n", opts.StrictHostKeyChecking)
+	fmt.Printf("    UserKnownHostsFile %s\n", opts.UserKnownHostsFile)
+	if opts.ProxyCommand != "" {
+		fmt.Printf("    ProxyCommand %s\n", opts.ProxyCommand)
+	}
+}
+
+//nolint:errcheck // stdout writes for SSH config output
+func (m command) generateClusterSSHConfig(instanceID string, env *v1alpha1.Environment, userName, keyPath string, sshOpts common.SystemSSHOptions) error {
 	fmt.Printf("# Holodeck cluster: %s\n", instanceID)
 
 	for _, node := range env.Status.Cluster.Nodes {
@@ -308,8 +326,7 @@ func (m command) generateClusterSSHConfig(instanceID string, env *v1alpha1.Envir
 		fmt.Printf("    HostName %s\n", node.PublicIP)
 		fmt.Printf("    User %s\n", userName)
 		fmt.Printf("    IdentityFile %s\n", keyPath)
-		fmt.Printf("    StrictHostKeyChecking no\n")
-		fmt.Printf("    UserKnownHostsFile /dev/null\n")
+		printHostKeyOptions(sshOpts)
 		fmt.Printf("\n")
 	}
 

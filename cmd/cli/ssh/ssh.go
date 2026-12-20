@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	cli "github.com/urfave/cli/v3"
@@ -33,8 +32,6 @@ import (
 	"github.com/NVIDIA/holodeck/internal/instances"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/jyaml"
-	"github.com/NVIDIA/holodeck/pkg/provisioner"
-	"github.com/NVIDIA/holodeck/pkg/sshutil"
 )
 
 type command struct {
@@ -154,7 +151,7 @@ func (m command) run(instanceID string, remoteCmd []string) error {
 
 	// For interactive sessions, use system SSH for better terminal support
 	if len(remoteCmd) == 0 {
-		return m.runInteractiveSystemSSH(keyPath, userName, hostUrl, provisioner.HostKeyPolicy(env.Spec.SSHConfig))
+		return m.runInteractiveSystemSSH(keyPath, userName, hostUrl, env.Spec.SSHConfig)
 	}
 
 	// For command execution, use Go SSH library
@@ -188,23 +185,24 @@ func (m command) runCommand(client *ssh.Client, cmd []string) error {
 
 // runInteractiveSystemSSH uses the system's ssh command for interactive sessions
 // This provides better terminal support (colors, window resize, etc.)
-func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, policy sshutil.HostKeyPolicy) error {
-	// Use holodeck's known_hosts file for TOFU-consistent host key verification.
-	// Under off, which skips verification, use no file, so the system client
-	// neither reads nor records host keys there, as the Go client does.
-	knownHostsPath := os.DevNull
-	if policy != sshutil.HostKeyPolicyOff {
-		cacheBase, _ := os.UserCacheDir()
-		knownHostsPath = filepath.Join(cacheBase, "holodeck", "known_hosts")
+// It applies cfg as the Go client does: the knownHostsPolicy against holodeck's
+// known_hosts file and, when cfg names a bastion, a route through it that
+// checks the bastion's host key too.
+func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, cfg *v1alpha1.SSHConfig) error {
+	opts, err := common.NewSystemSSHOptions(keyPath, userName, cfg)
+	if err != nil {
+		return err
 	}
 
 	args := []string{
 		"-i", keyPath,
-		"-o", "StrictHostKeyChecking=" + strictHostKeyChecking(policy),
-		"-o", fmt.Sprintf("UserKnownHostsFile=%s", knownHostsPath),
-		"-o", "LogLevel=ERROR",
-		fmt.Sprintf("%s@%s", userName, hostUrl),
+		"-o", "StrictHostKeyChecking=" + opts.StrictHostKeyChecking,
+		"-o", "UserKnownHostsFile=" + opts.UserKnownHostsFile,
 	}
+	if opts.ProxyCommand != "" {
+		args = append(args, "-o", "ProxyCommand="+opts.ProxyCommand)
+	}
+	args = append(args, "-o", "LogLevel=ERROR", fmt.Sprintf("%s@%s", userName, hostUrl))
 
 	cmd := exec.Command("ssh", args...) //nolint:gosec // args are constructed from trusted env config
 	cmd.Stdin = os.Stdin
@@ -212,19 +210,4 @@ func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, poli
 	cmd.Stderr = os.Stderr
 
 	return cmd.Run()
-}
-
-// strictHostKeyChecking returns the OpenSSH StrictHostKeyChecking value for a
-// knownHostsPolicy. OpenSSH has no value that skips the check, so off maps to
-// "no", which accepts unknown and changed keys; the caller pairs it with an
-// empty known_hosts file.
-func strictHostKeyChecking(policy sshutil.HostKeyPolicy) string {
-	switch policy {
-	case sshutil.HostKeyPolicyStrict:
-		return "yes"
-	case sshutil.HostKeyPolicyOff:
-		return "no"
-	default:
-		return "accept-new"
-	}
 }

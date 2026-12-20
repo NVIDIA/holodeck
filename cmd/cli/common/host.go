@@ -79,35 +79,43 @@ func GetHostURL(env *v1alpha1.Environment, nodeName string, preferControlPlane b
 }
 
 // ConnectSSH establishes an SSH connection with retries. cfg is the
-// environment's sshConfig and may be nil. Like the provisioner, it applies the
-// knownHostsPolicy cfg requests (accept-new by default, which records unknown
-// hosts; strict, which rejects them; or off) and dials through the bastion cfg
-// names, checking both hops against holodeck's known_hosts.
+// environment's sshConfig and may be nil; DialSSH applies it.
 // The CLI keeps its historical 3x2s/30s-handshake envelope via an explicit
 // RetryPolicy — the Dialer's own default (20x1s/15s) is provisioner-tier,
 // not appropriate for a user-facing command that must fail fast.
 func ConnectSSH(log *logger.FunLogger, keyPath, userName, hostUrl string, cfg *v1alpha1.SSHConfig) (*ssh.Client, error) {
+	return DialSSH(&sshutil.Dialer{
+		Auth:     sshutil.AuthConfig{User: userName, KeyPath: keyPath},
+		Retry:    sshutil.RetryPolicy{MaxAttempts: 3, Delay: 2 * time.Second},
+		Timeouts: sshutil.TimeoutConfig{Handshake: 30 * time.Second},
+		Log:      log,
+	}, hostUrl, cfg)
+}
+
+// DialSSH dials hostUrl as the provisioner does for cfg, the environment's
+// sshConfig, which may be nil. It refuses an invalid cfg, applies the
+// knownHostsPolicy cfg requests (accept-new by default, which records unknown
+// hosts; strict, which rejects them; or off) and dials through the bastion cfg
+// names, checking both hops against holodeck's known_hosts. d supplies the
+// credentials, the retry envelope and the timeouts. The bastion hop makes one
+// attempt per attempt of d, with d's timeouts, so d's envelope bounds the
+// whole dial.
+func DialSSH(d *sshutil.Dialer, hostUrl string, cfg *v1alpha1.SSHConfig) (*ssh.Client, error) {
 	// An invalid knownHostsPolicy would otherwise fall back to accept-new.
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid sshConfig: %w", err)
 	}
-	timeouts := sshutil.TimeoutConfig{Handshake: 30 * time.Second}
-	d := &sshutil.Dialer{
-		Auth:     sshutil.AuthConfig{User: userName, KeyPath: keyPath},
-		HostKey:  provisioner.HostKeyPolicy(cfg),
-		Retry:    sshutil.RetryPolicy{MaxAttempts: 3, Delay: 2 * time.Second},
-		Timeouts: timeouts,
-		Log:      log,
-	}
-	bt := provisioner.NewBastionTransport(hostUrl, keyPath, userName, cfg, log)
+	target := *d
+	target.HostKey = provisioner.HostKeyPolicy(cfg)
+	bt := provisioner.NewBastionTransport(hostUrl, d.Auth.KeyPath, d.Auth.User, cfg, d.Log)
 	if bt == nil {
-		return d.Dial(context.Background(), hostUrl, nil) //nolint:contextcheck // CLI action boundary; no ctx to thread yet
+		return target.Dial(context.Background(), hostUrl, nil) //nolint:contextcheck // CLI action boundary; no ctx to thread yet
 	}
 	// The outer retry loop dials the bastion again after a failed hop, so the
-	// hop makes one attempt each time and the 3x2s envelope still bounds it.
+	// hop makes one attempt each time and the outer envelope still bounds it.
 	bt.Dialer.Retry = sshutil.RetryPolicy{MaxAttempts: 1}
-	bt.Dialer.Timeouts = timeouts
-	client, err := d.Dial(context.Background(), hostUrl, bt) //nolint:contextcheck // CLI action boundary; no ctx to thread yet
+	bt.Dialer.Timeouts = d.Timeouts
+	client, err := target.Dial(context.Background(), hostUrl, bt) //nolint:contextcheck // CLI action boundary; no ctx to thread yet
 	if err != nil {
 		_ = bt.Close()
 		return nil, err

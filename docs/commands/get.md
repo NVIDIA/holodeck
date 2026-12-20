@@ -75,9 +75,26 @@ Host holodeck-<instance-id>
     HostName <host>
     User <user>
     IdentityFile <private-key>
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
+    StrictHostKeyChecking <accept-new|yes|no>
+    UserKnownHostsFile <known-hosts-file>
+    ProxyCommand ssh -i <key> -p <port> -l <user> ... -W '[%h]:%p' -- <bastion>
 ```
+
+The host-key options make OpenSSH check host keys as holodeck does under
+`sshConfig.knownHostsPolicy`:
+
+| knownHostsPolicy | StrictHostKeyChecking | UserKnownHostsFile |
+|------------------|-----------------------|--------------------|
+| unset, `accept-new` | `accept-new` | holodeck's known_hosts |
+| `strict` | `yes` | holodeck's known_hosts |
+| `off` | `no` | `/dev/null` |
+
+holodeck's known_hosts is `holodeck/known_hosts` in the user cache directory
+(`~/.cache` on Linux, `~/Library/Caches` on macOS), the file that holodeck's
+own connections read and record. `ProxyCommand` appears only when
+`sshConfig.bastion` is set: it reaches the host through the bastion with the
+bastion's user, key and port, and checks the bastion's host key with the same
+options.
 
 For a multinode cluster it prints one `Host holodeck-<instance-id>-<node>`
 entry per node, or only the one that `--node` names. The user is `ubuntu`
@@ -100,6 +117,9 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
 - `failed to write kubeconfig: ...`: the EKS kubeconfig could not be written,
     for example because `DescribeCluster` failed.
 - `get ssh-config is not supported for provider eks`: see above.
+- `invalid sshConfig: ...`: `get ssh-config` refuses an invalid
+    `sshConfig`, such as an unknown `knownHostsPolicy`, before it prints
+    anything.
 
 ## Related Commands
 
