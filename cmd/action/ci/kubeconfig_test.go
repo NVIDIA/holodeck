@@ -432,3 +432,56 @@ func TestActionRefusesALinkedWorkspace(t *testing.T) {
 		}
 	}
 }
+
+// TestActionRefusesAWorkspaceSwappedBeforeTheOpen: the install checks that
+// the workspace is a directory, then opens it. A step that replaces the
+// workspace in between, with a link or with another directory, makes the
+// install fail without writing a kubeconfig, as the directory it opened is
+// not the one it checked, and the main phase deletes the environment.
+// Mutation: skip the check that the opened directory is the checked one ->
+// no error and a kubeconfig in the other directory -> RED.
+func TestActionRefusesAWorkspaceSwappedBeforeTheOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		// swap replaces the directory at ws, already moved to moved, and
+		// returns the directory ws now leads to.
+		swap func(t *testing.T, ws string) string
+	}{
+		{
+			name: "with a link to another directory",
+			swap: func(t *testing.T, ws string) string {
+				outside := t.TempDir()
+				require.NoError(t, os.Symlink(outside, ws))
+				return outside
+			},
+		},
+		{
+			name: "with another directory",
+			swap: func(t *testing.T, ws string) string {
+				require.NoError(t, os.Mkdir(ws, 0o750))
+				return ws
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newActionRun(t, testutil.ValidEKSEnvironment())
+			moved := a.ws + "-moved"
+			var reached string
+			open := a.r.openRoot
+			a.r.openRoot = func(name string) (*os.Root, error) {
+				require.NoError(t, os.Rename(a.ws, moved))
+				reached = tc.swap(t, a.ws)
+				return open(name)
+			}
+
+			err := a.create()
+
+			require.EqualError(t, err, "workspace "+a.ws+" changed while it was opened")
+			require.NotEmpty(t, reached, "the workspace was never opened")
+			require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+			requireNoKubeconfigIn(t, reached)
+			requireNoKubeconfigIn(t, moved)
+		})
+	}
+}
