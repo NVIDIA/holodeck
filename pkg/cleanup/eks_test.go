@@ -215,6 +215,30 @@ func TestTeardownEKSEmptiesStore(t *testing.T) {
 	require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 }
 
+// TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancer: in the ELBv2 API a
+// target group lists a load balancer only while one of its listeners
+// forwards to it, which the fake follows with StrictLoadBalancers. The
+// teardown deletes the workload's target group, so it lists the load
+// balancer's target groups before it deletes the listeners.
+// Mutation: list the target groups after the listener deletes -> none
+// listed, DeleteTargetGroup never called -> RED.
+func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancer(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	seedWorkload(t, f, s)
+	tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+	require.Len(t, tgs, 1)
+
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
+
+	assert.Equal(t, tgs, inputIDs(f, "DeleteTargetGroup",
+		func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+}
+
 // TestTeardownEKSLeavesOthersAlone: next to the environment under test sit
 // a second eks environment with its own workload, an owned volume of
 // another cluster, an untagged volume, a volume of the same cluster tagged
