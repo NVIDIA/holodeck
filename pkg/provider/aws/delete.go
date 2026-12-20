@@ -20,10 +20,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -75,6 +77,9 @@ func (p *Provider) Delete() error {
 	if err := p.recordFound(cache, owned); err != nil {
 		return fmt.Errorf("error recording the region and account of the resources found: %w", err)
 	}
+	if err := p.recordFoundTargetGroup(propertyValue(&cacheEnv.Status, TargetGroupArn), owned); err != nil {
+		return err
+	}
 
 	if err := p.delete(&owned.cache, owned.instanceIDs, owned.nlb); err != nil {
 		return fmt.Errorf("error destroying AWS resources: %w", err)
@@ -82,6 +87,28 @@ func (p *Provider) Delete() error {
 
 	if err := p.updateTerminatedCondition(*p.Environment, &owned.cache); err != nil {
 		return fmt.Errorf("AWS resources deleted, error recording it in the cache file: %w", err)
+	}
+	return nil
+}
+
+// recordFoundTargetGroup writes to the cache file the target group that
+// verifyRecordedResources found through the load balancer when the cache file
+// records none (recorded is ""), as in a file an earlier holodeck wrote.
+// Delete calls it before any request that changes a resource: a load
+// balancer delete detaches the target group, and after it a later delete
+// finds the target group only through the cache file.
+func (p *Provider) recordFoundTargetGroup(recorded string, owned *ownedResources) error {
+	if recorded != "" || owned.nlb == nil || owned.nlb.TargetGroupArn == "" {
+		return nil
+	}
+	arn := owned.nlb.TargetGroupArn
+	status := &p.Environment.Status
+	status.Properties = slices.DeleteFunc(status.Properties, func(prop v1alpha1.Properties) bool {
+		return prop.Name == TargetGroupArn
+	})
+	status.Properties = append(status.Properties, v1alpha1.Properties{Name: TargetGroupArn, Value: arn})
+	if err := p.writeCacheFile(p.DeepCopy()); err != nil {
+		return fmt.Errorf("error recording target group %s in the cache file: %w; no resources were deleted", arn, err)
 	}
 	return nil
 }
