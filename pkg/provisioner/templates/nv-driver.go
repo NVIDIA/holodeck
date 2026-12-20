@@ -758,7 +758,7 @@ func NewNvDriver(env v1alpha1.Environment) (*NvDriver, error) {
 			return nil, fmt.Errorf("nvidia driver: %w", err)
 		}
 		nvd.RunfileURL = d.Runfile.URL
-		nvd.RunfileChecksum = "sha256:" + strings.ToLower(strings.TrimPrefix(d.Runfile.Checksum, "sha256:"))
+		nvd.RunfileChecksum = "sha256:" + strings.TrimPrefix(strings.ToLower(d.Runfile.Checksum), "sha256:")
 
 	case "git":
 		if d.Git == nil {

@@ -230,8 +230,8 @@ func (d *NVIDIADriver) Validate() error {
 }
 
 // runfileChecksumPattern matches a SHA-256 digest with an optional
-// "sha256:" prefix.
-var runfileChecksumPattern = regexp.MustCompile(`^(sha256:)?[0-9a-fA-F]{64}$`)
+// "sha256:" prefix, in either case.
+var runfileChecksumPattern = regexp.MustCompile(`^((?i)sha256:)?[0-9a-fA-F]{64}$`)
 
 // Validate checks that the runfile is fetched over HTTPS and pinned by its
 // SHA-256 digest. The installer runs the file as root, so both are required.
