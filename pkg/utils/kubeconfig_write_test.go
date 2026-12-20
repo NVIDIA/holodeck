@@ -320,50 +320,97 @@ func TestApplyRemoteAccessMissingDirectory(t *testing.T) {
 	require.Len(t, snapshot(t, base), 1, "entries under %s", base)
 }
 
-// TestKubeconfigWritersRefuseALinkedDirectory: when the directory of the
-// path is a symbolic link, to another checkout, GetKubeConfig and
-// ApplyRemoteAccess fail and write nothing there.
-// Mutation: open the directory by following the link -> both rows write
-// the other checkout -> RED.
-func TestKubeconfigWritersRefuseALinkedDirectory(t *testing.T) {
-	tests := []struct {
-		name    string
-		write   func(cfg *v1alpha1.Environment, host, dest string) error
-		wantErr func(dest, dir string) string
+// TestKubeconfigWritersFollowLinkedDirectories: symbolic links in the
+// directory path of the kubeconfig, as a dotfile manager makes of ~/.kube,
+// macOS makes of /tmp, or a host makes of a home directory on shared
+// storage, are followed. GetKubeConfig and ApplyRemoteAccess write the
+// kubeconfig in the directory the links lead to, as a new regular file,
+// mode 0600, and leave the links and every other file as they were.
+// Mutation: refuse a directory that is a symbolic link -> the ~/.kube and
+// /tmp rows RED.
+func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
+	layouts := []struct {
+		name string
+		// layout makes the directories and links under base and returns the
+		// path the writer is given and the path the links lead it to.
+		layout func(t *testing.T, base string) (dest, real string)
+	}{
+		{
+			name: "the directory is a link, as a managed ~/.kube",
+			layout: func(t *testing.T, base string) (string, string) {
+				managed := filepath.Join(base, "dotfiles", "kube")
+				home := filepath.Join(base, "home")
+				require.NoError(t, os.MkdirAll(managed, 0o750))
+				require.NoError(t, os.Mkdir(home, 0o750))
+				require.NoError(t, os.Symlink(managed, filepath.Join(home, ".kube")))
+				return filepath.Join(home, ".kube", "config"), filepath.Join(managed, "config")
+			},
+		},
+		{
+			name: "the directory is a relative link, as /tmp on macOS",
+			layout: func(t *testing.T, base string) (string, string) {
+				private := filepath.Join(base, "private", "tmp")
+				require.NoError(t, os.MkdirAll(private, 0o750))
+				require.NoError(t, os.Symlink(filepath.Join("private", "tmp"), filepath.Join(base, "tmp")))
+				return filepath.Join(base, "tmp", "kubeconfig"), filepath.Join(private, "kubeconfig")
+			},
+		},
+		{
+			name: "an ancestor is a link, as a home directory on shared storage",
+			layout: func(t *testing.T, base string) (string, string) {
+				user := filepath.Join(base, "export", "home", "user")
+				require.NoError(t, os.MkdirAll(filepath.Join(user, ".kube"), 0o750))
+				require.NoError(t, os.Symlink(user, filepath.Join(base, "home")))
+				return filepath.Join(base, "home", ".kube", "config"), filepath.Join(user, ".kube", "config")
+			},
+		},
+	}
+	writers := []struct {
+		name string
+		// existing: the writer rewrites a kubeconfig already at the path.
+		existing bool
+		write    func(cfg *v1alpha1.Environment, host, dest string) error
+		want     string
 	}{
 		{
 			name: "GetKubeConfig",
 			write: func(cfg *v1alpha1.Environment, host, dest string) error {
 				return GetKubeConfig(logger.NewLogger(), cfg, host, dest)
 			},
-			wantErr: func(dest, dir string) string {
-				return "error writing local file " + dest + ": " + dir + " is a symbolic link"
-			},
+			want: servedKubeconfig,
 		},
 		{
-			name: "ApplyRemoteAccess",
+			name:     "ApplyRemoteAccess",
+			existing: true,
 			write: func(cfg *v1alpha1.Environment, _, dest string) error {
 				return ApplyRemoteAccess(cfg, "public.example.com", dest)
 			},
-			wantErr: func(_, dir string) string {
-				return "kubeconfig server URL rewrite failed: reading kubeconfig: " + dir + " is a symbolic link"
-			},
+			want: rewrittenKubeconfig,
 		},
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, host := kubeconfigHost(t)
-			base := t.TempDir()
-			other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
-			linked := filepath.Join(base, "linked")
-			require.NoError(t, os.Symlink(other.dir, linked))
-			before := snapshot(t, other.dir)
-			dest := filepath.Join(linked, "kubeconfig")
+	for _, l := range layouts {
+		for _, w := range writers {
+			t.Run(w.name+", "+l.name, func(t *testing.T) {
+				cfg, host := kubeconfigHost(t)
+				base := t.TempDir()
+				dest, real := l.layout(t, base)
+				writeFileMode(t, filepath.Join(filepath.Dir(real), "README.md"), "unrelated\n", 0o644)
+				if w.existing {
+					writeFileMode(t, real, servedKubeconfig, 0o600)
+				}
+				rel, err := filepath.Rel(base, real)
+				require.NoError(t, err)
+				before := snapshot(t, base)
+				delete(before, rel)
 
-			require.EqualError(t, tc.write(cfg, host, dest), tc.wantErr(dest, linked))
+				require.NoError(t, w.write(cfg, host, dest))
 
-			require.Equal(t, before, snapshot(t, other.dir))
-		})
+				requireOwnKubeconfig(t, real, w.want)
+				after := snapshot(t, base)
+				delete(after, rel)
+				require.Equal(t, before, after)
+			})
+		}
 	}
 }
 
@@ -397,14 +444,14 @@ func (s *swapper) stop() {
 }
 
 // TestKubeconfigWritersStayInTheirDirectory: while another goroutine swaps
-// the kubeconfig path, or its directory, with a symbolic link into another
-// checkout, no write of GetKubeConfig or ApplyRemoteAccess, over many
-// rounds, changes or creates anything in the other checkout or changes the
-// unrelated files of its own. Once the swapping stops, the write succeeds.
-// The result does not depend on the interleaving: each write either fails
-// or replaces the path in the directory it opened.
-// Mutations: open the path with O_TRUNC or follow the directory link ->
-// some round writes the other checkout -> RED.
+// the kubeconfig path with a symbolic link into another checkout, no write
+// of GetKubeConfig or ApplyRemoteAccess, over many rounds, changes or
+// creates anything in the other checkout or changes the unrelated files of
+// its own. Once the swapping stops, the write succeeds. The result does not
+// depend on the interleaving: each write either fails or replaces the path
+// in the directory it opened.
+// Mutation: open the path with O_TRUNC -> some round writes the other
+// checkout -> RED.
 func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 	const rounds = 200
 	writers := []struct {
@@ -429,9 +476,9 @@ func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 	}
 	swaps := []struct {
 		name string
-		// step gives ws.dir, or its kubeconfig, its next state; stage is a
-		// private directory on the same file system. After the last step
-		// the checkout is back in place.
+		// step gives ws's kubeconfig its next state; stage is a private
+		// directory on the same file system. After the last step the
+		// checkout is back in place.
 		step func(t *testing.T, ws, other checkout, stage string) func()
 	}{
 		{
@@ -444,19 +491,6 @@ func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 					_ = os.Rename(link, ws.kubeconfig())
 					_ = os.WriteFile(file, []byte(servedKubeconfig), 0o600)
 					_ = os.Rename(file, ws.kubeconfig())
-				}
-			},
-		},
-		{
-			name: "the directory swapped with a link",
-			step: func(t *testing.T, ws, other checkout, stage string) func() {
-				parked, link := filepath.Join(stage, "dir"), filepath.Join(stage, "link")
-				require.NoError(t, os.Symlink(other.dir, link))
-				return func() {
-					_ = os.Rename(ws.dir, parked)
-					_ = os.Rename(link, ws.dir)
-					_ = os.Rename(ws.dir, link)
-					_ = os.Rename(parked, ws.dir)
 				}
 			},
 		},
@@ -491,38 +525,6 @@ func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 	}
 }
 
-// TestKubeconfigDirRefusesADirectorySwappedAfterTheOpen: when the
-// directory's path is a symbolic link to another checkout as it is opened,
-// and a real directory by the time it is checked, the open fails and the
-// write leaves the other checkout as it was. The lstat passed in makes the
-// swap at that point, between the open and the check.
-// Mutation: drop the os.SameFile check -> the write lands in the other
-// checkout -> RED.
-func TestKubeconfigDirRefusesADirectorySwappedAfterTheOpen(t *testing.T) {
-	base := t.TempDir()
-	other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
-	ws := filepath.Join(base, "ws")
-	parked := filepath.Join(base, "parked")
-	require.NoError(t, os.Mkdir(parked, 0o750))
-	require.NoError(t, os.Symlink(other.dir, ws))
-	before := snapshot(t, other.dir)
-	swapThenLstat := func(name string) (fs.FileInfo, error) {
-		require.NoError(t, os.Remove(ws))
-		require.NoError(t, os.Rename(parked, ws))
-		return os.Lstat(name)
-	}
-
-	d, err := openKubeconfigDirWith(filepath.Join(ws, "kubeconfig"), swapThenLstat)
-	if err == nil {
-		writeErr := d.replace([]byte(servedKubeconfig), nil)
-		d.close()
-		require.NoError(t, writeErr)
-	}
-
-	require.EqualError(t, err, ws+" changed while it was opened")
-	require.Equal(t, before, snapshot(t, other.dir))
-}
-
 // TestWriteKubeconfigFileModeUnderARestrictiveUmask: the kubeconfig ends
 // 0600 even when the umask would take the owner's write bit off a new file.
 // Mutation: drop the f.Chmod(0o600) -> the file is 0400 -> RED.
@@ -536,22 +538,84 @@ func TestWriteKubeconfigFileModeUnderARestrictiveUmask(t *testing.T) {
 	requireOwnKubeconfig(t, dest, servedKubeconfig)
 }
 
-// TestKubeconfigReplaceChownFailureKeepsTheFile: a chown the system
-// refuses fails the replacement with ErrChownFailed and leaves the
-// directory as it was, the old kubeconfig and no new file.
-// Mutation: skip the chown -> no error and the file replaced -> RED.
-func TestKubeconfigReplaceChownFailureKeepsTheFile(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root may give a file to any user")
+// TestApplyRemoteAccessKeepsTheCallersOwnership: ApplyRemoteAccess, as
+// the CLI calls it, leaves the rewritten kubeconfig to the calling user even
+// in a directory another user owns, such as /tmp: it hands the file to no
+// one. The test needs a directory owned by another user that it may write,
+// and skips without one.
+// Mutation: give the file to the owner of its directory -> the chown to
+// that owner fails, or as root succeeds -> RED.
+func TestApplyRemoteAccessKeepsTheCallersOwnership(t *testing.T) {
+	const dir = "/tmp"
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Skipf("no %s: %v", dir, err)
 	}
-	ws := newCheckout(t, filepath.Join(t.TempDir(), "ws"), "old kubeconfig\n")
-	before := snapshot(t, ws.dir)
-	d, err := openKubeconfigDir(ws.kubeconfig())
+	st, ok := info.Sys().(*syscall.Stat_t)
+	require.True(t, ok)
+	if int(st.Uid) == os.Getuid() {
+		t.Skipf("%s is owned by the calling user", dir)
+	}
+	f, err := os.CreateTemp(dir, "holodeck-kubeconfig-")
+	if err != nil {
+		t.Skipf("cannot create a file in %s: %v", dir, err)
+	}
+	dest := f.Name()
+	t.Cleanup(func() { _ = os.Remove(dest) })
+	_, err = f.WriteString(servedKubeconfig)
 	require.NoError(t, err)
-	defer d.close()
+	require.NoError(t, f.Close())
+	cfg := &v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{
+		Kubernetes: v1alpha1.Kubernetes{RemoteAccess: true},
+	}}
 
-	err = d.replace([]byte(servedKubeconfig), &fileOwner{uid: os.Getuid() + 1, gid: os.Getgid()})
+	require.NoError(t, ApplyRemoteAccess(cfg, "public.example.com", dest))
 
-	require.ErrorIs(t, err, ErrChownFailed)
-	require.Equal(t, before, snapshot(t, ws.dir))
+	requireOwnKubeconfig(t, dest, rewrittenKubeconfig)
+}
+
+// TestWriteKubeconfigFileRefusesANonRegularOutput: a path that names a
+// directory, a FIFO, or a symbolic link to one, such as /dev/stdout or a
+// shell's process substitution, is refused before anything is written: the
+// directory holds no new file and the entry at the path is as it was.
+// Mutation: replace whatever the path names -> the FIFO and link rows
+// succeed and the directory row fails another way -> RED.
+func TestWriteKubeconfigFileRefusesANonRegularOutput(t *testing.T) {
+	tests := []struct {
+		name string
+		// before puts the entry at dest, using a directory other outside
+		// the output's directory.
+		before func(t *testing.T, dest, other string)
+	}{
+		{name: "a directory", before: func(t *testing.T, dest, _ string) {
+			require.NoError(t, os.Mkdir(dest, 0o750))
+		}},
+		{name: "a FIFO", before: func(t *testing.T, dest, _ string) {
+			require.NoError(t, syscall.Mkfifo(dest, 0o600))
+		}},
+		{name: "a link to a FIFO", before: func(t *testing.T, dest, other string) {
+			fifo := filepath.Join(other, "fifo")
+			require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+			require.NoError(t, os.Symlink(fifo, dest))
+		}},
+		{name: "a link to a directory", before: func(t *testing.T, dest, other string) {
+			require.NoError(t, os.Symlink(other, dest))
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			ws, other := filepath.Join(base, "ws"), filepath.Join(base, "other")
+			require.NoError(t, os.Mkdir(ws, 0o750))
+			require.NoError(t, os.Mkdir(other, 0o750))
+			dest := filepath.Join(ws, "kubeconfig")
+			tc.before(t, dest, other)
+			before := snapshot(t, base)
+
+			err := WriteKubeconfigFile(dest, []byte(servedKubeconfig))
+
+			require.EqualError(t, err, dest+" exists and is not a regular file")
+			require.Equal(t, before, snapshot(t, base))
+		})
+	}
 }
