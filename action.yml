@@ -39,7 +39,7 @@ inputs:
     required: false
     default: 'false'
   github_token:
-    description: 'Token to read the GitHub Actions run of each VPC with (cleanup mode); needs actions: read'
+    description: 'Token to read the GitHub Actions run of each VPC with (cleanup mode). Grant the job permissions: actions: read; without it every VPC is kept and the step fails'
     required: false
     default: ${{ github.token }}
   aws_account_id:

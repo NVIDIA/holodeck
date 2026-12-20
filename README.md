@@ -176,6 +176,18 @@ holodeck delete <instance-id>
 holodeck cleanup vpc-12345678
 ```
 
+Without `--force`, cleanup asks the GitHub API (`GITHUB_API_URL`, default
+`https://api.github.com`) with `GITHUB_TOKEN` whether the GitHub Actions run
+that made the VPC finished, and keeps the VPC otherwise. The token needs
+`actions: read`. A workflow that runs the action's cleanup mode with the
+default `github_token` grants it to the job:
+
+```yaml
+permissions:
+  actions: read
+  contents: read
+```
+
 ### Example: Check status
 
 ```bash

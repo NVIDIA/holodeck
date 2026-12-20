@@ -266,6 +266,9 @@ on:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read # github_token reads the run of each VPC
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -287,8 +290,12 @@ every resource in it belong to Holodeck, to the account of the credentials
 otherwise. When `force_cleanup` is `false` (the default), it also reads, with
 `github_token`, the GitHub Actions run that the VPC's tags name, and deletes
 only when that run and every job of its tagged and latest attempts completed.
-A token without `actions: read`, a missing tag or any answer it cannot verify
-keeps the VPC. Set `force_cleanup` to `true` to skip the run check. See
+The default `github_token` needs `permissions: actions: read` on the job, as
+in the example above. Without it the API answers 403 or 404, the error names
+the missing permission, every VPC is kept and the step fails. A missing tag
+or any answer it cannot verify also keeps the VPC. On GitHub Enterprise
+Server the cleanup asks the instance's API, which `GITHUB_API_URL` names. Set
+`force_cleanup` to `true` to skip the run check. See
 [cleanup](../commands/cleanup.md#ownership) for each check.
 
 For a VPC that holds an EKS cluster, the cleanup tears each cluster down first

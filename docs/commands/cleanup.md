@@ -44,6 +44,10 @@ either check is kept, with nothing in it deleted.
 - `AWS_DEFAULT_REGION`: Fallback region if AWS_REGION is not set
 - `GITHUB_TOKEN`: GitHub token for the run check, with `actions: read` on the
   repository. Without it, only `--force` deletes.
+- `GITHUB_API_URL`: GitHub API the run check asks, `https://api.github.com`
+  when unset; GitHub Actions sets it, to the instance's API on GitHub
+  Enterprise Server. A URL that is not `https://<host>[/<path>]` is refused
+  before any request, so the token goes to that host only.
 
 ## Examples
 
@@ -108,18 +112,24 @@ permission is fixed: the checks run again, and it deletes what is left.
 ## GitHub Run Check
 
 Without `--force`, the VPC must carry the tags `GitHubRepository`
-(`owner/name`), `GitHubWorkflow`, `GitHubRunId`, `GitHubRunNumber`,
-`GitHubRunAttempt` and `CommitSHA`, which holodeck sets when it runs in GitHub
-Actions. The cleanup reads that run from the GitHub API with `GITHUB_TOKEN`
-and deletes only when:
+(`owner/name`), `GitHubWorkflow`, `GitHubRunId`, `GitHubRunNumber` and
+`GitHubRunAttempt`, which holodeck sets when it runs in GitHub Actions. The
+cleanup reads that run from the GitHub API at `GITHUB_API_URL` with
+`GITHUB_TOKEN` and deletes only when:
 
-- the run's ID, number, repository, workflow file and commit match the tags;
+- the run's ID, number, repository and workflow file match the tags;
 - the run is completed, and so is every job of the tagged attempt and of the
   latest attempt, on every page of their job lists.
 
 Any other answer keeps the VPC: a missing token or tag, an HTTP status other
 than 200, a redirect, a response that is not JSON, or a job list that is
-incomplete, repeated or for another run.
+incomplete, repeated or for another run. A 403 or 404 for the run names the
+`actions: read` permission the token lacks. The commit is not compared: a
+`pull_request` run reports the head of the pull request, not the merge
+commit that `CommitSHA` holds.
+
+A VPC that no longer exists in the account and region has nothing left to
+delete, so running the cleanup again after a full one succeeds.
 
 ## EKS Clusters
 
