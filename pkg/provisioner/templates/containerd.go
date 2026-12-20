@@ -219,9 +219,10 @@ const containerdSourceRuntimeFuncs = `
 # holodeck_install_runc URL SHA256 PREVIOUS_SHA256 DEST WORK_DIR
 # Installs the runc binary at URL to DEST once its SHA-256 matches SHA256.
 # An existing DEST is kept when it matches SHA256 with root ownership and
-# mode 0755. It is replaced only when it matches SHA256 or PREVIOUS_SHA256,
-# the release earlier holodeck versions installed. Any other file stops the
-# install, so a runtime holodeck did not install is never overwritten.
+# mode 0755. It is replaced only when it matches SHA256 or one of the
+# space-separated PREVIOUS_SHA256 digests, the releases earlier holodeck
+# versions installed. Any other file stops the install, so a runtime holodeck
+# did not install is never overwritten.
 holodeck_install_runc() {
     local url="$1" want="$2" prev="$3" dest="$4" work="$5"
     local have staged
@@ -236,9 +237,9 @@ holodeck_install_runc() {
             holodeck_log "INFO" "$COMPONENT" "runc at ${dest} matches sha256 ${want}"
             return 0
         fi
-        if [[ "$have" != "$want" ]] && [[ "$have" != "$prev" ]]; then
-            holodeck_error 5 "$COMPONENT" "Unexpected runc at ${dest} (sha256 ${have})" \
-                "Holodeck replaces only runc binaries it installed; move ${dest} aside, then rerun"
+        if [[ "$have" != "$want" ]] && [[ " ${prev} " != *" ${have} "* ]]; then
+            holodeck_error 5 "$COMPONENT" "Unexpected runc at ${dest} (sha256 ${have}): not a runc release holodeck recognizes" \
+                "Holodeck replaces runc 1.2.3, 1.2.6 and 1.3.0, which earlier versions installed, and no other binary; move ${dest} aside, then rerun"
         fi
         holodeck_log "INFO" "$COMPONENT" "Replacing runc at ${dest} (sha256 ${have})"
     fi
@@ -257,6 +258,40 @@ holodeck_install_runc() {
     holodeck_log "INFO" "$COMPONENT" "Installed runc at ${dest} (sha256 ${want})"
 }
 
+# holodeck_install_pinned_runc
+# Installs runc 1.6.1 at /usr/local/sbin/runc with holodeck_install_runc. The
+# digests come from the runc.sha256sum file of each release. Earlier holodeck
+# versions installed runc 1.2.3, 1.2.6 or 1.3.0 at the same path; those are
+# replaced.
+holodeck_install_pinned_runc() {
+    local version="1.6.1" arch want previous
+    case "$(uname -m)" in
+        x86_64|amd64)
+            arch="amd64"
+            want="6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"
+            previous="e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d"
+            previous+=" 0774f49d1b1eebb5849e644db5e4dc6f2b06cee05f13b3d17d5d6ba62d6f2ebc"
+            previous+=" 028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2"
+            ;;
+        aarch64|arm64)
+            arch="arm64"
+            want="ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"
+            previous="4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451"
+            previous+=" 12c612e2ebe6ca198de676ce75ed557e79fe6109032209bb8e25166c967fe170"
+            previous+=" 85c5e4e4f72e442c8c17bac07527cd4f961ee48e4f2b71797f7533c94f4a52b9"
+            ;;
+        *)
+            holodeck_error 2 "$COMPONENT" "No pinned runc release for $(uname -m)"
+            ;;
+    esac
+    (
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        holodeck_install_runc "https://github.com/opencontainers/runc/releases/download/v${version}/runc.${arch}" \
+            "$want" "$previous" /usr/local/sbin/runc "$work"
+    )
+}
+
 # holodeck_pin_runc_handler CONFIG RUNC
 # Sets BinaryName of the default CRI runc handler in CONFIG to RUNC, so the
 # handler runs that binary whatever the service's search path holds.
@@ -270,19 +305,6 @@ holodeck_pin_runc_handler() {
             "Check the runc options table in ${config}"
     fi
 }
-`
-
-// containerdSourceRuncInstall installs the pinned runc release. The digests
-// come from the signed runc.sha256sum of each release. RUNC_PREVIOUS_SHA256
-// is runc 1.2.3, which earlier holodeck versions installed.
-const containerdSourceRuncInstall = `
-RUNC_VERSION="1.6.1"
-case "${GO_ARCH}" in
-    amd64) RUNC_SHA256="6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"; RUNC_PREVIOUS_SHA256="e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d" ;;
-    arm64) RUNC_SHA256="ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"; RUNC_PREVIOUS_SHA256="4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451" ;;
-    *) holodeck_error 2 "$COMPONENT" "No pinned runc release for ${GO_ARCH}" ;;
-esac
-holodeck_install_runc "https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.${GO_ARCH}" "${RUNC_SHA256}" "${RUNC_PREVIOUS_SHA256}" /usr/local/sbin/runc "${WORK_DIR}"
 `
 
 // containerdGitTemplate builds and installs containerd from source.
@@ -302,6 +324,9 @@ if command -v containerd &>/dev/null; then
             INSTALLED_COMMIT=$(jq -r '.commit // empty' /etc/containerd/PROVENANCE.json)
             if [[ "$INSTALLED_COMMIT" == "$GIT_COMMIT" ]]; then
                 if holodeck_verify_containerd; then
+                    # The build is current; still replace a runc release
+                    # an earlier holodeck version installed.
+                    holodeck_install_pinned_runc
                     holodeck_log "INFO" "$COMPONENT" "Already installed from commit: ${GIT_COMMIT}"
                     exit 0
                 fi
@@ -359,7 +384,7 @@ holodeck_progress "$COMPONENT" 5 6 "Installing binaries"
 
 # Install the pinned runc release before containerd, so a failed or
 # tampered download stops the install before containerd is replaced.
-` + containerdSourceRuncInstall + `
+holodeck_install_pinned_runc
 sudo make install
 
 # Install CNI plugins if not present
@@ -471,6 +496,9 @@ if command -v containerd &>/dev/null; then
             INSTALLED_COMMIT=$(jq -r '.commit // empty' /etc/containerd/PROVENANCE.json)
             if [[ "$INSTALLED_COMMIT" == "$SHORT_COMMIT" ]]; then
                 if holodeck_verify_containerd; then
+                    # The build is current; still replace a runc release
+                    # an earlier holodeck version installed.
+                    holodeck_install_pinned_runc
                     holodeck_log "INFO" "$COMPONENT" "Already at latest: ${SHORT_COMMIT}"
                     exit 0
                 fi
@@ -519,7 +547,7 @@ holodeck_progress "$COMPONENT" 5 6 "Installing binaries"
 
 # Install the pinned runc release before containerd, so a failed or
 # tampered download stops the install before containerd is replaced.
-` + containerdSourceRuncInstall + `
+holodeck_install_pinned_runc
 sudo make install
 
 # Install CNI plugins if not present (same as git template)
