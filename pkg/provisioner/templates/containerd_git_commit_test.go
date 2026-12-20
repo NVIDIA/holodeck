@@ -267,3 +267,54 @@ git() {
 		})
 	}
 }
+
+// TestContainerdExecute_ChecksResolvedFullCommit checks that the git
+// template renders the resolved full SHA only when it is a full lowercase
+// SHA. An empty SHA is left to holodeck_git_checkout_commit, which stops
+// before any fetch.
+func TestContainerdExecute_ChecksResolvedFullCommit(t *testing.T) {
+	const sha = "1c4457e00facac03ce1d75f7b6777a7a851e5c41"
+	tests := []struct {
+		name    string
+		fullSHA string
+		wantErr string
+	}{
+		{name: "full SHA", fullSHA: sha},
+		{name: "no SHA", fullSHA: ""},
+		{
+			name:    "short SHA",
+			fullSHA: "1c4457e0",
+			wantErr: `containerd: resolved commit "1c4457e0" is not a 40-digit lowercase hex SHA`,
+		},
+		{
+			name:    "upper-case SHA",
+			fullSHA: strings.ToUpper(sha),
+			wantErr: `containerd: resolved commit "1C4457E00FACAC03CE1D75F7B6777A7A851E5C41" is not a 40-digit lowercase hex SHA`,
+		},
+		{
+			name:    "shell syntax",
+			fullSHA: `1c4457e0"; touch /tmp/x; "`,
+			wantErr: `containerd: resolved commit "1c4457e0\"; touch /tmp/x; \"" is not a 40-digit lowercase hex SHA`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Containerd{
+				Source:       "git",
+				GitRepo:      "https://github.com/containerd/containerd.git",
+				GitRef:       "v2.2.0",
+				GitCommit:    "1c4457e0",
+				GitCommitSHA: tt.fullSHA,
+			}
+			var buf bytes.Buffer
+			err := c.Execute(&buf, v1alpha1.Environment{})
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				assert.Empty(t, buf.String())
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, buf.String(), "\nGIT_COMMIT_SHA=\""+tt.fullSHA+"\"\n")
+		})
+	}
+}
