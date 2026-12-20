@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -46,6 +47,12 @@ import (
 // because it is a mount point, as a file bind-mounted into a container is,
 // or another file system, the file is written in place instead, provided
 // it is a regular file with one link.
+//
+// In /dev and /proc, and under them, nothing is created or renamed: path
+// must lead to an existing regular file, which is written in place. Their
+// entries are made by root or the kernel, so a link there is followed:
+// /dev/stdout and /dev/fd/1 lead to the file standard output is
+// redirected to.
 func WriteKubeconfigFile(path string, data []byte) error {
 	d, err := openKubeconfigDir(path)
 	if err != nil {
@@ -78,9 +85,12 @@ type kubeconfigDir struct {
 	// path is the kubeconfig path the caller gave, for messages.
 	path string
 	// dir is the directory's path with its symbolic links resolved.
-	dir   string
-	name  string
-	hooks kubeconfigHooks
+	dir  string
+	name string
+	// device: dir is /dev or /proc or under one, where the kubeconfig is
+	// read and written only through an existing name.
+	device bool
+	hooks  kubeconfigHooks
 }
 
 // openKubeconfigDir opens the directory that holds path.
@@ -133,7 +143,21 @@ func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, 
 		_ = root.Close()
 		return nil, fmt.Errorf("%s changed while it was opened", resolved)
 	}
-	return &kubeconfigDir{root: root, path: path, dir: resolved, name: name, hooks: hooks}, nil
+	return &kubeconfigDir{
+		root: root, path: path, dir: resolved, name: name,
+		device: inDeviceTree(resolved), hooks: hooks,
+	}, nil
+}
+
+// inDeviceTree reports whether dir, a path with no symbolic link, is /dev
+// or /proc or under one.
+func inDeviceTree(dir string) bool {
+	for _, top := range []string{"/dev", "/proc"} {
+		if dir == top || strings.HasPrefix(dir, top+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // close releases the directory handle.
@@ -144,9 +168,13 @@ func (d *kubeconfigDir) close() {
 // read returns the content of the kubeconfig after checking that it is a
 // regular file with one link, and reads the file it checked: a symbolic
 // link, a second hard link, or a file swapped in after the check, is not
-// read.
+// read. In /dev or /proc it reads the regular file the name leads to.
 func (d *kubeconfigDir) read() ([]byte, error) {
-	f, err := d.openChecked(os.O_RDONLY)
+	open := d.openChecked
+	if d.device {
+		open = d.openThrough
+	}
+	f, err := open(os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +219,28 @@ func (d *kubeconfigDir) openChecked(flag int) (*os.File, error) {
 	return f, nil
 }
 
+// openThrough opens the file the kubeconfig's name leads to, following
+// links, with flag, and fails unless it is a regular file. It creates
+// nothing. O_NONBLOCK and O_NOCTTY: a FIFO opens without waiting for the
+// other end and a terminal is not made the controlling one; both are
+// then refused.
+func (d *kubeconfigDir) openThrough(flag int) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(d.dir, d.name), flag|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s exists and is not a regular file", d.path)
+	}
+	return f, nil
+}
+
 // checkOutput fails when the kubeconfig's name holds something a write
 // must not replace: a directory, a FIFO, a device or a socket, or a
 // symbolic link to one, such as /dev/stdout or a shell's /dev/fd/63. A
@@ -222,13 +272,17 @@ func (d *kubeconfigDir) checkOutput() error {
 }
 
 // replace writes data to a new file in the directory, mode 0600, syncs it
-// and renames it to the kubeconfig's name. The new file is removed on any failure, which leaves
-// the kubeconfig as it was. When the rename fails because the kubeconfig is
-// a mount point or on another file system, replace writes the kubeconfig in
-// place instead.
+// and renames it to the kubeconfig's name. The new file is removed on any
+// failure, which leaves the kubeconfig as it was. When the rename fails
+// because the kubeconfig is a mount point or on another file system,
+// replace writes the kubeconfig in place instead. In /dev or /proc it only
+// writes, in place, the regular file the name leads to.
 func (d *kubeconfigDir) replace(data []byte) error {
 	if err := d.checkOutput(); err != nil {
 		return err
+	}
+	if d.device {
+		return d.writeThrough(data)
 	}
 	tmp := ".kubeconfig." + rand.Text()
 	f, err := d.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -264,6 +318,20 @@ func (d *kubeconfigDir) replace(data []byte) error {
 // rewritten.
 func (d *kubeconfigDir) overwrite(data []byte) error {
 	f, err := d.openChecked(os.O_WRONLY)
+	if err != nil {
+		return err
+	}
+	if err := d.rewrite(f, data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// writeThrough writes data in place to the regular file the kubeconfig's
+// name leads to, for a kubeconfig in /dev or /proc.
+func (d *kubeconfigDir) writeThrough(data []byte) error {
+	f, err := d.openThrough(os.O_WRONLY)
 	if err != nil {
 		return err
 	}
