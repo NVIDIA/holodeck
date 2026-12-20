@@ -384,17 +384,41 @@ holodeck_rpm_repo_requires_signed_metadata() {
     fi
 }
 
-# Update package cache
+# holodeck_install_rpm_repo STAGED FILE
+# Installs the downloaded repository file STAGED as FILE. Earlier holodeck
+# versions wrote FILE as STAGED with repo_gpgcheck=1 changed to
+# repo_gpgcheck=0; replace FILE when it is exactly that copy. Keep a FILE with
+# any other content, or a link, for its owner to review. The comparison uses
+# sha256sum: minimal RPM images do not install diffutils.
+holodeck_install_rpm_repo() {
+    local staged="$1" file="$2"
+    if [[ ! -e "$file" ]] && [[ ! -L "$file" ]]; then
+        sudo install -m 0644 "$staged" "$file"
+        return 0
+    fi
+    if [[ ! -L "$file" ]] && [[ -f "$file" ]] && \
+       [[ "$(sed 's/^repo_gpgcheck=1/repo_gpgcheck=0/' "$staged" | sha256sum)" == "$(sha256sum < "$file")" ]]; then
+        sudo install -m 0644 "$staged" "$file"
+        holodeck_log "INFO" "$COMPONENT" "Replaced ${file}, written by an earlier holodeck version with repo_gpgcheck=0"
+        return 0
+    fi
+    holodeck_log "WARN" "$COMPONENT" "Keeping ${file}: it differs from the file earlier holodeck versions wrote"
+}
+
+# Update package cache. DNF and YUM ask before they import the key a
+# repository names in gpgkey; the script has no terminal on stdin to answer,
+# so without -y the import is refused and the refresh fails with a repomd.xml
+# signature error.
 pkg_update() {
     case "${HOLODECK_PKG_MGR}" in
         apt)
             sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update
             ;;
         dnf)
-            sudo dnf makecache --refresh
+            sudo dnf -y makecache --refresh
             ;;
         yum)
-            sudo yum makecache
+            sudo yum -y makecache
             ;;
         *)
             holodeck_log "ERROR" "pkg" "Unsupported package manager: ${HOLODECK_PKG_MGR}"

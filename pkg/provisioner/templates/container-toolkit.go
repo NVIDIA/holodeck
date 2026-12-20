@@ -82,16 +82,18 @@ case "${HOLODECK_OS_FAMILY}" in
     amazon|rhel)
         # Amazon Linux / RHEL-based: Add NVIDIA dnf/yum repository. The
         # published file sets gpgcheck=0 and repo_gpgcheck=1, so packages
-        # are checked through the signed repository metadata.
+        # are checked through the signed repository metadata. Earlier
+        # holodeck versions wrote the file with repo_gpgcheck=0; download
+        # the published file again to replace that copy.
         CTK_REPO_FILE=/etc/yum.repos.d/nvidia-container-toolkit.repo
-        if [[ ! -f "${CTK_REPO_FILE}" ]]; then
+        if [[ ! -f "${CTK_REPO_FILE}" ]] || grep -qx 'repo_gpgcheck=0' "${CTK_REPO_FILE}"; then
             CTK_REPO_STAGED=$(mktemp)
             if ! curl -fsSL --proto '=https' --proto-redir '=https' -o "${CTK_REPO_STAGED}" \
                 "https://nvidia.github.io/libnvidia-container/${CHANNEL}/rpm/nvidia-container-toolkit.repo"; then
                 holodeck_error 3 "$COMPONENT" "Failed to download the NVIDIA Container Toolkit repository file"
             fi
             holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_STAGED}"
-            sudo install -m 0644 "${CTK_REPO_STAGED}" "${CTK_REPO_FILE}"
+            holodeck_install_rpm_repo "${CTK_REPO_STAGED}" "${CTK_REPO_FILE}"
             rm -f "${CTK_REPO_STAGED}"
         fi
         holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_FILE}"
