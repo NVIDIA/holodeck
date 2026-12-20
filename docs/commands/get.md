@@ -87,7 +87,9 @@ Every provider writes the kubeconfig the same way:
 - A file that the rename cannot replace because it is a mount point, as a
     file bind-mounted into a container is (a Docker `-v file:file` or a
     Kubernetes `subPath`), is written in place instead, provided it is a
-    regular file with one link.
+    regular file with one link. It is given mode `0600` before its content
+    is replaced, so a file whose mode the user cannot change, one of
+    another user, fails and keeps its content.
 
 ## get ssh-config
 

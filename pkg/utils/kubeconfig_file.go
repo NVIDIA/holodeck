@@ -261,34 +261,52 @@ func (d *kubeconfigDir) replace(data []byte) error {
 // overwrite writes data over the kubeconfig in place, for a kubeconfig a
 // rename cannot replace. The kubeconfig must be a regular file with one
 // link, and the file opened is checked to be that file before it is
-// truncated, given mode 0600 and written.
+// rewritten.
 func (d *kubeconfigDir) overwrite(data []byte) error {
 	f, err := d.openChecked(os.O_WRONLY)
 	if err != nil {
 		return err
 	}
-	if err := f.Truncate(0); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := d.fill(f, data); err != nil {
+	if err := d.rewrite(f, data); err != nil {
 		_ = f.Close()
 		return err
 	}
 	return f.Close()
 }
 
-// fill sets the mode of f, the new kubeconfig, to 0600 (the mode given to
-// the open is subject to the umask, and a file written in place keeps its
-// own), then writes data and syncs it. The owner stays the calling user.
-func (d *kubeconfigDir) fill(f *os.File, data []byte) error {
-	chmod := (*os.File).Chmod
-	if d.hooks.chmod != nil {
-		chmod = d.hooks.chmod
-	}
-	if err := chmod(f, 0o600); err != nil {
+// rewrite gives f, an existing file open for writing, mode 0600, and only
+// then truncates it, writes data and syncs it: a file the caller may write
+// but not change the mode of, one of another user, is left as it was.
+func (d *kubeconfigDir) rewrite(f *os.File, data []byte) error {
+	if err := d.chmod(f); err != nil {
 		return err
 	}
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	return writeSync(f, data)
+}
+
+// fill sets the mode of f, the new kubeconfig, to 0600 (the mode given to
+// the open is subject to the umask), then writes data and syncs it. The
+// owner stays the calling user.
+func (d *kubeconfigDir) fill(f *os.File, data []byte) error {
+	if err := d.chmod(f); err != nil {
+		return err
+	}
+	return writeSync(f, data)
+}
+
+// chmod gives f mode 0600.
+func (d *kubeconfigDir) chmod(f *os.File) error {
+	if d.hooks.chmod != nil {
+		return d.hooks.chmod(f, 0o600)
+	}
+	return f.Chmod(0o600)
+}
+
+// writeSync writes data to f and syncs it.
+func writeSync(f *os.File, data []byte) error {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
