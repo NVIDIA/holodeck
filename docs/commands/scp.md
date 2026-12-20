@@ -8,7 +8,10 @@ The `scp` command copies files to or from a Holodeck instance over SFTP.
 holodeck scp [flags] <source> <destination>
 ```
 
-Write the remote side as `<instance-id>:<path>`.
+Write the remote side as `<instance-id>:<path>`. A single-file copy writes the
+destination path itself and creates its parent directory when missing, so the
+destination names the file: a destination that is a directory fails with
+`is a directory`.
 
 ## Flags
 
@@ -21,13 +24,16 @@ Write the remote side as `<instance-id>:<path>`.
 
 ```bash
 # Copy a local file to the instance
-holodeck scp ./local-file.txt abc123:/home/ubuntu/
+holodeck scp ./local-file.txt abc123:/home/ubuntu/local-file.txt
+
+# Copy a file from the instance into a local directory
+holodeck scp abc123:/var/log/syslog ./logs/syslog
 
 # Copy a directory recursively
 holodeck scp -r ./config/ abc123:/home/ubuntu/config/
 
 # For multinode clusters, specify a node
-holodeck scp --node worker-0 ./script.sh abc123:/tmp/
+holodeck scp --node worker-0 ./script.sh abc123:/tmp/script.sh
 ```
 
 ## Recursive Copies
@@ -39,13 +45,15 @@ directory, which is created when missing. `abc123:up`, `abc123:up/`,
 On the local side, the copy reads and writes only inside the selected
 directory:
 
-- A relative symbolic link is followed while it resolves inside the directory.
+- A relative symbolic link to a file is followed while it resolves inside the
+  directory.
 - An absolute symbolic link, or a link that leads outside the directory, stops
   the copy with an error, even when it points back inside.
-- In an upload, an entry that is not a regular file, such as a FIFO, stops the
-  copy with an error.
-- In a download, a link already present in the destination is treated the
-  same way, so a download cannot write through it.
+- In an upload, an entry that is not a regular file, such as a FIFO or a link
+  to a directory, stops the copy with `is not a regular file`.
+- In a download, a link already present in the destination is followed only
+  while it is relative and resolves inside the directory, so a download cannot
+  write through a link that leads outside.
 
 On the remote side, the remote host resolves symbolic links:
 

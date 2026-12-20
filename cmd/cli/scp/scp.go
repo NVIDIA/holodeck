@@ -62,20 +62,21 @@ func (m command) build() *cli.Command {
 		ArgsUsage: "<source> <destination>",
 		Description: `Copy files to or from a Holodeck instance using SFTP.
 
-Use <instance-id>:<path> syntax to specify remote paths.
+Use <instance-id>:<path> syntax to specify remote paths. A single-file copy
+writes the destination path itself, so name the file there, not its directory.
 
 Examples:
   # Copy local file to remote instance
-  holodeck scp ./local-file.txt abc123:/home/ubuntu/
+  holodeck scp ./local-file.txt abc123:/home/ubuntu/local-file.txt
 
-  # Copy remote file to local directory
-  holodeck scp abc123:/var/log/syslog ./logs/
+  # Copy remote file into a local directory
+  holodeck scp abc123:/var/log/syslog ./logs/syslog
 
   # Copy directory recursively
   holodeck scp -r ./config/ abc123:/home/ubuntu/config/
 
   # For multinode clusters, specify a node
-  holodeck scp --node worker-0 ./script.sh abc123:/tmp/`,
+  holodeck scp --node worker-0 ./script.sh abc123:/tmp/script.sh`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "cachepath",
@@ -255,9 +256,10 @@ func (m command) upload(client *sftp.Client, src io.Reader, localName, remotePat
 }
 
 // copyDirToRemote uploads the tree under localPath. Entries are opened through
-// an os.Root, so a relative symlink is followed only while it resolves inside
-// localPath; an absolute symlink, or one that leads outside, stops the copy
-// with an error.
+// an os.Root, so a relative symlink to a file is followed only while it
+// resolves inside localPath; an absolute symlink, or one that leads outside,
+// stops the copy with an error. A link to a directory is not followed: like
+// any entry that is not a regular file, it stops the copy.
 func (m command) copyDirToRemote(client *sftp.Client, localPath, remotePath string) error {
 	root, err := os.OpenRoot(localPath)
 	if err != nil {
