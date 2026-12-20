@@ -415,6 +415,13 @@ func (c *KubeadmInitConfig) Execute(tpl *bytes.Buffer) error {
 	if err != nil {
 		return fmt.Errorf("failed to create kubernetes config: %w", err)
 	}
+	// Cluster init installs Calico with kubeadm whatever installer a single
+	// node would use, so it always needs the manifest digests.
+	k.CalicoOperatorSHA256, k.CalicoCustomResourcesSHA256, err = calicoManifestDigests(
+		c.Environment.Spec.Kubernetes, k.CalicoVersion)
+	if err != nil {
+		return fmt.Errorf("failed to create kubernetes config: %w", err)
+	}
 
 	data := struct {
 		*Kubernetes

@@ -1939,9 +1939,21 @@ func calicoManifestDigests(k v1alpha1.Kubernetes, version string) (string, strin
 
 // ValidateCalicoManifests returns the error rendering would return for the
 // Calico manifest digests of env, so a caller can reject env before any
-// instance exists.
+// instance exists. Calico is installed with kubeadm: always in cluster mode,
+// and in single-node mode when the installer is kubeadm.
 func ValidateCalicoManifests(env v1alpha1.Environment) error {
-	return nil
+	k := env.Spec.Kubernetes
+	if env.Spec.Cluster == nil {
+		if !k.Install || (k.KubernetesInstaller != "" && k.KubernetesInstaller != "kubeadm") {
+			return nil
+		}
+	}
+	version := k.CalicoVersion
+	if version == "" {
+		version = defaultCalicoVersion
+	}
+	_, _, err := calicoManifestDigests(k, version)
+	return err
 }
 
 // normalizeSHA256 returns a SHA-256 digest as lower-case hex without a
