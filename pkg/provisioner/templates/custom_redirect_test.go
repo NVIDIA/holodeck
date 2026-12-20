@@ -231,3 +231,21 @@ func TestFetchURL_StopsAfterTenRedirects(t *testing.T) {
 	assert.Nil(t, content)
 	assert.Equal(t, int32(10), hits.Load())
 }
+
+// TestFetchURL_MultiHopRedirectLeavesHTTPS checks the scheme rule against
+// the URL each hop leaves, not the first URL: an HTTP start that redirects
+// to HTTPS and then back to HTTP is refused at the second hop.
+func TestFetchURL_MultiHopRedirectLeavesHTTPS(t *testing.T) {
+	target := newCountingServer(t, false, redirectScript)
+	next := target.URL + "/script.sh"
+	secure := newRedirector(t, true, next)
+	middle := secure.URL + "/middle"
+	start := newRedirector(t, false, middle).URL + "/start"
+
+	content, err := fetchURLWith(secure.Client().Transport, start, "multi-hop", true)
+	assert.EqualError(t, err, fmt.Sprintf(
+		"custom template %q: failed to fetch %q: Get %q: refusing redirect from %s to %s: the redirect leaves HTTPS",
+		"multi-hop", start, next, middle, next))
+	assert.Nil(t, content)
+	assert.Equal(t, int32(0), target.hits.Load(), "the redirect target must not be contacted")
+}
