@@ -33,6 +33,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	meta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
@@ -367,9 +368,9 @@ func with(more []string, parts ...string) []string {
 
 // TestCreateCluster_RollsBackAfterAFailedCall injects an error into each
 // call an HA create makes after it created something. The create must
-// return the error and remove exactly what it created, in reverse dependency
-// order, and leave another environment and an earlier environment with the
-// same name untouched. The target group row is the reported case: the create
+// return the error, remove exactly what it created, in reverse dependency
+// order, record in a Degraded condition that it did, and leave another
+// environment and an earlier environment with the same name untouched. The target group row is the reported case: the create
 // left the VPC, both subnets, the Internet Gateway, the route table, both
 // security groups and the load balancer. HA creates no NAT Gateway or
 // Elastic IP.
@@ -417,7 +418,8 @@ func TestCreateCluster_RollsBackAfterAFailedCall(t *testing.T) {
 			injected := fmt.Errorf("injected: %s refused", tt.method)
 			f.Store.FailNext(tt.method, injected)
 
-			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), filepath.Join(t.TempDir(), "cache.yaml"))
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
 			mark := f.Store.CallCount()
 			err := p.Create()
 			if !errors.Is(err, injected) {
@@ -426,6 +428,11 @@ func TestCreateCluster_RollsBackAfterAFailedCall(t *testing.T) {
 
 			assertRequests(t, requestsSince(f, mark), rollbackRequests(t, w, tt.parts...))
 			assertLive(t, f, controls, "after the rollback")
+			degraded := meta.FindStatusCondition(readCache(t, cacheFile).Status.Conditions, v1alpha1.ConditionDegraded)
+			want := err.Error() + "; the resources the create made are deleted"
+			if degraded == nil || degraded.Status != metav1.ConditionTrue || degraded.Message != want {
+				t.Errorf("Degraded condition = %+v, want True with %q", degraded, want)
+			}
 		})
 	}
 }
@@ -565,7 +572,29 @@ func TestCreateCluster_RecordsEachResourceBeforeTheNextCall(t *testing.T) {
 		t.Errorf("conditions = %+v, want Available", env.Status.Conditions)
 	}
 	if env.Status.Cluster == nil || env.Status.Cluster.Phase != "Ready" || len(env.Status.Cluster.Nodes) != 4 {
-		t.Errorf("cluster status = %+v, want 4 nodes Ready", env.Status.Cluster)
+		t.Fatalf("cluster status = %+v, want 4 nodes Ready", env.Status.Cluster)
+	}
+	// Each node carries the addresses its running instance reports, and the
+	// Source/Destination Check is off on the interface of each of them.
+	for _, node := range env.Status.Cluster.Nodes {
+		inst, ok := f.Store.Instances[node.InstanceID]
+		if !ok {
+			t.Errorf("node %s records instance %q, which the create did not launch", node.Name, node.InstanceID)
+			continue
+		}
+		public, private := aws.ToString(inst.PublicIpAddress), aws.ToString(inst.PrivateIpAddress)
+		if public == "" || private == "" || node.PublicIP != public || node.PrivateIP != private {
+			t.Errorf("node %s records addresses %q and %q, want %q and %q", node.Name, node.PublicIP, node.PrivateIP, public, private)
+		}
+	}
+	modified := 0
+	for _, method := range f.Store.CallLog()[mark:] {
+		if method == "ModifyNetworkInterfaceAttribute" {
+			modified++
+		}
+	}
+	if modified != 4 {
+		t.Errorf("the create disabled the Source/Destination Check on %d interfaces, want 4", modified)
 	}
 }
 
