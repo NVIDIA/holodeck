@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -255,31 +256,87 @@ func (p *Provider) writeClusterRecord(conditions []metav1.Condition) error {
 // returns createErr when the rollback completes. Otherwise the cache file
 // keeps the record of every resource and a Degraded condition with both
 // errors, so holodeck delete can finish, and it returns both errors.
+//
+// A cache file write that fails does not stop the rollback. The error then
+// says the cache file could not be written and, when the rollback stopped,
+// names the resources the cache file does not record, since no delete can
+// find them from there.
 func (p *Provider) rollbackCluster(cache *ClusterCache, createErr error) error {
 	p.log.Warning("Creation failed, rolling back created resources...")
 	p.setClusterRecord(cache, "Failed", "Failed")
 	if err := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", createErr.Error())); err != nil {
-		p.log.Warning("Failed to record the failed create: %v", err)
+		p.log.Warning("%v; the cache file %s does not record: %s", err, p.cacheFile, strings.Join(p.unrecordedIDs(cache), ", "))
 	}
 
-	owned, err := p.verifyRecordedResources(p.ObjectMeta.Name, &cache.AWS, p.Environment.Status.Cluster, cache.TargetGroupArn)
-	if err == nil {
-		err = p.delete(&owned.cache, owned.instanceIDs, owned.nlb)
+	owned, rollbackErr := p.verifyRecordedResources(p.ObjectMeta.Name, &cache.AWS, p.Environment.Status.Cluster, cache.TargetGroupArn)
+	if rollbackErr == nil {
+		rollbackErr = p.delete(&owned.cache, owned.instanceIDs, owned.nlb)
 	}
-	if err == nil {
-		message := fmt.Sprintf("%v; the resources the create made are deleted", createErr)
-		if err := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", message)); err != nil {
-			p.log.Warning("Failed to record the rollback: %v", err)
-		}
+
+	message := fmt.Sprintf("%v; the resources the create made are deleted", createErr)
+	if rollbackErr != nil {
+		message = fmt.Sprintf("%v; error rolling back the create, the cache file %s records the resources that may remain: %v",
+			createErr, p.cacheFile, rollbackErr)
+	}
+	writeErr := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", message))
+	switch {
+	case rollbackErr == nil && writeErr == nil:
 		return createErr
+	case rollbackErr == nil:
+		return fmt.Errorf("%w; the resources the create made are deleted, but the cache file %s could not be written to say so: %w",
+			createErr, p.cacheFile, writeErr)
+	case writeErr == nil:
+		return fmt.Errorf("%w; error rolling back the create, the cache file %s records the resources that may remain: %w",
+			createErr, p.cacheFile, rollbackErr)
+	}
+	unrecorded := p.unrecordedIDs(cache)
+	if len(unrecorded) == 0 {
+		return fmt.Errorf("%w; error rolling back the create: %w; the cache file %s could not be written but records every resource the create made: %w",
+			createErr, rollbackErr, p.cacheFile, writeErr)
+	}
+	return fmt.Errorf("%w; error rolling back the create: %w; the cache file %s could not be written and does not record %s: %w",
+		createErr, rollbackErr, p.cacheFile, strings.Join(unrecorded, ", "), writeErr)
+}
+
+// unrecordedIDs returns the IDs of the resources in cache that the cache
+// file does not record, in the order the create makes them: all of them
+// when the cache file cannot be read.
+func (p *Provider) unrecordedIDs(cache *ClusterCache) []string {
+	var recorded []string
+	recordedLB := ""
+	if env, _, err := p.readCacheFile(); err == nil {
+		for _, prop := range env.Status.Properties {
+			recorded = append(recorded, prop.Value)
+		}
+		if env.Status.Cluster != nil {
+			for _, node := range env.Status.Cluster.Nodes {
+				recorded = append(recorded, node.InstanceID)
+			}
+			recordedLB = env.Status.Cluster.LoadBalancerDNS
+		}
 	}
 
-	err = fmt.Errorf("%w; error rolling back the create, the cache file %s records the resources that may remain: %w",
-		createErr, p.cacheFile, err)
-	if werr := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", err.Error())); werr != nil {
-		return fmt.Errorf("%w; %w", err, werr)
+	ids := []string{
+		cache.Vpcid, cache.Subnetid, cache.InternetGwid, cache.PublicSubnetid,
+		cache.PublicRouteTable, cache.RouteTable, cache.NatGatewayid, cache.EIPAllocationid,
+		cache.CPSecurityGroupid, cache.WorkerSecurityGroupid, cache.SecurityGroupid,
 	}
-	return err
+	// The cache file records the load balancer by its DNS name.
+	if cache.LoadBalancerDNS == "" || cache.LoadBalancerDNS != recordedLB {
+		ids = append(ids, cache.LoadBalancerArn)
+	}
+	ids = append(ids, cache.TargetGroupArn)
+	for _, inst := range slices.Concat(cache.ControlPlaneInstances, cache.WorkerInstances) {
+		ids = append(ids, inst.InstanceID)
+	}
+
+	var unrecorded []string
+	for _, id := range ids {
+		if id != "" && !slices.Contains(recorded, id) && !slices.Contains(unrecorded, id) {
+			unrecorded = append(unrecorded, id)
+		}
+	}
+	return unrecorded
 }
 
 // isHAEnabled returns true if HA is enabled for the cluster
