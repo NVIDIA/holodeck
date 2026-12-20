@@ -41,10 +41,15 @@ docker buildx imagetools inspect ghcr.io/nvidia/container-toolkit:<commit>-packa
 ```
 
 Holodeck pulls the image only by that digest, checks that the image was
-built from the resolved commit, and installs `libnvidia-container1`,
-`libnvidia-container-tools`, `nvidia-container-toolkit-base` and
-`nvidia-container-toolkit` for the host package format and architecture. If
-the image cannot be pulled, Holodeck builds from source.
+built from the full commit SHA the ref resolves to, and installs
+`libnvidia-container1`, `libnvidia-container-tools`,
+`nvidia-container-toolkit-base` and `nvidia-container-toolkit` for the host
+package format and architecture. If the image cannot be pulled, Holodeck
+builds from source.
+
+Holodeck pulls the image with the `docker` or `podman` CLI. A host with
+neither, such as one with the default `containerd` runtime or with
+`crio`, builds from source even when `imageDigest` is set.
 
 ```yaml
 spec:

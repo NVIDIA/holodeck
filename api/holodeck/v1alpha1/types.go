@@ -1057,7 +1057,9 @@ type CTKGitSpec struct {
 	// ImageDigest is the digest (sha256:<64 lowercase hex digits>) of a
 	// ghcr.io/nvidia/container-toolkit packaging image built from Ref.
 	// When set, the packages are installed from the image with this
-	// digest. When empty, the toolkit is built from source.
+	// digest. The image is pulled with the docker or podman CLI, so a host
+	// with neither, such as a containerd or CRI-O host, builds from source.
+	// When empty, the toolkit is built from source.
 	// +optional
 	ImageDigest string `json:"imageDigest,omitempty"`
 }

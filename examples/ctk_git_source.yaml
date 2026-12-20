@@ -4,6 +4,8 @@
 # Holodeck builds the toolkit from source. To install the packages from
 # a pre-built ghcr.io/nvidia/container-toolkit packaging image instead, set
 # git.imageDigest to the digest of an image built from the same commit.
+# The image is pulled with the docker or podman CLI; a host with neither,
+# such as a containerd or CRI-O host, builds from source.
 #
 # Supported ref formats:
 #   - Tags: v1.17.3, refs/tags/v1.17.3
