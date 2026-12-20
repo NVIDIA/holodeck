@@ -119,7 +119,9 @@ func (p *Provider) CreateCluster() error {
 
 	cache := &ClusterCache{AWS: AWS{AvailabilityZone: p.selectedAvailabilityZone}}
 
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Creating multinode cluster resources")
+	if err := p.recordTarget(&cache.AWS, "Creating multinode cluster resources"); err != nil {
+		return err
+	}
 
 	// Phase 1: Create VPC and networking (reuse existing functions)
 	if err := p.createVPC(&cache.AWS); err != nil {

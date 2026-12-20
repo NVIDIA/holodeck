@@ -44,6 +44,26 @@ holodeck delete 123e4567-e89b-12d3-a456-426614174000 --cachepath=/tmp/holodeck-c
 Successfully deleted instance 123e4567-e89b-12d3-a456-426614174000 (my-env)
 ```
 
+## AWS Environments
+
+For `provider: aws`, `create` records in the cache file, before it makes any
+resource, the region it acts in and the account ID of its credentials
+(`sts:GetCallerIdentity`). `delete` acts in the recorded region, whatever
+`AWS_REGION` says, and deletes nothing when the credentials belong to another
+account:
+
+```text
+error verifying the region and account of the cache file: the cache file records account 111122223333 in region us-west-2, the credentials belong to account 444455556666; no resources were deleted
+```
+
+A cache file from an earlier Holodeck records neither, so `delete` acts in
+`AWS_REGION`, else in the region of the spec. When none of the resources the
+cache file records exists there, `delete` keeps the cache file and fails:
+
+```text
+none of the resources the cache file records exist in region us-east-1 of account 111122223333, and the cache file records no region or account: rerun with AWS_REGION set to the region the environment was created in, and credentials of its account
+```
+
 ## EKS Environments
 
 For `provider: eks`, `delete` tears the environment down by the names and IDs

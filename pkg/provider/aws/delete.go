@@ -40,12 +40,18 @@ const (
 )
 
 // Delete deletes the EC2 instance and all associated resources. It acts only
-// on the resources the cache file records, and only after each of them passed
-// the ownership check in verifyRecordedResources.
+// on the resources the cache file records, only in the region and account
+// it records (checkTarget), and only after each of them passed the
+// ownership check in verifyRecordedResources. It keeps a cache file that
+// records no region or account and none of whose resources exists
+// (checkFound).
 func (p *Provider) Delete() error {
 	cacheEnv, cache, err := p.readCacheFile()
 	if err != nil {
 		return fmt.Errorf("error retrieving cache: %w", err)
+	}
+	if err := p.checkTarget(cache); err != nil {
+		return fmt.Errorf("error verifying the region and account of the cache file: %w", err)
 	}
 
 	// Status updates written during the delete start from the cached name
@@ -59,6 +65,9 @@ func (p *Provider) Delete() error {
 	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster)
 	if err != nil {
 		return fmt.Errorf("error verifying AWS resources recorded in the cache: %w", err)
+	}
+	if err := p.checkFound(cache, cacheEnv.Status.Cluster, owned); err != nil {
+		return err
 	}
 
 	if err := p.delete(&owned.cache, owned.instanceIDs, owned.nlb); err != nil {

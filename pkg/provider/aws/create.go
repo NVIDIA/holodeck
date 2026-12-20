@@ -78,6 +78,10 @@ func (p *Provider) Create() error {
 	}
 
 	cache := &AWS{AvailabilityZone: p.selectedAvailabilityZone}
+	if err := p.recordTarget(cache, "Creating AWS resources"); err != nil {
+		return err
+	}
+
 	var cleanupStack []cleanupFunc
 	var err error
 
@@ -92,10 +96,6 @@ func (p *Provider) Create() error {
 			}
 		}
 	}()
-
-	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Creating AWS resources"); err != nil {
-		p.log.Warning("Failed to update progressing condition: %v", err)
-	}
 
 	if err = p.createVPC(cache); err != nil {
 		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating VPC"); updateErr != nil {
