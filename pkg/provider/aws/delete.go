@@ -18,6 +18,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -79,20 +80,31 @@ func (p *Provider) Delete() error {
 		return fmt.Errorf("error destroying AWS resources: %w", err)
 	}
 
+	if err := p.updateTerminatedCondition(*p.Environment, &owned.cache); err != nil {
+		return fmt.Errorf("AWS resources deleted, error recording it in the cache file: %w", err)
+	}
 	return nil
 }
 
 // delete removes the given recorded resources: nlb (nil when there is none),
 // the instances in instanceIDs, then the security groups and VPC resources in
-// cache.
+// cache. A failed load balancer step does not stop the phases that follow:
+// it returns its errors with theirs.
 func (p *Provider) delete(cache *AWS, instanceIDs []string, nlb *ClusterCache) error {
 	// Phase 0: Delete Load Balancer (for clusters with HA)
+	var nlbErr error
 	if nlb != nil {
 		if err := p.deleteNLB(nlb); err != nil {
-			return fmt.Errorf("failed to delete load balancer (resources may be leaked): %w", err)
+			nlbErr = fmt.Errorf("failed to delete load balancer resources: %w", err)
 		}
 	}
+	return errors.Join(nlbErr, p.deleteInstancesAndNetwork(cache, instanceIDs))
+}
 
+// deleteInstancesAndNetwork terminates the instances in instanceIDs, then
+// deletes the security groups and VPC resources in cache. It stops at the
+// first failed phase.
+func (p *Provider) deleteInstancesAndNetwork(cache *AWS, instanceIDs []string) error {
 	// Phase 1: Terminate EC2 instances
 	if err := p.deleteEC2Instances(cache, instanceIDs); err != nil {
 		return fmt.Errorf("failed to delete EC2 instances: %w", err)
@@ -364,7 +376,7 @@ func (p *Provider) deleteVPCResources(cache *AWS) error {
 	//   3. Delete the role
 	// This requires adding an IAM client to the Provider struct.
 
-	return p.updateTerminatedCondition(*p.Environment, cache)
+	return nil
 }
 
 func (p *Provider) deleteNATGateway(cache *AWS) error {

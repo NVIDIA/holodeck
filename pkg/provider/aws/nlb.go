@@ -18,6 +18,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -259,8 +260,10 @@ func (p *Provider) registerTargets(cache *ClusterCache) error {
 }
 
 // deleteNLB deletes the listeners of the Network Load Balancer, its target
-// group, then the load balancer. It stops at the first error, so the load
-// balancer stays recorded until its target group is gone.
+// group, then the load balancer. A failed step does not stop the next one:
+// it returns the errors of every step, so the cache file keeps what is left
+// and a later delete finishes. Deleting the load balancer also deletes the
+// listeners a failed step left.
 func (p *Provider) deleteNLB(cache *ClusterCache) error {
 	if cache.LoadBalancerArn == "" && cache.TargetGroupArn == "" {
 		// No load balancer to delete
@@ -268,53 +271,45 @@ func (p *Provider) deleteNLB(cache *ClusterCache) error {
 	}
 
 	cancelLoading := p.log.Loading("Deleting Network Load Balancer")
-
-	// Delete listener first (if exists)
-	if cache.TargetGroupArn != "" {
-		if err := p.deleteListener(cache); err != nil {
-			cancelLoading(logger.ErrLoadingFailed)
-			return fmt.Errorf("error deleting listener: %w", err)
-		}
+	err := errors.Join(
+		p.deleteListener(cache),
+		p.deleteTargetGroup(cache),
+		p.deleteLoadBalancer(cache),
+	)
+	if err != nil {
+		cancelLoading(logger.ErrLoadingFailed)
+		return err
 	}
+	cancelLoading(nil)
+	return nil
+}
 
-	// Delete target group
-	if cache.TargetGroupArn != "" {
-		if err := p.deleteTargetGroup(cache); err != nil {
-			cancelLoading(logger.ErrLoadingFailed)
-			return fmt.Errorf("error deleting target group: %w", err)
-		}
-	}
-
+// deleteLoadBalancer deletes the load balancer.
+func (p *Provider) deleteLoadBalancer(cache *ClusterCache) error {
 	if cache.LoadBalancerArn == "" {
-		cancelLoading(nil)
 		return nil
-	}
-
-	// Delete load balancer
-	deleteLBInput := &elasticloadbalancingv2.DeleteLoadBalancerInput{
-		LoadBalancerArn: aws.String(cache.LoadBalancerArn),
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), elbv2APITimeout)
 	defer cancel()
 
-	_, err := p.elbv2.DeleteLoadBalancer(ctx, deleteLBInput)
+	_, err := p.elbv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{
+		LoadBalancerArn: aws.String(cache.LoadBalancerArn),
+	})
 	if err != nil {
 		if isNLBNotFoundError(err.Error()) {
 			p.log.Info("Load balancer %s already deleted", cache.LoadBalancerArn)
-			cancelLoading(nil)
 			return nil
 		}
-		cancelLoading(logger.ErrLoadingFailed)
-		return fmt.Errorf("error deleting load balancer: %w", err)
+		return fmt.Errorf("error deleting load balancer %s: %w", cache.LoadBalancerArn, err)
 	}
 
 	p.log.Info("Deleted Network Load Balancer: %s", cache.LoadBalancerArn)
-	cancelLoading(nil)
 	return nil
 }
 
-// deleteListener deletes the listener associated with the load balancer
+// deleteListener deletes the listeners of the load balancer. A failed delete
+// does not stop the next one; it returns the errors of all of them.
 func (p *Provider) deleteListener(cache *ClusterCache) error {
 	if cache.LoadBalancerArn == "" {
 		return nil
@@ -333,10 +328,11 @@ func (p *Provider) deleteListener(cache *ClusterCache) error {
 		if isListenerNotFoundError(err.Error()) || isNLBNotFoundError(err.Error()) {
 			return nil
 		}
-		return fmt.Errorf("error describing listeners: %w", err)
+		return fmt.Errorf("error describing the listeners of load balancer %s: %w", cache.LoadBalancerArn, err)
 	}
 
 	// Delete all listeners
+	var errs []error
 	for _, listener := range describeOutput.Listeners {
 		deleteInput := &elasticloadbalancingv2.DeleteListenerInput{
 			ListenerArn: listener.ListenerArn,
@@ -351,11 +347,11 @@ func (p *Provider) deleteListener(cache *ClusterCache) error {
 				p.log.Info("Listener %s already deleted", aws.ToString(listener.ListenerArn))
 				continue
 			}
-			return fmt.Errorf("error deleting listener %s: %w", aws.ToString(listener.ListenerArn), err)
+			errs = append(errs, fmt.Errorf("error deleting listener %s: %w", aws.ToString(listener.ListenerArn), err))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // deleteTargetGroup deletes the target group
@@ -410,7 +406,7 @@ func (p *Provider) deleteTargetGroup(cache *ClusterCache) error {
 			p.log.Info("Target group %s already deleted", cache.TargetGroupArn)
 			return nil
 		}
-		return fmt.Errorf("error deleting target group: %w", err)
+		return fmt.Errorf("error deleting target group %s: %w", cache.TargetGroupArn, err)
 	}
 
 	return nil
