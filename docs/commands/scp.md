@@ -47,10 +47,13 @@ directory:
 - In a download, a link already present in the destination is treated the
   same way, so a download cannot write through it.
 
-On the remote side, the remote host resolves symbolic links, as `scp -r` does:
+On the remote side, the remote host resolves symbolic links:
 
-- A remote link to a file is downloaded as the file it points to, wherever
-  that file is on the instance.
-- A remote link to a directory stops the copy with an error.
+- A remote link to a regular file is downloaded as the file it points to,
+  wherever that file is on the instance, as with `scp -r`.
+- A remote entry that is not a regular file, or a link to one, such as a FIFO,
+  a device or a directory, stops the copy with `is not a regular file` before a
+  local file is created for it. `scp -r` instead reports a FIFO or a device and
+  copies the rest, and it follows a link to a directory.
 - Each name in a remote directory listing must be a single path element; any
   other name stops the copy.

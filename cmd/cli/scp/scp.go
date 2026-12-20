@@ -376,9 +376,11 @@ func (m command) download(client *sftp.Client, remotePath, localName string, cre
 // copyDirFromRemote downloads the tree under remotePath into localPath. Each
 // name in a remote listing must be a single path element, so every path the
 // client requests is under remotePath. The remote host resolves remote
-// symlinks itself, so a link to a file is followed wherever it points, as with
-// scp -r. Local files are created through an os.Root, so a link that already
-// exists under localPath cannot redirect a write outside it.
+// symlinks itself, so a link to a regular file is followed wherever it points,
+// as with scp -r. An entry that is not a regular file, or a link to one, stops
+// the copy before it is opened. Local files are created through an os.Root, so
+// a link that already exists under localPath cannot redirect a write outside
+// it.
 func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath string) error {
 	if err := os.MkdirAll(localPath, 0750); err != nil {
 		return fmt.Errorf("failed to create local directory: %w", err)
@@ -418,6 +420,18 @@ func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath st
 				continue
 			}
 
+			// Stat follows a remote link to its target. Opening a FIFO
+			// blocks the remote server and a device such as /dev/zero never
+			// ends, so only a regular file is opened.
+			remoteName := path.Join(remotePath, rel)
+			info, err := client.Stat(remoteName)
+			if err != nil {
+				return fmt.Errorf("failed to stat remote file %s: %w", remoteName, err)
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s is not a regular file", remoteName)
+			}
+
 			create := func() (*os.File, error) {
 				f, err := root.Create(localName)
 				if err != nil {
@@ -425,7 +439,7 @@ func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath st
 				}
 				return f, nil
 			}
-			if err := m.download(client, path.Join(remotePath, rel), filepath.Join(localPath, localName), create); err != nil {
+			if err := m.download(client, remoteName, filepath.Join(localPath, localName), create); err != nil {
 				return err
 			}
 		}
