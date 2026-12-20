@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -34,12 +35,17 @@ import (
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 )
 
-// SHA-256 digests from the signed runc.sha256sum file of each release.
+// SHA-256 digests from the runc.sha256sum file of each release. Earlier
+// holodeck versions installed 1.2.3, 1.2.6 or 1.3.0 at /usr/local/sbin/runc.
 const (
 	runc161AMD64SHA256 = "6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"
 	runc161ARM64SHA256 = "ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"
 	runc123AMD64SHA256 = "e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d"
 	runc123ARM64SHA256 = "4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451"
+	runc126AMD64SHA256 = "0774f49d1b1eebb5849e644db5e4dc6f2b06cee05f13b3d17d5d6ba62d6f2ebc"
+	runc126ARM64SHA256 = "12c612e2ebe6ca198de676ce75ed557e79fe6109032209bb8e25166c967fe170"
+	runc130AMD64SHA256 = "028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2"
+	runc130ARM64SHA256 = "85c5e4e4f72e442c8c17bac07527cd4f961ee48e4f2b71797f7533c94f4a52b9"
 )
 
 func renderContainerdSource(t *testing.T, source v1alpha1.RuntimeSource) string {
@@ -67,24 +73,152 @@ func fixtureSHA256(b []byte) string {
 }
 
 func TestContainerdSourceTemplates_PinRuncRelease(t *testing.T) {
+	const url = "https://github.com/opencontainers/runc/releases/download/v1.6.1/runc."
+	arches := []struct {
+		machine    string
+		wantCode   int
+		wantCall   string
+		wantOutput string
+	}{
+		{
+			machine: "x86_64",
+			wantCall: url + "amd64|" + runc161AMD64SHA256 + "|" +
+				runc123AMD64SHA256 + " " + runc126AMD64SHA256 + " " + runc130AMD64SHA256 + "|/usr/local/sbin/runc",
+		},
+		{
+			machine: "aarch64",
+			wantCall: url + "arm64|" + runc161ARM64SHA256 + "|" +
+				runc123ARM64SHA256 + " " + runc126ARM64SHA256 + " " + runc130ARM64SHA256 + "|/usr/local/sbin/runc",
+		},
+		{
+			machine:    "riscv64",
+			wantCode:   2,
+			wantOutput: "[ERROR] [containerd] No pinned runc release for riscv64\n",
+		},
+	}
 	for _, source := range []v1alpha1.RuntimeSource{v1alpha1.RuntimeSourceGit, v1alpha1.RuntimeSourceLatest} {
-		t.Run(string(source), func(t *testing.T) {
-			out := renderContainerdSource(t, source)
+		out := renderContainerdSource(t, source)
+		// The release is checked and installed right before containerd.
+		assert.Contains(t, out, "\nholodeck_install_pinned_runc\nsudo make install\n", source)
+		fn := extractShellFunc(t, out, "holodeck_install_pinned_runc")
 
-			assert.NotContains(t, out, `RUNC_VERSION="1.2.3"`)
-			assert.Contains(t, out, `RUNC_VERSION="1.6.1"`)
-			assert.Contains(t, out,
-				`amd64) RUNC_SHA256="`+runc161AMD64SHA256+`"; RUNC_PREVIOUS_SHA256="`+runc123AMD64SHA256+`" ;;`)
-			assert.Contains(t, out,
-				`arm64) RUNC_SHA256="`+runc161ARM64SHA256+`"; RUNC_PREVIOUS_SHA256="`+runc123ARM64SHA256+`" ;;`)
+		for _, a := range arches {
+			t.Run(string(source)+"/"+a.machine, func(t *testing.T) {
+				dir := t.TempDir()
+				calls := filepath.Join(dir, "calls")
+				res := runShell(t, dir, []string{"CALLS=" + calls, "TMPDIR=" + dir}, fn+`
+uname() { [[ "$1" == -m ]] && echo `+a.machine+`; }
+holodeck_install_runc() {
+    printf '%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" >> "$CALLS"
+    [[ -d "$5" ]] && printf '%s\n' "$5" >> "$CALLS"
+}
+COMPONENT=containerd
+holodeck_install_pinned_runc
+`)
+				require.Equal(t, a.wantCode, res.Code, res.Output)
+				assert.Equal(t, a.wantOutput, res.Output)
+				if a.wantCall == "" {
+					_, err := os.Stat(calls)
+					assert.True(t, os.IsNotExist(err), "holodeck_install_runc must not run")
+					return
+				}
+				got, err := os.ReadFile(calls) //nolint:gosec // G304: calls is in t.TempDir
+				require.NoError(t, err)
+				lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
+				require.Len(t, lines, 2, "the call and its existing work directory")
+				assert.Equal(t, a.wantCall, lines[0])
+				assert.True(t, strings.HasPrefix(lines[1], dir+"/"), "work directory %s is under TMPDIR", lines[1])
+				_, err = os.Stat(lines[1]) //nolint:gosec // G703: the path is checked to be under t.TempDir above
+				assert.True(t, os.IsNotExist(err), "work directory must be removed: %v", err)
+			})
+		}
+	}
+}
 
-			call := `holodeck_install_runc ` +
-				`"https://github.com/opencontainers/runc/releases/download/v${RUNC_VERSION}/runc.${GO_ARCH}" ` +
-				`"${RUNC_SHA256}" "${RUNC_PREVIOUS_SHA256}" /usr/local/sbin/runc "${WORK_DIR}"`
-			require.Contains(t, out, call)
-			// The release is checked before containerd is installed.
-			assert.Less(t, strings.Index(out, call), strings.Index(out, "sudo make install"))
-		})
+// earlyExitBlock returns the "already installed" check of a rendered
+// containerd source template: from its comment to the build dependency step,
+// with the provenance file moved to provenance.
+func earlyExitBlock(t *testing.T, script, comment, provenance string) string {
+	t.Helper()
+	start := strings.Index(script, comment)
+	require.GreaterOrEqual(t, start, 0, "rendered script has no %q", comment)
+	end := strings.Index(script[start:], `holodeck_progress "$COMPONENT" 2 6 "Installing build dependencies"`)
+	require.Greater(t, end, 0, "early exit block is not followed by the dependency step")
+	return strings.ReplaceAll(script[start:start+end], "/etc/containerd/PROVENANCE.json", provenance)
+}
+
+// A host already built from the requested commit must still get the pinned
+// runc release, since earlier versions installed an older one.
+func TestContainerdSourceTemplates_EarlyExitInstallsRunc(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not available")
+	}
+	sources := []struct {
+		source  v1alpha1.RuntimeSource
+		comment string
+		done    string
+	}{
+		{v1alpha1.RuntimeSourceGit, "# Check if already installed with this commit", "Already installed from commit: 1c4457e0"},
+		{v1alpha1.RuntimeSourceLatest, "# Check if already at latest", "Already at latest: 1c4457e0"},
+	}
+	tests := []struct {
+		name       string
+		installed  string
+		runc       string
+		wantCode   int
+		wantCalls  string
+		wantOutput string
+	}{
+		{
+			name:       "same commit installs runc, then stops",
+			installed:  "1c4457e0",
+			runc:       ":",
+			wantCalls:  "runc\n",
+			wantOutput: "[INFO] [containerd] DONE\n",
+		},
+		{
+			name:      "same commit with a failed runc install stops with its error",
+			installed: "1c4457e0",
+			runc:      "exit 5",
+			wantCode:  5,
+			wantCalls: "runc\n",
+		},
+		{
+			name:      "other commit continues to the build",
+			installed: "0badc0de",
+			runc:      ":",
+			wantCalls: "build\n",
+		},
+	}
+	for _, src := range sources {
+		out := renderContainerdSource(t, src.source)
+		for _, tc := range tests {
+			t.Run(string(src.source)+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				bin := filepath.Join(dir, "bin")
+				require.NoError(t, os.Mkdir(bin, 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(bin, "containerd"), []byte("#!/bin/sh\n"), 0o755)) //nolint:gosec // G306: an executable fixture
+				provenance := filepath.Join(dir, "PROVENANCE.json")
+				require.NoError(t, os.WriteFile(provenance, []byte(`{"commit":"`+tc.installed+`"}`), 0o600))
+				calls := filepath.Join(dir, "calls")
+
+				script := `
+holodeck_verify_containerd() { return 0; }
+holodeck_install_pinned_runc() { printf 'runc\n' >> "$CALLS"; ` + tc.runc + `; }
+COMPONENT=containerd
+GIT_COMMIT=1c4457e0
+SHORT_COMMIT=1c4457e0
+` + earlyExitBlock(t, out, src.comment, provenance) + `
+printf 'build\n' >> "$CALLS"
+`
+				res := runShell(t, dir, []string{"CALLS=" + calls, "PATH=" + bin + ":" + os.Getenv("PATH")}, script)
+				assert.Equal(t, tc.wantCode, res.Code, res.Output)
+				assert.Equal(t, strings.ReplaceAll(tc.wantOutput, "DONE", src.done), res.Output)
+				got, err := os.ReadFile(calls) //nolint:gosec // G304: calls is in t.TempDir
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantCalls, string(got))
+			})
+		}
 	}
 }
 
@@ -142,8 +276,12 @@ func TestHolodeckInstallRunc(t *testing.T) {
 
 	release := []byte("#!/bin/sh\necho runc 1.6.1 fixture\n")
 	previous := []byte("#!/bin/sh\necho runc 1.2.3 fixture\n")
+	previous130 := []byte("#!/bin/sh\necho runc 1.3.0 fixture\n")
 	foreign := []byte("#!/bin/sh\necho operator runc\n")
-	want, prev := fixtureSHA256(release), fixtureSHA256(previous)
+	want := fixtureSHA256(release)
+	// The earlier releases, as the template passes them: one argument,
+	// digests separated by spaces.
+	prev := fixtureSHA256(previous) + " " + fixtureSHA256([]byte("#!/bin/sh\necho runc 1.2.6 fixture\n")) + " " + fixtureSHA256(previous130)
 
 	type setup func(t *testing.T, dest string)
 	writeDest := func(content []byte, mode os.FileMode) setup {
@@ -203,6 +341,14 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			wantRequests: 1,
 		},
 		{
+			name:         "last of the earlier releases is replaced",
+			served:       release,
+			existing:     writeDest(previous130, 0o755),
+			wantDest:     release,
+			wantMode:     0o755,
+			wantRequests: 1,
+		},
+		{
 			name:         "matching release with expected metadata is kept without a download",
 			served:       release,
 			existing:     writeDest(release, 0o755),
@@ -223,7 +369,7 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			served:       release,
 			existing:     writeDest(foreign, 0o755),
 			wantCode:     5,
-			wantOutput:   "Unexpected runc at",
+			wantOutput:   "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes\n",
 			wantDest:     foreign,
 			wantMode:     0o755,
 			wantRequests: 0,
@@ -262,7 +408,7 @@ func TestHolodeckInstallRunc(t *testing.T) {
 
 			assert.Equal(t, tc.wantCode, res.Code, res.Output)
 			if tc.wantOutput != "" {
-				assert.Contains(t, res.Output, tc.wantOutput)
+				assert.Contains(t, res.Output, strings.ReplaceAll(tc.wantOutput, "DEST", dest))
 			}
 			assert.Equal(t, tc.wantRequests, fx.requests.Load(), "requests to the fixture server")
 			assert.Zero(t, fx.httpRequests.Load(), "requests over plain HTTP")
