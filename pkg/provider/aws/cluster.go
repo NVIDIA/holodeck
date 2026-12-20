@@ -664,19 +664,6 @@ func (p *Provider) createWorkerInstances(cache *ClusterCache) error {
 	return nil
 }
 
-// createInstances creates multiple EC2 instances with the specified role
-func (p *Provider) createInstances(
-	cache *ClusterCache,
-	count int,
-	role NodeRole,
-	instanceType string,
-	rootVolumeSizeGB *int32,
-	os string,
-	image *v1alpha1.Image,
-) ([]InstanceInfo, error) {
-	return p.launchInstances(cache, count, role, instanceType, rootVolumeSizeGB, os, image, nil)
-}
-
 // instanceEvent reports on one instance launchInstances starts: once
 // RunInstances returned its ID (done false), then once it is running and
 // described, or failed (done true).
