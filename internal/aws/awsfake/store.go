@@ -167,8 +167,8 @@ type Store struct {
 	clusterEndpoints map[string]clusterEndpoint
 	nextEndpoint     *clusterEndpoint
 
-	// strictDependencies makes DeleteRouteTable refuse a route table that
-	// still has a subnet association (StrictDependencies).
+	// strictDependencies makes deletes refuse a resource another one still
+	// depends on (StrictDependencies).
 	strictDependencies bool
 
 	// Scripted NAT gateway state (createNATGateway poll loop). natScript is the
@@ -476,9 +476,12 @@ func (s *Store) SetClock(now func() time.Time) {
 	s.now = now
 }
 
-// StrictDependencies makes DeleteRouteTable fail with "DependencyViolation"
-// while the route table still has a non-main subnet association, as the real
-// API does. It is opt-in: the aws provider's create rollback deletes its
+// StrictDependencies makes deletes refuse a resource another one still
+// depends on, as the real API does: DeleteRouteTable fails with
+// "DependencyViolation" while the route table has a non-main subnet
+// association, DeleteSubnet while a load balancer uses the subnet, and
+// DeleteTargetGroup fails with "ResourceInUse" while a listener forwards to
+// the target group. It is opt-in: the aws provider's create rollback deletes its
 // route table before the subnets (NVIDIA/holodeck#952), so on by default it
 // would turn the mock E2E rollback entries red.
 func (s *Store) StrictDependencies() {

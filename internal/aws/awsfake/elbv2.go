@@ -67,6 +67,9 @@ func (f *FakeELBv2) CreateLoadBalancer(ctx context.Context, params *elasticloadb
 			lb.VpcId = sn.VpcId
 		}
 	}
+	for _, subnet := range params.Subnets {
+		lb.AvailabilityZones = append(lb.AvailabilityZones, elbv2types.AvailabilityZone{SubnetId: aws.String(subnet)})
+	}
 	f.store.LoadBalancers[arn] = &lb
 	return &elasticloadbalancingv2.CreateLoadBalancerOutput{LoadBalancers: []elbv2types.LoadBalancer{lb}}, nil
 }
@@ -122,6 +125,16 @@ func (f *FakeELBv2) DeleteLoadBalancer(ctx context.Context, params *elasticloadb
 	}
 	delete(f.store.LoadBalancers, arn)
 	delete(f.store.ELBv2Tags, arn)
+	// Deleting a load balancer also deletes its listeners, so no target
+	// group lists it any more.
+	for listenerArn, l := range f.store.Listeners {
+		if aws.ToString(l.LoadBalancerArn) == arn {
+			delete(f.store.Listeners, listenerArn)
+		}
+	}
+	for _, tg := range f.store.TargetGroups {
+		tg.LoadBalancerArns = slices.DeleteFunc(tg.LoadBalancerArns, func(used string) bool { return used == arn })
+	}
 	return &elasticloadbalancingv2.DeleteLoadBalancerOutput{}, nil
 }
 
@@ -216,6 +229,13 @@ func (f *FakeELBv2) DeleteTargetGroup(ctx context.Context, params *elasticloadba
 	if _, ok := f.store.TargetGroups[arn]; !ok {
 		return nil, fmt.Errorf("TargetGroupNotFound: %s", arn)
 	}
+	if f.store.strictDependencies {
+		for _, l := range f.store.Listeners {
+			if slices.Contains(forwardTargetGroups(l.DefaultActions), arn) {
+				return nil, fmt.Errorf("ResourceInUse: Target group '%s' is currently in use by a listener or a rule", arn)
+			}
+		}
+	}
 	delete(f.store.TargetGroups, arn)
 	delete(f.store.RegisteredTargets, arn)
 	delete(f.store.ELBv2Tags, arn)
@@ -274,6 +294,7 @@ func (f *FakeELBv2) CreateListener(ctx context.Context, params *elasticloadbalan
 		LoadBalancerArn: params.LoadBalancerArn,
 		Port:            params.Port,
 		Protocol:        params.Protocol,
+		DefaultActions:  params.DefaultActions,
 	}
 	f.store.Listeners[arn] = &l
 
@@ -281,20 +302,9 @@ func (f *FakeELBv2) CreateListener(ctx context.Context, params *elasticloadbalan
 	// records in TargetGroup.LoadBalancerArns; DescribeTargetGroups(LoadBalancerArn)
 	// filters on it. Record it here so that filter works (delete.go:86).
 	lbArn := aws.ToString(params.LoadBalancerArn)
-	for _, action := range params.DefaultActions {
-		var tgArns []string
-		if action.TargetGroupArn != nil {
-			tgArns = append(tgArns, aws.ToString(action.TargetGroupArn))
-		}
-		if action.ForwardConfig != nil {
-			for _, tgt := range action.ForwardConfig.TargetGroups {
-				tgArns = append(tgArns, aws.ToString(tgt.TargetGroupArn))
-			}
-		}
-		for _, tgArn := range tgArns {
-			if tg, ok := f.store.TargetGroups[tgArn]; ok && !slices.Contains(tg.LoadBalancerArns, lbArn) {
-				tg.LoadBalancerArns = append(tg.LoadBalancerArns, lbArn)
-			}
+	for _, tgArn := range forwardTargetGroups(params.DefaultActions) {
+		if tg, ok := f.store.TargetGroups[tgArn]; ok && !slices.Contains(tg.LoadBalancerArns, lbArn) {
+			tg.LoadBalancerArns = append(tg.LoadBalancerArns, lbArn)
 		}
 	}
 
@@ -326,11 +336,47 @@ func (f *FakeELBv2) DeleteListener(ctx context.Context, params *elasticloadbalan
 		return nil, err
 	}
 	arn := aws.ToString(params.ListenerArn)
-	if _, ok := f.store.Listeners[arn]; !ok {
+	l, ok := f.store.Listeners[arn]
+	if !ok {
 		return nil, fmt.Errorf("ListenerNotFound: %s", arn)
 	}
 	delete(f.store.Listeners, arn)
+	// A target group lists the load balancer only while one of its
+	// listeners still forwards to it.
+	lbArn := aws.ToString(l.LoadBalancerArn)
+	for _, tgArn := range forwardTargetGroups(l.DefaultActions) {
+		tg, ok := f.store.TargetGroups[tgArn]
+		if !ok {
+			continue
+		}
+		stillUsed := false
+		for _, other := range f.store.Listeners {
+			if aws.ToString(other.LoadBalancerArn) == lbArn && slices.Contains(forwardTargetGroups(other.DefaultActions), tgArn) {
+				stillUsed = true
+			}
+		}
+		if !stillUsed {
+			tg.LoadBalancerArns = slices.DeleteFunc(tg.LoadBalancerArns, func(used string) bool { return used == lbArn })
+		}
+	}
 	return &elasticloadbalancingv2.DeleteListenerOutput{}, nil
+}
+
+// forwardTargetGroups returns the ARNs of the target groups actions forward
+// to.
+func forwardTargetGroups(actions []elbv2types.Action) []string {
+	var arns []string
+	for _, action := range actions {
+		if action.TargetGroupArn != nil {
+			arns = append(arns, aws.ToString(action.TargetGroupArn))
+		}
+		if action.ForwardConfig != nil {
+			for _, tgt := range action.ForwardConfig.TargetGroups {
+				arns = append(arns, aws.ToString(tgt.TargetGroupArn))
+			}
+		}
+	}
+	return arns
 }
 
 // ---- Tags ----
