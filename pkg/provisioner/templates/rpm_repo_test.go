@@ -202,21 +202,6 @@ func TestHolodeckInstallRPMRepo(t *testing.T) {
 	}
 }
 
-// rpmRepoSection returns the "amazon|rhel)" case of a rendered package-mode
-// Toolkit script, wrapped in its case statement, with /etc/yum.repos.d/
-// replaced by reposDir.
-func rpmRepoSection(t *testing.T, script, reposDir string) string {
-	t.Helper()
-	const head = "\n    amazon|rhel)\n"
-	start := strings.Index(script, head)
-	require.GreaterOrEqual(t, start, 0, "rendered script has no amazon|rhel case")
-	end := strings.Index(script[start:], "\n        ;;\n")
-	require.GreaterOrEqual(t, end, 0, "amazon|rhel case is not closed")
-	body := script[start : start+end+len("\n        ;;\n")]
-	body = strings.ReplaceAll(body, "/etc/yum.repos.d/", reposDir+"/")
-	return "case \"$HOLODECK_OS_FAMILY\" in" + body + "esac\n"
-}
-
 // rpmRepoStubs stand in for the network and the package manager: curl
 // records its URL and serves $PUBLISHED, pkg_update records that it ran.
 const rpmRepoStubs = `
@@ -236,8 +221,31 @@ curl() {
 }
 `
 
+// ctkHostStubs stand in for a GPU host. nvidia-ctk prints $CTK_VERSION, so
+// an empty CTK_VERSION is a host without a working Toolkit; installing the
+// package sets it. Package installs and the installed mark are recorded.
+const ctkHostStubs = `
+lspci() { printf '00:1e.0 3D controller: NVIDIA Corporation GA102GL [A10G]\n'; }
+nvidia-ctk() {
+    if [[ "$1" == --version ]]; then
+        printf '%s\n' "$CTK_VERSION"
+    fi
+}
+nvidia-container-runtime() { :; }
+systemctl() { :; }
+install_packages_with_retry() {
+    printf 'install %s\n' "$*" >> "$CALLS"
+    CTK_VERSION="NVIDIA Container Toolkit CLI version 1.17.8"
+}
+holodeck_mark_installed() { printf 'mark_installed %s\n' "$1" >> "$CALLS"; }
+`
+
+// The package-mode Toolkit script must leave every enabled NVIDIA RPM
+// repository with signed metadata, including on a host where an earlier
+// holodeck version installed the Toolkit and the script ends early.
 func TestContainerToolkitPackage_RPMRepoSetup(t *testing.T) {
 	env := v1alpha1.Environment{Spec: v1alpha1.EnvironmentSpec{
+		ContainerRuntime:       v1alpha1.ContainerRuntime{Install: true, Name: v1alpha1.ContainerRuntimeDocker},
 		NVIDIAContainerToolkit: v1alpha1.NVIDIAContainerToolkit{Install: true, Source: v1alpha1.CTKSourcePackage},
 	}}
 	ctk, err := NewContainerToolkit(env)
@@ -245,16 +253,28 @@ func TestContainerToolkitPackage_RPMRepoSetup(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, ctk.Execute(&buf, env))
 	var fns string
-	for _, name := range []string{"holodeck_rpm_repo_requires_signed_metadata", "holodeck_install_rpm_repo"} {
+	for _, name := range []string{"holodeck_verify_toolkit", "holodeck_rpm_repo_requires_signed_metadata", "holodeck_install_rpm_repo"} {
 		fns += extractShellFunc(t, CommonFunctions, name)
 	}
 
-	const url = "https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo"
+	const (
+		url       = "https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo"
+		installed = "NVIDIA Container Toolkit CLI version 1.17.8"
+		gpu       = "[INFO] [nvidia-container-toolkit] Checking for NVIDIA GPU hardware...\n" +
+			"[INFO] [nvidia-container-toolkit] NVIDIA GPU detected, proceeding with toolkit installation\n"
+		alreadyInstalled = "[INFO] [nvidia-container-toolkit] Already installed: " + installed + "\n"
+		newlyInstalled   = "[INFO] [nvidia-container-toolkit] Successfully installed from package: " + installed + "\n"
+		replaced         = "[INFO] [nvidia-container-toolkit] Replaced REPO, written by an earlier holodeck version with repo_gpgcheck=0\n"
+		kept             = "[WARN] [nvidia-container-toolkit] Keeping REPO: it differs from the file earlier holodeck versions wrote\n"
+		unsignedRepo     = "[ERROR] [nvidia-container-toolkit] REPO enables repositories without signed metadata: nvidia-container-toolkit\n"
+	)
 	operatorSigned := ctkRepoFile + "proxy=http://proxy.invalid:3128\n"
 	operatorUnsigned := writtenByEarlierVersions(ctkRepoFile) + "proxy=http://proxy.invalid:3128\n"
+	installCalls := "install nvidia-container-toolkit\nmark_installed nvidia-container-toolkit\n"
 
 	tests := []struct {
 		name       string
+		ctkVersion string
 		published  string
 		existing   string
 		wantCode   int
@@ -263,32 +283,34 @@ func TestContainerToolkitPackage_RPMRepoSetup(t *testing.T) {
 		wantOutput string
 	}{
 		{
-			name:      "fresh host installs the published file",
-			published: ctkRepoFile,
-			wantBody:  ctkRepoFile,
-			wantCalls: "curl " + url + "\npkg_update\n",
+			name:       "fresh host installs the published file",
+			published:  ctkRepoFile,
+			wantBody:   ctkRepoFile,
+			wantCalls:  "curl " + url + "\npkg_update\n" + installCalls,
+			wantOutput: gpu + newlyInstalled,
 		},
 		{
 			name:       "copy written by earlier versions is replaced before the refresh",
 			published:  ctkRepoFile,
 			existing:   writtenByEarlierVersions(ctkRepoFile),
 			wantBody:   ctkRepoFile,
-			wantCalls:  "curl " + url + "\npkg_update\n",
-			wantOutput: "[INFO] [nvidia-container-toolkit] Replaced REPO, written by an earlier holodeck version with repo_gpgcheck=0\n",
+			wantCalls:  "curl " + url + "\npkg_update\n" + installCalls,
+			wantOutput: gpu + replaced + newlyInstalled,
 		},
 		{
-			name:      "signed file of the operator is kept without a download",
-			published: ctkRepoFile,
-			existing:  operatorSigned,
-			wantBody:  operatorSigned,
-			wantCalls: "pkg_update\n",
+			name:       "signed file of the operator is kept without a download",
+			published:  ctkRepoFile,
+			existing:   operatorSigned,
+			wantBody:   operatorSigned,
+			wantCalls:  "pkg_update\n" + installCalls,
+			wantOutput: gpu + newlyInstalled,
 		},
 		{
 			name:       "unsigned published file is not installed",
 			published:  writtenByEarlierVersions(ctkRepoFile),
 			wantCode:   5,
 			wantCalls:  "curl " + url + "\n",
-			wantOutput: "[ERROR] [nvidia-container-toolkit] STAGED enables repositories without signed metadata: nvidia-container-toolkit\n",
+			wantOutput: gpu + "[ERROR] [nvidia-container-toolkit] STAGED enables repositories without signed metadata: nvidia-container-toolkit\n",
 		},
 		{
 			name:       "unsigned file of the operator stops before the refresh",
@@ -297,14 +319,50 @@ func TestContainerToolkitPackage_RPMRepoSetup(t *testing.T) {
 			wantCode:   5,
 			wantBody:   operatorUnsigned,
 			wantCalls:  "curl " + url + "\n",
-			wantOutput: "[ERROR] [nvidia-container-toolkit] REPO enables repositories without signed metadata: nvidia-container-toolkit\n",
+			wantOutput: gpu + kept + unsignedRepo,
+		},
+		{
+			name:       "installed Toolkit with the copy written by earlier versions gets the published file",
+			ctkVersion: installed,
+			published:  ctkRepoFile,
+			existing:   writtenByEarlierVersions(ctkRepoFile),
+			wantBody:   ctkRepoFile,
+			wantCalls:  "curl " + url + "\nmark_installed nvidia-container-toolkit\n",
+			wantOutput: gpu + replaced + alreadyInstalled,
+		},
+		{
+			name:       "installed Toolkit with an unsigned file of the operator stops",
+			ctkVersion: installed,
+			published:  ctkRepoFile,
+			existing:   operatorUnsigned,
+			wantCode:   5,
+			wantBody:   operatorUnsigned,
+			wantCalls:  "curl " + url + "\n",
+			wantOutput: gpu + kept + unsignedRepo,
+		},
+		{
+			name:       "installed Toolkit with a signed file of the operator keeps it",
+			ctkVersion: installed,
+			published:  ctkRepoFile,
+			existing:   operatorSigned,
+			wantBody:   operatorSigned,
+			wantCalls:  "mark_installed nvidia-container-toolkit\n",
+			wantOutput: gpu + alreadyInstalled,
+		},
+		{
+			name:       "installed Toolkit without a repository file gets none",
+			ctkVersion: installed,
+			published:  ctkRepoFile,
+			wantCalls:  "mark_installed nvidia-container-toolkit\n",
+			wantOutput: gpu + alreadyInstalled,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			repos := filepath.Join(dir, "repos")
-			require.NoError(t, os.Mkdir(repos, 0o750))
+			root := filepath.Join(dir, "root")
+			repos := filepath.Join(root, "etc", "yum.repos.d")
+			require.NoError(t, os.MkdirAll(repos, 0o750))
 			published := filepath.Join(dir, "published.repo")
 			require.NoError(t, os.WriteFile(published, []byte(tc.published), 0o600))
 			repo := filepath.Join(repos, "nvidia-container-toolkit.repo")
@@ -313,20 +371,18 @@ func TestContainerToolkitPackage_RPMRepoSetup(t *testing.T) {
 			}
 			calls := filepath.Join(dir, "calls")
 
-			script := fns + rpmRepoStubs +
-				"COMPONENT=nvidia-container-toolkit\nCHANNEL=stable\nHOLODECK_OS_FAMILY=rhel\n" +
-				rpmRepoSection(t, buf.String(), repos)
-			res := runShell(t, dir, []string{"CALLS=" + calls, "PUBLISHED=" + published, "TMPDIR=" + dir, withoutDiffutils(t)}, script)
+			// The whole rendered script runs, with every /etc path under root.
+			script := fns + rpmRepoStubs + ctkHostStubs + "HOLODECK_OS_FAMILY=rhel\n" +
+				strings.ReplaceAll(buf.String(), "/etc/", root+"/etc/")
+			res := runShell(t, dir, []string{
+				"CALLS=" + calls, "PUBLISHED=" + published, "TMPDIR=" + dir,
+				"CTK_VERSION=" + tc.ctkVersion, withoutDiffutils(t),
+			}, script)
 			assert.Equal(t, tc.wantCode, res.Code, res.Output)
-			wantOutput := strings.ReplaceAll(tc.wantOutput, "REPO", repo)
-			if tc.wantCode != 0 {
-				// The staged file has a mktemp name.
-				line := regexp.QuoteMeta(strings.TrimSuffix(wantOutput, "\n"))
-				line = strings.ReplaceAll(line, "STAGED", regexp.QuoteMeta(dir)+`/tmp\.[A-Za-z0-9]+`)
-				assert.Regexp(t, "(?m)^"+line+"$", res.Output)
-			} else {
-				assert.Equal(t, wantOutput, res.Output)
-			}
+			// The staged file has a mktemp name.
+			want := regexp.QuoteMeta(strings.ReplaceAll(tc.wantOutput, "REPO", repo))
+			want = strings.ReplaceAll(want, "STAGED", regexp.QuoteMeta(dir)+`/tmp\.[A-Za-z0-9]+`)
+			assert.Regexp(t, "^"+want+"$", res.Output)
 
 			got, err := os.ReadFile(repo) //nolint:gosec // G304: repo is in t.TempDir
 			if tc.wantBody == "" {
