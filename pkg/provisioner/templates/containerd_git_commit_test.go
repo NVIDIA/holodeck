@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -261,8 +262,11 @@ git() {
 				assert.Contains(t, res.Output, "HEAD "+tt.wantHead+"\n")
 			}
 			if tt.wantMessage != "" {
-				assert.True(t, strings.HasSuffix(res.Output, tt.wantMessage),
-					"output %q does not end with %q", res.Output, tt.wantMessage)
+				// The upload-pack process of the file:// remote may write its
+				// own error after the script's last line, so the message is
+				// matched as a whole line and the script must stop there.
+				assert.Regexp(t, "(?m)^"+regexp.QuoteMeta(strings.TrimSuffix(tt.wantMessage, "\n"))+"$", res.Output)
+				assert.NotRegexp(t, "(?m)^HEAD [0-9a-f]{40}$", res.Output, "the script must stop at the error")
 			}
 		})
 	}
