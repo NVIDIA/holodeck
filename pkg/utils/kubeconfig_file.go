@@ -67,6 +67,8 @@ type kubeconfigHooks struct {
 	// rename, when set, replaces the rename of the new file over the
 	// kubeconfig.
 	rename func(oldname, newname string) error
+	// chmod, when set, replaces the change of a file's mode to 0600.
+	chmod func(f *os.File, mode fs.FileMode) error
 }
 
 // kubeconfigDir is the directory that holds a kubeconfig, opened once, and
@@ -280,7 +282,11 @@ func (d *kubeconfigDir) overwrite(data []byte) error {
 // the open is subject to the umask, and a file written in place keeps its
 // own), then writes data and syncs it. The owner stays the calling user.
 func (d *kubeconfigDir) fill(f *os.File, data []byte) error {
-	if err := f.Chmod(0o600); err != nil {
+	chmod := (*os.File).Chmod
+	if d.hooks.chmod != nil {
+		chmod = d.hooks.chmod
+	}
+	if err := chmod(f, 0o600); err != nil {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
