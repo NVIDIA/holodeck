@@ -1,0 +1,229 @@
+//go:build linux
+
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package utils
+
+import (
+	"crypto/rand"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// publicServer is the server RewriteKubeConfigServer sets in these tests;
+// rewrittenKubeconfig holds it.
+const publicServer = "https://public.example.com:6443"
+
+// stdoutWriterEnv, set to 1 in the environment of the test binary, makes
+// TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo write the
+// kubeconfig to /dev/stdout and rewrite it there, as `holodeck get
+// kubeconfig -o /dev/stdout` does with remote access on, then exit.
+const stdoutWriterEnv = "HOLODECK_TEST_WRITE_KUBECONFIG_TO_STDOUT"
+
+// writeToStdout is the process TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo
+// runs: it writes the kubeconfig to /dev/stdout, rewrites its server, and
+// exits 0, or prints the error to standard error and exits 1. It exits
+// before the testing package prints anything to standard output.
+func writeToStdout() {
+	err := WriteKubeconfigFile("/dev/stdout", []byte(servedKubeconfig))
+	if err == nil {
+		err = RewriteKubeConfigServer("/dev/stdout", publicServer)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// requireNothingNewInDev fails the test if /dev holds a file the writer
+// would have created there.
+func requireNothingNewInDev(t *testing.T) {
+	t.Helper()
+	found, err := filepath.Glob("/dev/.kubeconfig.*")
+	require.NoError(t, err)
+	require.Empty(t, found, "files created in /dev")
+}
+
+// TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo: with
+// standard output redirected to a file, as `holodeck get kubeconfig -o
+// /dev/stdout > kc.yaml` runs it, the writers write the kubeconfig into
+// that file, in place, mode 0600, and read it back from there: /dev/stdout
+// stays the link it was, and nothing is created in /dev.
+// Mutation: replace /dev/stdout as any other link -> the process fails to
+// create its file in /dev, or as root replaces /dev/stdout, and kc.yaml
+// stays empty -> RED.
+func TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo(t *testing.T) {
+	if os.Getenv(stdoutWriterEnv) == "1" {
+		writeToStdout()
+	}
+	out := filepath.Join(t.TempDir(), "kc.yaml")
+	// As the shell's `> kc.yaml`, under the usual umask.
+	f, err := os.Create(out) //nolint:gosec // G304: a path under t.TempDir()
+	require.NoError(t, err)
+	defer f.Close()                          //nolint:errcheck // the child wrote through its own descriptor
+	require.NoError(t, os.Chmod(out, 0o644)) //nolint:gosec // G302: the mode a shell gives kc.yaml, which the writer must change
+	created, err := os.Lstat(out)
+	require.NoError(t, err)
+	devBefore, err := os.Lstat("/dev/stdout")
+	require.NoError(t, err)
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo$") //nolint:gosec // G204: the test binary itself
+	cmd.Env = append(os.Environ(), stdoutWriterEnv+"=1")
+	cmd.Stdout = f
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+
+	require.NoError(t, runErr, "standard error: %s", stderr.String())
+	requireOwnKubeconfig(t, out, rewrittenKubeconfig)
+	written, err := os.Lstat(out)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(created, written), "kc.yaml was replaced, not written in place")
+	devAfter, err := os.Lstat("/dev/stdout")
+	require.NoError(t, err)
+	require.Equal(t, devBefore.Mode(), devAfter.Mode())
+	requireNothingNewInDev(t)
+}
+
+// TestKubeconfigWritersWriteThroughAnOpenDescriptor: a path in /dev/fd or
+// /proc/self/fd names a file the process holds open. The writers write the
+// kubeconfig into that file, longer before, in place, mode 0600 and
+// truncated, and read it back from there; nothing else is created in its
+// directory.
+// Mutation: replace the path as any other link -> the create in the
+// descriptor directory fails -> RED.
+func TestKubeconfigWritersWriteThroughAnOpenDescriptor(t *testing.T) {
+	tests := []struct {
+		name string
+		path func(fd uintptr) string
+	}{
+		{name: "/dev/fd/<n>", path: func(fd uintptr) string { return fmt.Sprintf("/dev/fd/%d", fd) }},
+		{name: "/proc/self/fd/<n>", path: func(fd uintptr) string { return fmt.Sprintf("/proc/self/fd/%d", fd) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			out := filepath.Join(dir, "kc.yaml")
+			writeFileMode(t, out, staleKubeconfig, 0o644)
+			opened, err := os.Lstat(out)
+			require.NoError(t, err)
+			f, err := os.OpenFile(out, os.O_WRONLY, 0) //nolint:gosec // G304: a path under t.TempDir()
+			require.NoError(t, err)
+			defer f.Close() //nolint:errcheck // written through another descriptor
+			path := tc.path(f.Fd())
+
+			require.NoError(t, WriteKubeconfigFile(path, []byte(servedKubeconfig)))
+			require.NoError(t, RewriteKubeConfigServer(path, publicServer))
+
+			requireOwnKubeconfig(t, out, rewrittenKubeconfig)
+			written, err := os.Lstat(out)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(opened, written), "kc.yaml was replaced, not written in place")
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1, "files beside kc.yaml: %v", entries)
+		})
+	}
+}
+
+// TestKubeconfigWritersRefuseADescriptorThatIsNotAFile: /dev/fd/<n> naming
+// a FIFO with no writer left is refused by both writers with the same
+// message, without waiting for a writer, and the FIFO keeps what is queued
+// in it. (A reopened anonymous pipe never waits, so the FIFO is a named
+// one.)
+// Mutations: drop the regular-file check of the open through the name ->
+// the rewrite reads the FIFO and fails to parse it -> RED; open without
+// O_NONBLOCK -> the rewrite waits for a writer -> RED.
+func TestKubeconfigWritersRefuseADescriptorThatIsNotAFile(t *testing.T) {
+	writers := []struct {
+		name  string
+		write func(path string) error
+		// prefix of the error, before the path.
+		prefix string
+	}{
+		{
+			name:  "WriteKubeconfigFile",
+			write: func(path string) error { return WriteKubeconfigFile(path, []byte(servedKubeconfig)) },
+		},
+		{
+			name:   "RewriteKubeConfigServer",
+			write:  func(path string) error { return RewriteKubeConfigServer(path, publicServer) },
+			prefix: "reading kubeconfig: ",
+		},
+	}
+	for _, w := range writers {
+		t.Run(w.name, func(t *testing.T) {
+			fifo := filepath.Join(t.TempDir(), "fifo")
+			require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+			r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a path under t.TempDir()
+			require.NoError(t, err)
+			defer r.Close()                                                 //nolint:errcheck // read end of a test FIFO
+			wr, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: a path under t.TempDir()
+			require.NoError(t, err)
+			_, err = wr.Write([]byte("queued\n"))
+			require.NoError(t, err)
+			require.NoError(t, wr.Close())
+			path := fmt.Sprintf("/dev/fd/%d", r.Fd())
+
+			done := make(chan error, 1)
+			go func() { done <- w.write(path) }()
+			var got error
+			select {
+			case got = <-done:
+			case <-time.After(10 * time.Second):
+				// Let the blocked open return, so the goroutine ends.
+				if f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil { //nolint:gosec // G304: the test's own FIFO
+					_ = f.Close()
+				}
+				<-done //nolint:errcheck // the test fails on the next line
+				t.Fatal("the writer waited for a writer of the FIFO")
+			}
+
+			require.EqualError(t, got, w.prefix+path+" exists and is not a regular file")
+			data, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, "queued\n", string(data))
+		})
+	}
+}
+
+// TestWriteKubeconfigFileCreatesNothingInDev: a path in /dev that names
+// nothing fails as the open of a missing file does, and nothing is created
+// there.
+// Mutation: create the kubeconfig as anywhere else -> another error as a
+// user, a new file in /dev as root -> RED.
+func TestWriteKubeconfigFileCreatesNothingInDev(t *testing.T) {
+	path := "/dev/holodeck-test-" + rand.Text()
+
+	err := WriteKubeconfigFile(path, []byte(servedKubeconfig))
+
+	require.EqualError(t, err, "open "+path+": no such file or directory")
+	_, statErr := os.Lstat(path)
+	require.ErrorIs(t, statErr, fs.ErrNotExist)
+	requireNothingNewInDev(t)
+}
