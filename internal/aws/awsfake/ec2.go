@@ -144,7 +144,7 @@ func (f *FakeEC2) DeleteSubnet(ctx context.Context, params *ec2.DeleteSubnetInpu
 	if _, ok := f.store.Subnets[id]; !ok {
 		return nil, notFound("InvalidSubnetID.NotFound", id)
 	}
-	if f.store.strictDependencies {
+	if f.store.strictLoadBalancers {
 		for _, lb := range f.store.LoadBalancers {
 			if slices.ContainsFunc(lb.AvailabilityZones, func(az elbv2types.AvailabilityZone) bool {
 				return aws.ToString(az.SubnetId) == id

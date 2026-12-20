@@ -411,6 +411,7 @@ func TestCreateCluster_RollsBackAfterAFailedCall(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := awsfake.New()
 			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
 			controls := rollbackControls(t, f)
 			for range tt.pass {
 				f.Store.FailNext(tt.method, nil)
@@ -462,6 +463,7 @@ func TestCreateCluster_RollsBackAfterAFailedCacheWrite(t *testing.T) {
 		t.Run(fmt.Sprintf("write %d of %d", k, total), func(t *testing.T) {
 			f := awsfake.New()
 			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
 			controls := rollbackControls(t, f)
 
 			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), filepath.Join(t.TempDir(), "cache.yaml"))
@@ -532,6 +534,7 @@ func recordedIDs(t *testing.T, f *awsfake.Fake, cacheFile string) []string {
 func TestCreateCluster_RecordsEachResourceBeforeTheNextCall(t *testing.T) {
 	f := awsfake.New()
 	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
 	rollbackControls(t, f)
 	cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
 	p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
@@ -696,6 +699,7 @@ func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := awsfake.New()
 			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
 			controls := rollbackControls(t, f)
 			injected := fmt.Errorf("injected: %s refused", tt.fault)
 			f.Store.FailNext(tt.fault, injected)
@@ -743,6 +747,7 @@ func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
 func TestCreateCluster_RollbackLeavesWhatItDidNotCreate(t *testing.T) {
 	f := awsfake.New()
 	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
 	controls := rollbackControls(t, f)
 	injected := errors.New("injected: CreateListener refused")
 	f.Store.FailNext("CreateListener", injected)
@@ -910,6 +915,7 @@ func TestCreateCluster_SaysWhenTheRollbackCannotWriteTheCacheFile(t *testing.T) 
 		t.Run(tt.name, func(t *testing.T) {
 			f := awsfake.New()
 			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
 			controls := rollbackControls(t, f)
 			if tt.deny {
 				for range maxRetries {
@@ -992,6 +998,7 @@ func TestDelete_ContinuesPastAFailedLoadBalancerStep(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := awsfake.New()
 			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
 			createEnv(t, f, haClusterEnv("delete-lb-step-other"))
 			foreign := liveResources(f)
 			cacheFile := createEnv(t, f, haClusterEnv(own))

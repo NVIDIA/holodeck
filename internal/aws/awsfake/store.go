@@ -167,9 +167,12 @@ type Store struct {
 	clusterEndpoints map[string]clusterEndpoint
 	nextEndpoint     *clusterEndpoint
 
-	// strictDependencies makes deletes refuse a resource another one still
-	// depends on (StrictDependencies).
+	// strictDependencies makes DeleteRouteTable refuse a route table that
+	// still has a subnet association (StrictDependencies).
 	strictDependencies bool
+
+	// strictLoadBalancers applies the ELBv2 delete rules (StrictLoadBalancers).
+	strictLoadBalancers bool
 
 	// Scripted NAT gateway state (createNATGateway poll loop). natScript is the
 	// one-shot directive consumed by the next CreateNatGateway; natPending holds
@@ -476,18 +479,30 @@ func (s *Store) SetClock(now func() time.Time) {
 	s.now = now
 }
 
-// StrictDependencies makes deletes refuse a resource another one still
-// depends on, as the real API does: DeleteRouteTable fails with
-// "DependencyViolation" while the route table has a non-main subnet
-// association, DeleteSubnet while a load balancer uses the subnet, and
-// DeleteTargetGroup fails with "ResourceInUse" while a listener forwards to
-// the target group. It is opt-in: the aws provider's create rollback deletes its
+// StrictDependencies makes DeleteRouteTable fail with "DependencyViolation"
+// while the route table still has a non-main subnet association, as the real
+// API does. It is opt-in: the aws provider's create rollback deletes its
 // route table before the subnets (NVIDIA/holodeck#952), so on by default it
 // would turn the mock E2E rollback entries red.
 func (s *Store) StrictDependencies() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.strictDependencies = true
+}
+
+// StrictLoadBalancers makes the ELBv2 deletes follow the API reference:
+// DeleteLoadBalancer also deletes the load balancer's listeners; a target
+// group lists a load balancer only while one of its listeners forwards to
+// the group, so DeleteListener and DeleteLoadBalancer unlink it;
+// DeleteTargetGroup fails with "ResourceInUse" while a listener forwards to
+// the group; and DeleteSubnet fails with "DependencyViolation" while a load
+// balancer uses the subnet. It is opt-in: pkg/cleanup lists a load
+// balancer's target groups after deleting its listeners, and its tests
+// expect that list to still hold them.
+func (s *Store) StrictLoadBalancers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictLoadBalancers = true
 }
 
 // SeedImage adds an image to the catalog returned by DescribeImages.

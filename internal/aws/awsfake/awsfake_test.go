@@ -1160,15 +1160,16 @@ func usedBy(t *testing.T, f *Fake, arn string) []string {
 	return out.TargetGroups[0].LoadBalancerArns
 }
 
-// TestELBv2DeleteDependenciesFollowAWS: deleting a load balancer also
-// deletes its listeners (DeleteLoadBalancer API reference), and a target
-// group lists only the load balancers a listener still forwards to it from.
-// With StrictDependencies, DeleteTargetGroup refuses a target group a
-// listener forwards to, and DeleteSubnet refuses a subnet a load balancer
-// uses, as AWS does.
+// TestELBv2DeleteDependenciesFollowAWS: with StrictLoadBalancers, deleting a
+// load balancer also deletes its listeners (DeleteLoadBalancer API
+// reference), a target group lists only the load balancers a listener still
+// forwards to it from, DeleteTargetGroup refuses a target group a listener
+// forwards to, and DeleteSubnet refuses a subnet a load balancer uses, as
+// AWS does.
 func TestELBv2DeleteDependenciesFollowAWS(t *testing.T) {
 	t.Run("a load balancer delete deletes its listeners", func(t *testing.T) {
 		f := New()
+		f.Store.StrictLoadBalancers()
 		c := newELBv2Cluster(t, f)
 		if got := usedBy(t, f, c.tg); !slices.Equal(got, []string{c.lb}) {
 			t.Fatalf("before the delete, the target group is used by %q, want %q", got, c.lb)
@@ -1186,6 +1187,7 @@ func TestELBv2DeleteDependenciesFollowAWS(t *testing.T) {
 
 	t.Run("a listener delete frees its target group", func(t *testing.T) {
 		f := New()
+		f.Store.StrictLoadBalancers()
 		c := newELBv2Cluster(t, f)
 		if _, err := f.ELBv2.DeleteListener(ctx, &elasticloadbalancingv2.DeleteListenerInput{ListenerArn: aws.String(c.listener)}); err != nil {
 			t.Fatalf("DeleteListener: %v", err)
@@ -1197,7 +1199,7 @@ func TestELBv2DeleteDependenciesFollowAWS(t *testing.T) {
 
 	t.Run("strict: a target group a listener forwards to is in use", func(t *testing.T) {
 		f := New()
-		f.Store.StrictDependencies()
+		f.Store.StrictLoadBalancers()
 		c := newELBv2Cluster(t, f)
 		_, err := f.ELBv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{TargetGroupArn: aws.String(c.tg)})
 		want := fmt.Sprintf("ResourceInUse: Target group '%s' is currently in use by a listener or a rule", c.tg)
@@ -1214,7 +1216,7 @@ func TestELBv2DeleteDependenciesFollowAWS(t *testing.T) {
 
 	t.Run("strict: a subnet a load balancer uses has dependencies", func(t *testing.T) {
 		f := New()
-		f.Store.StrictDependencies()
+		f.Store.StrictLoadBalancers()
 		c := newELBv2Cluster(t, f)
 		_, err := f.EC2.DeleteSubnet(ctx, &ec2.DeleteSubnetInput{SubnetId: aws.String(c.subnet)})
 		want := fmt.Sprintf("DependencyViolation: The subnet '%s' has dependencies and cannot be deleted", c.subnet)

@@ -125,15 +125,17 @@ func (f *FakeELBv2) DeleteLoadBalancer(ctx context.Context, params *elasticloadb
 	}
 	delete(f.store.LoadBalancers, arn)
 	delete(f.store.ELBv2Tags, arn)
-	// Deleting a load balancer also deletes its listeners, so no target
-	// group lists it any more.
-	for listenerArn, l := range f.store.Listeners {
-		if aws.ToString(l.LoadBalancerArn) == arn {
-			delete(f.store.Listeners, listenerArn)
+	if f.store.strictLoadBalancers {
+		// Deleting a load balancer also deletes its listeners, so no target
+		// group lists it any more.
+		for listenerArn, l := range f.store.Listeners {
+			if aws.ToString(l.LoadBalancerArn) == arn {
+				delete(f.store.Listeners, listenerArn)
+			}
 		}
-	}
-	for _, tg := range f.store.TargetGroups {
-		tg.LoadBalancerArns = slices.DeleteFunc(tg.LoadBalancerArns, func(used string) bool { return used == arn })
+		for _, tg := range f.store.TargetGroups {
+			tg.LoadBalancerArns = slices.DeleteFunc(tg.LoadBalancerArns, func(used string) bool { return used == arn })
+		}
 	}
 	return &elasticloadbalancingv2.DeleteLoadBalancerOutput{}, nil
 }
@@ -229,7 +231,7 @@ func (f *FakeELBv2) DeleteTargetGroup(ctx context.Context, params *elasticloadba
 	if _, ok := f.store.TargetGroups[arn]; !ok {
 		return nil, fmt.Errorf("TargetGroupNotFound: %s", arn)
 	}
-	if f.store.strictDependencies {
+	if f.store.strictLoadBalancers {
 		for _, l := range f.store.Listeners {
 			if slices.Contains(forwardTargetGroups(l.DefaultActions), arn) {
 				return nil, fmt.Errorf("ResourceInUse: Target group '%s' is currently in use by a listener or a rule", arn)
@@ -341,6 +343,9 @@ func (f *FakeELBv2) DeleteListener(ctx context.Context, params *elasticloadbalan
 		return nil, fmt.Errorf("ListenerNotFound: %s", arn)
 	}
 	delete(f.store.Listeners, arn)
+	if !f.store.strictLoadBalancers {
+		return &elasticloadbalancingv2.DeleteListenerOutput{}, nil
+	}
 	// A target group lists the load balancer only while one of its
 	// listeners still forwards to it.
 	lbArn := aws.ToString(l.LoadBalancerArn)
