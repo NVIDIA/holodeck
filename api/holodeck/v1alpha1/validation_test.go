@@ -17,6 +17,7 @@
 package v1alpha1
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -655,6 +656,18 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 				Runfile: &DriverRunfileSpec{
 					URL:      "https://download.nvidia.com/driver.run",
 					Checksum: testRunfileSHA256,
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "Runfile source - upper-case prefix and digest",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "SHA256:" + strings.ToUpper(testRunfileSHA256),
 				},
 			},
 			wantErr: false,

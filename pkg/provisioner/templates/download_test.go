@@ -31,8 +31,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// downloadVerifiedFuncs returns holodeck_download_verified with the
+// holodeck_retry it uses, and a sleep that returns at once so retries do not
+// slow the test.
+func downloadVerifiedFuncs(t *testing.T) string {
+	t.Helper()
+	return extractShellFunc(t, CommonFunctions, "holodeck_retry") +
+		extractShellFunc(t, CommonFunctions, "holodeck_download_verified") +
+		"sleep() { :; }\n"
+}
+
+// dropFirst closes the connection of the first request counted by calls
+// without a response, as a dropped connection during a large download does,
+// and serves payload to later ones.
+func dropFirst(w http.ResponseWriter, calls *atomic.Int32, payload []byte) {
+	if calls.Add(1) == 1 {
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+			return
+		}
+		http.Error(w, "cannot drop the connection", http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(payload)
+}
+
 func TestHolodeckDownloadVerified(t *testing.T) {
-	fn := extractShellFunc(t, CommonFunctions, "holodeck_download_verified")
+	fn := downloadVerifiedFuncs(t)
 
 	payload := []byte("#!/bin/sh\necho verified input\n")
 	sum := sha256.Sum256(payload)
@@ -47,10 +72,12 @@ func TestHolodeckDownloadVerified(t *testing.T) {
 	}))
 	t.Cleanup(plain.Close)
 
-	var tlsRequests atomic.Int32
+	var tlsRequests, dropCalls atomic.Int32
 	srv, caEnv := newTLSFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tlsRequests.Add(1)
 		switch r.URL.Path {
+		case "/dropped-once":
+			dropFirst(w, &dropCalls, payload)
 		case "/input":
 			_, _ = w.Write(payload)
 		case "/tampered":
@@ -77,6 +104,7 @@ func TestHolodeckDownloadVerified(t *testing.T) {
 		{name: "sha256 prefix accepted", url: srv.URL + "/input", sha: "sha256:" + want, wantFile: true, wantRequests: 1},
 		{name: "upper-case digest accepted", url: srv.URL + "/input", sha: strings.ToUpper(want), wantFile: true, wantRequests: 1},
 		{name: "HTTPS redirect followed", url: srv.URL + "/to-https", sha: want, wantFile: true, wantRequests: 2},
+		{name: "dropped connection retried", url: srv.URL + "/dropped-once", sha: want, wantFile: true, wantRequests: 2},
 		{
 			name: "tampered payload removed", url: srv.URL + "/tampered", sha: want,
 			wantCode:     5,
@@ -85,11 +113,11 @@ func TestHolodeckDownloadVerified(t *testing.T) {
 		},
 		{
 			name: "missing file", url: srv.URL + "/missing", sha: want,
-			wantCode: 3, wantOutput: "Failed to download " + srv.URL + "/missing\n", wantRequests: 1,
+			wantCode: 3, wantOutput: "Failed to download " + srv.URL + "/missing\n", wantRequests: 3,
 		},
 		{
 			name: "redirect to plain HTTP refused", url: srv.URL + "/to-http", sha: want,
-			wantCode: 3, wantOutput: "Failed to download " + srv.URL + "/to-http\n", wantRequests: 1,
+			wantCode: 3, wantOutput: "Failed to download " + srv.URL + "/to-http\n", wantRequests: 3,
 		},
 		{
 			name: "plain HTTP URL refused", url: plain.URL + "/input", sha: want,
@@ -109,6 +137,7 @@ func TestHolodeckDownloadVerified(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tlsRequests.Store(0)
 			plainRequests.Store(0)
+			dropCalls.Store(0)
 			dir := t.TempDir()
 			dest := filepath.Join(dir, "input")
 			// A file from an earlier attempt must not survive a failed one.
