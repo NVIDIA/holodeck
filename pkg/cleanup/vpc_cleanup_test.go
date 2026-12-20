@@ -67,6 +67,31 @@ func answer(status int, contentType, body string) func(http.ResponseWriter, *htt
 	}
 }
 
+// answerWith returns an Override that answers every request with status,
+// a JSON body and the response headers in header.
+func answerWith(status int, header map[string]string, body string) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, _ *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		for k, v := range header {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+		return true
+	}
+}
+
+// onPage returns an Override that answers the jobs page page of attempt 1
+// with answer and leaves every other request to the server.
+func onPage(page int, answer func(http.ResponseWriter, *http.Request) bool) func(http.ResponseWriter, *http.Request) bool {
+	return func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == runPath+"/attempts/1/jobs" && r.URL.Query().Get("page") == fmt.Sprint(page) {
+			return answer(w, r)
+		}
+		return false
+	}
+}
+
 // seedSweep seeds the environment under test, made by attempt 1 of the run
 // with tags edited by edit, and a foreign one made by another run in the
 // same account, VPC and subnet layout aside.
@@ -101,11 +126,50 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			reason: "GET " + runPath + ": HTTP 403: the GitHub token needs actions: read on " + sweepRepo,
 		},
 		{
+			name: "HTTP 403 with requests left",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4999"},
+					`{"message":"Resource not accessible by integration"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: the GitHub token needs actions: read on " + sweepRepo,
+		},
+		{
 			name: "HTTP 404",
 			run: func(r *ghRun) {
 				r.Override = answer(http.StatusNotFound, "application/json", `{"message":"Not Found"}`)
 			},
-			reason: "GET " + runPath + ": HTTP 404: the GitHub token needs actions: read on " + sweepRepo,
+			reason: "GET " + runPath + ": HTTP 404: the run was deleted, or the GitHub token needs actions: read on " + sweepRepo,
+		},
+		{
+			name: "rate limit",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0"},
+					`{"message":"API rate limit exceeded for installation ID 1."}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "secondary rate limit",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"Retry-After": "60"},
+					`{"message":"You have exceeded a secondary rate limit."}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "HTTP 429",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusTooManyRequests, nil, `{"message":"Too Many Requests"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 429: GitHub API rate limit exceeded",
+		},
+		{
+			name: "rate limit on a later page",
+			run: func(r *ghRun) {
+				r.Override = onPage(2, answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0"},
+					`{"message":"API rate limit exceeded for installation ID 1."}`))
+			},
+			reason: "GET " + jobsPath(1, 2) + ": HTTP 403: GitHub API rate limit exceeded",
 		},
 		{
 			name:   "no GitHub token",
