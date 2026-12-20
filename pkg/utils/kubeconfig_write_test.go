@@ -706,15 +706,31 @@ func renameFailing(errno syscall.Errno) func(oldname, newname string) error {
 	}
 }
 
+// staleKubeconfig is longer than servedKubeconfig, so that a write in place
+// that keeps the old length leaves part of it behind.
+const staleKubeconfig = `apiVersion: v1
+clusters:
+- cluster:
+    server: https://stale.example.com:6443
+  name: stale
+kind: Config
+users:
+- name: stale
+  user:
+    token: stale-token
+`
+
 // TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot: when the rename
 // fails because the kubeconfig is a mount point (EBUSY) or on another file
-// system (EXDEV), the kubeconfig is written in place: the same file, now
-// mode 0600 with the new content, and no other file is left in the
-// directory. A file with a second link is not written in place, and any
-// other rename failure is returned; either way the directory is as it was.
+// system (EXDEV), the kubeconfig, longer than the new one, is written in
+// place: the same file, now mode 0600 with exactly the new content, and no
+// other file is left in the directory. A file with a second link is not
+// written in place, and any other rename failure is returned; either way
+// the directory is as it was.
 // Mutations: return every rename error -> the EBUSY and EXDEV rows RED;
 // write in place without the link check -> the hard-link row rewrites the
-// other checkout -> RED.
+// other checkout -> RED; write in place without truncating -> the file
+// keeps the tail of the stale kubeconfig -> RED.
 func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -745,7 +761,7 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
-			ws := newCheckout(t, filepath.Join(base, "ws"), "stale\n")
+			ws := newCheckout(t, filepath.Join(base, "ws"), staleKubeconfig)
 			other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
 			if tc.before != nil {
 				tc.before(t, ws.kubeconfig(), other)
