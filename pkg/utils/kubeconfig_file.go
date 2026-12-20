@@ -91,11 +91,18 @@ func openKubeconfigDir(path string) (*kubeconfigDir, error) {
 // directory opened is the one resolved, by device and inode: a directory
 // or a symbolic link swapped in at the resolved path in between fails the
 // check. hooks are kept for the steps after the open.
+//
+// The directory part is resolved as written, not cleaned first: a ".."
+// after a symbolic link leads to the parent of the link's target, as it
+// does for the kernel, so the kubeconfig is the file a later open of path
+// reads.
 func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, error) {
-	clean := filepath.Clean(path)
-	dir, name := filepath.Dir(clean), filepath.Base(clean)
-	if name == "." || name == ".." || name == string(filepath.Separator) {
+	dir, name := filepath.Split(path)
+	if name == "" || name == "." || name == ".." {
 		return nil, fmt.Errorf("%q does not name a file", path)
+	}
+	if dir == "" {
+		dir = "."
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {

@@ -68,6 +68,8 @@ Every provider writes the kubeconfig the same way:
     directory on shared storage work. The links are resolved once; the
     directory they lead to is opened and checked to be the one resolved.
     A directory above it that is replaced in between is not detected.
+    A `..` after a link leads to the parent of the link's target, as it
+    does for any other program.
 - A symbolic link at the path itself is replaced by the new file, not
     followed: the file it pointed to is left alone.
 - The file is first written as `.kubeconfig.<random>` in the same directory
