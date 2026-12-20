@@ -356,3 +356,79 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 		})
 	}
 }
+
+// requireNoKubeconfigIn fails the test if dir holds a kubeconfig or a
+// temporary file of the install.
+func requireNoKubeconfigIn(t *testing.T, dir string) {
+	t.Helper()
+	for _, pattern := range []string{kubeconfigFile, "." + kubeconfigFile + ".*"} {
+		found, err := filepath.Glob(filepath.Join(dir, pattern))
+		require.NoError(t, err)
+		require.Empty(t, found, "kubeconfig files in %s", dir)
+	}
+}
+
+// TestActionRefusesALinkedWorkspace: Main installs the kubeconfig only in
+// the workspace directory itself, never where a symbolic link at the
+// workspace leads. When the workspace is a link, from the start or after a
+// workflow step replaced it during the create, the install fails before it
+// writes anything, and the main phase deletes the environment.
+// Mutations: open the workspace without checking it -> no error and a
+// kubeconfig where the link leads -> RED; check it with Stat, which follows
+// the link -> the same -> RED; skip the link check and keep only the check
+// that the opened directory is the one checked -> another message -> RED.
+func TestActionRefusesALinkedWorkspace(t *testing.T) {
+	providers := []struct {
+		name string
+		env  func() *v1alpha1.Environment
+	}{
+		{name: "eks", env: testutil.ValidEKSEnvironment},
+		{name: "aws", env: testutil.ValidEnvironmentWithKubernetes},
+	}
+	layouts := []struct {
+		name string
+		// link makes the runner's workspace a symbolic link, at once or
+		// during the create. It returns the link and the directories it
+		// led to or leads to.
+		link func(t *testing.T, a *actionRun) (string, []string)
+	}{
+		{
+			name: "the workspace is a link",
+			link: func(t *testing.T, a *actionRun) (string, []string) {
+				link := filepath.Join(t.TempDir(), "workspace")
+				require.NoError(t, os.Symlink(a.ws, link))
+				a.r.workspace = link
+				return link, []string{a.ws}
+			},
+		},
+		{
+			name: "a step replaces the workspace with a link during the create",
+			link: func(t *testing.T, a *actionRun) (string, []string) {
+				moved := a.ws + "-moved"
+				outside := t.TempDir()
+				a.onCreateVpc(func() {
+					require.NoError(t, os.Rename(a.ws, moved))
+					require.NoError(t, os.Symlink(outside, a.ws))
+				})
+				return a.ws, []string{moved, outside}
+			},
+		},
+	}
+	for _, p := range providers {
+		for _, l := range layouts {
+			t.Run(p.name+"/"+l.name, func(t *testing.T) {
+				a := newActionRun(t, p.env())
+				t.Setenv("INPUT_AWS_SSH_KEY", "synthetic-private-key")
+				link, dirs := l.link(t, a)
+
+				err := a.create()
+
+				require.EqualError(t, err, "workspace "+link+" is a symbolic link")
+				require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+				for _, dir := range dirs {
+					requireNoKubeconfigIn(t, dir)
+				}
+			})
+		}
+	}
+}
