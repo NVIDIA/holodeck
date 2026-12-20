@@ -185,8 +185,8 @@ func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environ
 
 // provisionHost runs the provisioner on hostURL and, when cfg installs
 // Kubernetes, writes the kubeconfig to the file kubeconfig. That file is in
-// the checkpoint, which the Action's user owns, so ApplyRemoteAccess leaves
-// its owner alone.
+// the checkpoint and stays the Action user's; installKubeconfig gives the
+// copy in the workspace to the workspace's owner.
 func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile, kubeconfig string) error {
 	p, err := provisioner.New(r.log, keyFile, cfg.Spec.Username, hostURL,
 		provisioner.WithSSHConfig(cfg.Spec.SSHConfig))
@@ -365,23 +365,20 @@ func saveState(file, name, value string) error {
 // link among them, so the file is written through os.Root under a new
 // random name, created exclusively, chowned and synced through its
 // descriptor, and renamed over kubeconfig: whatever was there is replaced,
-// never followed. Once it is in place, cp records that this invocation
-// installed it, so that the delete removes it, and no other.
+// never followed. The workspace itself must be a directory, not a link,
+// as openWorkspace checks. Once the file is in place, cp records that this
+// invocation installed it, so that the delete removes it, and no other.
 func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 	data, err := cp.ReadFile(kubeconfigFile)
 	if err != nil {
 		return fmt.Errorf("read kubeconfig: %w", err)
 	}
-	ws, err := os.OpenRoot(r.workspace)
+	ws, info, err := r.openWorkspace()
 	if err != nil {
-		return fmt.Errorf("open workspace: %w", err)
+		return err
 	}
 	defer ws.Close() //nolint:errcheck // closes the directory handle
 
-	info, err := ws.Stat(".")
-	if err != nil {
-		return fmt.Errorf("stat workspace: %w", err)
-	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fmt.Errorf("workspace %s reports no owner", r.workspace)
@@ -414,6 +411,35 @@ func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 		return fmt.Errorf("record the installed kubeconfig: %w", err)
 	}
 	return nil
+}
+
+// openWorkspace opens the workspace directory as an os.Root and returns it
+// with the directory's file information. os.Root follows a symbolic link
+// at the path it opens, so openWorkspace refuses a workspace that is a link
+// and checks that the directory it opened is the one it checked: a step
+// that replaced the workspace in between makes it fail.
+func (r *runner) openWorkspace() (*os.Root, os.FileInfo, error) {
+	checked, err := os.Lstat(r.workspace)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open workspace: %w", err)
+	}
+	if checked.Mode()&fs.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("workspace %s is a symbolic link", r.workspace)
+	}
+	root, err := r.openRoot(r.workspace)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open workspace: %w", err)
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, nil, fmt.Errorf("stat workspace: %w", err)
+	}
+	if !os.SameFile(checked, opened) {
+		_ = root.Close()
+		return nil, nil, fmt.Errorf("workspace %s changed while it was opened", r.workspace)
+	}
+	return root, opened, nil
 }
 
 // writeKubeconfig writes data to f, the new kubeconfig, gives it to uid and
