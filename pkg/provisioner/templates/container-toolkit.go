@@ -44,6 +44,36 @@ holodeck_log "INFO" "$COMPONENT" "NVIDIA GPU detected, proceeding with toolkit i
 
 holodeck_progress "$COMPONENT" 1 4 "Checking existing installation"
 
+# holodeck_ctk_rpm_repo installs the published DNF/YUM repository file. It
+# sets gpgcheck=0 and repo_gpgcheck=1, so packages are checked through the
+# signed repository metadata. Earlier holodeck versions wrote the file with
+# repo_gpgcheck=0; download the published file again to replace that copy.
+CTK_REPO_FILE=/etc/yum.repos.d/nvidia-container-toolkit.repo
+holodeck_ctk_rpm_repo() {
+    local staged
+    if [[ ! -f "${CTK_REPO_FILE}" ]] || grep -qx 'repo_gpgcheck=0' "${CTK_REPO_FILE}"; then
+        staged=$(mktemp)
+        if ! curl -fsSL --proto '=https' --proto-redir '=https' -o "${staged}" \
+            "https://nvidia.github.io/libnvidia-container/${CHANNEL}/rpm/nvidia-container-toolkit.repo"; then
+            holodeck_error 3 "$COMPONENT" "Failed to download the NVIDIA Container Toolkit repository file"
+        fi
+        holodeck_rpm_repo_requires_signed_metadata "${staged}"
+        holodeck_install_rpm_repo "${staged}" "${CTK_REPO_FILE}"
+        rm -f "${staged}"
+    fi
+    holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_FILE}"
+}
+
+# Earlier holodeck versions wrote that file and then installed the Toolkit,
+# so check an existing file before an installed Toolkit ends the script.
+case "${HOLODECK_OS_FAMILY}" in
+    amazon|rhel)
+        if [[ -e "${CTK_REPO_FILE}" ]]; then
+            holodeck_ctk_rpm_repo
+        fi
+        ;;
+esac
+
 # Check if NVIDIA Container Toolkit is already installed and functional
 if command -v nvidia-ctk &>/dev/null; then
     INSTALLED_VERSION=$(nvidia-ctk --version 2>/dev/null | head -1 || true)
@@ -80,23 +110,8 @@ case "${HOLODECK_OS_FAMILY}" in
         ;;
 
     amazon|rhel)
-        # Amazon Linux / RHEL-based: Add NVIDIA dnf/yum repository. The
-        # published file sets gpgcheck=0 and repo_gpgcheck=1, so packages
-        # are checked through the signed repository metadata. Earlier
-        # holodeck versions wrote the file with repo_gpgcheck=0; download
-        # the published file again to replace that copy.
-        CTK_REPO_FILE=/etc/yum.repos.d/nvidia-container-toolkit.repo
-        if [[ ! -f "${CTK_REPO_FILE}" ]] || grep -qx 'repo_gpgcheck=0' "${CTK_REPO_FILE}"; then
-            CTK_REPO_STAGED=$(mktemp)
-            if ! curl -fsSL --proto '=https' --proto-redir '=https' -o "${CTK_REPO_STAGED}" \
-                "https://nvidia.github.io/libnvidia-container/${CHANNEL}/rpm/nvidia-container-toolkit.repo"; then
-                holodeck_error 3 "$COMPONENT" "Failed to download the NVIDIA Container Toolkit repository file"
-            fi
-            holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_STAGED}"
-            holodeck_install_rpm_repo "${CTK_REPO_STAGED}" "${CTK_REPO_FILE}"
-            rm -f "${CTK_REPO_STAGED}"
-        fi
-        holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_FILE}"
+        # Amazon Linux / RHEL-based: Add NVIDIA dnf/yum repository
+        holodeck_ctk_rpm_repo
         holodeck_retry 3 "$COMPONENT" pkg_update
         ;;
 
