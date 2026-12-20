@@ -239,7 +239,7 @@ holodeck_install_runc() {
         fi
         if [[ "$have" != "$want" ]] && [[ " ${prev} " != *" ${have} "* ]]; then
             holodeck_error 5 "$COMPONENT" "Unexpected runc at ${dest} (sha256 ${have}): not a runc release holodeck recognizes" \
-                "Holodeck replaces runc 1.2.3, 1.2.6 and 1.3.0, which earlier versions installed, and no other binary; move ${dest} aside, then rerun"
+                "Holodeck replaces only the runc release binaries that earlier holodeck versions installed; move ${dest} aside, then rerun"
         fi
         holodeck_log "INFO" "$COMPONENT" "Replacing runc at ${dest} (sha256 ${have})"
     fi
@@ -260,30 +260,59 @@ holodeck_install_runc() {
 
 # holodeck_install_pinned_runc
 # Installs runc 1.6.1 at /usr/local/sbin/runc with holodeck_install_runc. The
-# digests come from the runc.sha256sum file of each release. Earlier holodeck
-# versions installed runc 1.2.3, 1.2.6 or 1.3.0 at the same path; those are
-# replaced.
+# digests come from the runc.sha256sum file of each release. Holodeck v0.2.8
+# to v0.2.14 installed the latest runc release when they ran and later
+# versions installed 1.2.3, all at the same path, so every stable release
+# from 1.2.3 on is replaced.
 holodeck_install_pinned_runc() {
-    local version="1.6.1" arch want previous
+    local version="1.6.1" arch column want previous
     case "$(uname -m)" in
         x86_64|amd64)
             arch="amd64"
+            column=2
             want="6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"
-            previous="e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d"
-            previous+=" 0774f49d1b1eebb5849e644db5e4dc6f2b06cee05f13b3d17d5d6ba62d6f2ebc"
-            previous+=" 028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2"
             ;;
         aarch64|arm64)
             arch="arm64"
+            column=3
             want="ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"
-            previous="4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451"
-            previous+=" 12c612e2ebe6ca198de676ce75ed557e79fe6109032209bb8e25166c967fe170"
-            previous+=" 85c5e4e4f72e442c8c17bac07527cd4f961ee48e4f2b71797f7533c94f4a52b9"
             ;;
         *)
             holodeck_error 2 "$COMPONENT" "No pinned runc release for $(uname -m)"
             ;;
     esac
+    # Each stable runc release from 1.2.3 before 1.6.1: version, amd64
+    # sha256, arm64 sha256.
+    previous=$(awk -v column="$column" '{ printf "%s ", $column }' <<'RUNC_RELEASES'
+1.2.3 e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d 4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451
+1.2.4 e83565aa78ec8f52a4d2b4eb6c4ca262b74c5f6770c1f43670c3029c20175502 285f6c4c3de1d78d9f536a0299ae931219527b2ebd9ad89df5a1072896b7e82a
+1.2.5 fbd851fce6a8e0d67a9d184ea544c2abf67c9fd29b80fcc1adf67dfe9eb036a1 bfc6575f4c601740539553b639ad6f635c23f76695ed484171bd864df6a23f76
+1.2.6 0774f49d1b1eebb5849e644db5e4dc6f2b06cee05f13b3d17d5d6ba62d6f2ebc 12c612e2ebe6ca198de676ce75ed557e79fe6109032209bb8e25166c967fe170
+1.2.7 7c6564ab7b562a275778e59dd6bd43404768e5462e31cbac6b15e36e14693ca8 b540e52e2e2d285b7ac9336d788195eb832292e4aa311dbd936ff7e8514e6cb7
+1.2.8 09d2b25f31d3a819c97854c223ff9b36be7fdb0ce57fec709af499e1e19e8e89 7c463d49d83f2da9f5ba6db395600c8da6c5445fd4597c2de8e8b0f82eb1bebb
+1.2.9 b21fda1d5a1510b19c3f6fb43ecb3a92887654a9d0c2b64e84b8b08f24ff0e30 c155ae4716480be73a1c3bbedfa23df179800ba39ca83eb59f5b1b9b72a7ecbd
+1.3.0 028986516ab5646370edce981df2d8e8a8d12188deaf837142a02097000ae2f2 85c5e4e4f72e442c8c17bac07527cd4f961ee48e4f2b71797f7533c94f4a52b9
+1.3.1 53bfce31ca047e537e0767b21c9d529d4b5b3e1cb9c590ca81654f9a5615d80d e531c276312ec701be7edf2b998ac4220c858d02d274bef5546945964792d074
+1.3.2 e7a8e30bd6d248f494aae9163521ff4eb112a30602ac56ada0871e3531269c2d 06fbccb4528ecd490f3f333d6dcf22c876bd72a024813a0c0a46312121f4c5fd
+1.3.3 8781ab9f71c12f314d21c8e85f13ca1a82d90cf475aa5131a7b543fcc5487543 3c9a8e9e6dafd00db61f4611692447ebab4a56388bae4f82192aed67b66df712
+1.3.4 5966ca40b6187b30e33bfc299c5f1fe72e8c1aa01cf3fefdadf391668f47f103 d6dcab36d1b6af1b72c7f0662e5fcf446a291271ba6006532b95c4144e19d428
+1.3.5 66fa8390be8fb3b23dfbb60c767368bb5b51f1acfa88692bbff1a82953d4d9e9 bd843d75a788e612c9df286b1fa519a44fcbb7a7b8d01e2268431433cc7c718c
+1.3.6 3f3921dbbee7723e9868f97e88e51ffc910206e3ba55646e74d93d24ea76023c 6be27a061ef89bb14c6cb495405bba80f46cea213b8f79378a6086b1bac6b747
+1.3.7 3c8d24628a006cf52d8791cf8c4586f3a0cb7e29bed8ae4264aca3cb1edb972d 9edac6cba77b34d955bcdbf7001a1193f8964b255f0a7cf06ced3adf11f7cc00
+1.4.0 c5d4995c5aec204d7e1827d9d9a6b45042602736f7f415f484252e576dcdac28 2adbeed4c751d6f2201c642ed06269ff4370fcc4165abd3f323e19c653716c31
+1.4.1 b6d50dad89a420cafcdc0eebf4bed132a45b161d5bc1ba4ddd8cc4422d24a983 80d5757c46152c35151621cf394ee08cec881716169d0fdd40f9ce124d3c85f5
+1.4.2 ac8a90f9e225bb9322189937b230cdc5478d5753f0e31e1bda98a5cf06bd9539 ea54032310588e115633aa2f4bba8bf9500257f657e1deca88df5778775138db
+1.4.3 f6ae8efc0fa40079e1475e97cbe9d1bd3f106a28d6af78a11d9f1bd565515e60 633301e2e32f8a5ad54031aab4901eb00308bec677dd15faa2751e8f9dab5ca4
+1.4.4 378e4c545dee19f310bf470fae5b4d1362d740f3f10a5eb6f788ca392c4592de c8a884f3d884664feef2ad227d980f28963798b61c9351a1882b7a675393403f
+1.4.5 22e59962a5735051866690cbc71ccfd529dbbd35d912078b4f3bc313435f1b41 f5ff61e55b266cfeff005d3a12878a420a167151cc2303fa29ae1d52e0b3991e
+1.5.0 0363e69bebd3a027d1239364ab9b4f4873f6bc4e7a7878e94b4ea59f08551297 1f6d8c553add066a6aaf838d3172d4c5ed3c6b065b6f7eed2f4a4aa4af261e59
+1.5.1 177df879d50c913eb205e898d5c1c05a18f574053c0ce5524c471208eaf06f6f ca70e7dbd6616ca782a59b5d3ac86909123fdaa9fa3f89dcf29051c70eee7ce9
+1.5.2 599f6f94ff8c5057241eff0d54c3c74f95c34935b6457b33fe545defc61e9488 d10ecae898361832a059be2089bab92d158aec54661b18ed7346ed79628b46b0
+1.5.3 50dcc0b257d724fe07f3852c2dda52340223f038227c7572644eec870741223e 07b52aee923cc432c38fe4fb6809a08fc6471994efed650af3635350588a20be
+1.5.4 cb3340bc6f990d86cb1bd0167f2e74fdf0c035238adac367960f623838f95a1c bfe0d025eef4c1da81e025e8cca5cc542063ae166d0c870fa63ebee640ca8124
+1.6.0 84da88622bbfa6dcccf52262ef52e81847ff5831190be71fdc7db1358bd199a4 604f08e0fabd63a58853210cee48f1edd16aa79bbef15a1a7d8f07f9f4fe2f72
+RUNC_RELEASES
+)
     (
         work=$(mktemp -d)
         trap 'rm -rf "$work"' EXIT
