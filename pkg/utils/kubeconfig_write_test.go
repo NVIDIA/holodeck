@@ -325,11 +325,16 @@ func TestApplyRemoteAccessMissingDirectory(t *testing.T) {
 // TestKubeconfigWritersFollowLinkedDirectories: symbolic links in the
 // directory path of the kubeconfig, as a dotfile manager makes of ~/.kube,
 // macOS makes of /tmp, or a host makes of a home directory on shared
-// storage, are followed. GetKubeConfig and ApplyRemoteAccess write the
-// kubeconfig in the directory the links lead to, as a new regular file,
-// mode 0600, and leave the links and every other file as they were.
-// Mutation: refuse a directory that is a symbolic link -> the ~/.kube and
-// /tmp rows RED.
+// storage, are followed, and a ".." after a link leads to the parent of
+// the directory the link leads to, as it does for the kernel. GetKubeConfig,
+// ApplyRemoteAccess and RewriteKubeConfigServer write the kubeconfig in the
+// directory the links lead to, the file a later open of the path reads, as
+// a new regular file, mode 0600, and leave the links and every other file
+// as they were.
+// Mutations: refuse a directory that is a symbolic link -> the ~/.kube and
+// /tmp rows RED; drop the ".." from the path before resolving its links ->
+// the ".." rows replace the file beside the link or find no kubeconfig to
+// rewrite -> RED.
 func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 	layouts := []struct {
 		name string
@@ -366,6 +371,16 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 				return filepath.Join(base, "home", ".kube", "config"), filepath.Join(user, ".kube", "config")
 			},
 		},
+		{
+			name: "a .. follows a linked directory, with a file beside the link",
+			layout: func(t *testing.T, base string) (string, string) {
+				real := filepath.Join(base, "A", "real")
+				require.NoError(t, os.MkdirAll(real, 0o750))
+				require.NoError(t, os.Symlink(real, filepath.Join(base, "L")))
+				writeFileMode(t, filepath.Join(base, "out"), otherKubeconfig, 0o644)
+				return base + "/L/../out", filepath.Join(base, "A", "out")
+			},
+		},
 	}
 	writers := []struct {
 		name string
@@ -389,6 +404,14 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 			},
 			want: rewrittenKubeconfig,
 		},
+		{
+			name:     "RewriteKubeConfigServer",
+			existing: true,
+			write: func(_ *v1alpha1.Environment, _, dest string) error {
+				return RewriteKubeConfigServer(dest, "https://public.example.com:6443")
+			},
+			want: rewrittenKubeconfig,
+		},
 	}
 	for _, l := range layouts {
 		for _, w := range writers {
@@ -408,6 +431,9 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 				require.NoError(t, w.write(cfg, host, dest))
 
 				requireOwnKubeconfig(t, real, w.want)
+				data, err := os.ReadFile(dest) //nolint:gosec // G304: a path under t.TempDir()
+				require.NoError(t, err)
+				require.Equal(t, w.want, string(data), "the kernel reads %s elsewhere", dest)
 				after := snapshot(t, base)
 				delete(after, rel)
 				require.Equal(t, before, after)
