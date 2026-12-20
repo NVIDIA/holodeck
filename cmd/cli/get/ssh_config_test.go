@@ -1,0 +1,169 @@
+/*
+ * Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package get
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	"github.com/NVIDIA/holodeck/internal/logger"
+	"github.com/NVIDIA/holodeck/pkg/jyaml"
+)
+
+const sshConfigInstanceID = "0a1b2c3d"
+
+// captureStdout runs fn with os.Stdout redirected to a file and returns what
+// fn wrote.
+func captureStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stdout")
+	require.NoError(t, err)
+	saved := os.Stdout
+	os.Stdout = f
+	runErr := fn()
+	os.Stdout = saved
+	require.NoError(t, f.Close())
+	out, err := os.ReadFile(f.Name())
+	require.NoError(t, err)
+	return string(out), runErr
+}
+
+// TestSSHConfigAppliesKnownHostsPolicy checks that the Host blocks printed by
+// get ssh-config carry the host-key options and the bastion route of the
+// environment's sshConfig, so the system ssh client that reads them checks
+// host keys as holodeck does.
+func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
+	single := func(kh, strict, proxy string) string {
+		out := "# Holodeck instance: 0a1b2c3d\n" +
+			"Host holodeck-0a1b2c3d\n" +
+			"    HostName 198.51.100.7\n" +
+			"    User tester\n" +
+			"    IdentityFile /keys/id_test\n" +
+			"    StrictHostKeyChecking " + strict + "\n" +
+			"    UserKnownHostsFile " + kh + "\n"
+		if proxy != "" {
+			out += "    ProxyCommand " + proxy + "\n"
+		}
+		return out + "\n"
+	}
+	cases := []struct {
+		name    string
+		cfg     *v1alpha1.SSHConfig
+		cluster bool
+		// want is the expected output given holodeck's known_hosts path.
+		want    func(kh string) string
+		wantErr string
+	}{
+		{
+			name: "without sshConfig",
+			want: func(kh string) string { return single(kh, "accept-new", "") },
+		},
+		{
+			name: "strict",
+			cfg:  &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"},
+			want: func(kh string) string { return single(kh, "yes", "") },
+		},
+		{
+			name: "off keeps verification disabled",
+			cfg:  &v1alpha1.SSHConfig{KnownHostsPolicy: "off"},
+			want: func(string) string { return single("/dev/null", "no", "") },
+		},
+		{
+			name:    "an invalid knownHostsPolicy is refused",
+			cfg:     &v1alpha1.SSHConfig{KnownHostsPolicy: "Strict"},
+			wantErr: `invalid knownHostsPolicy "Strict"`,
+		},
+		{
+			name: "bastion adds a ProxyCommand that checks the bastion host key",
+			cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: "/keys/id_jump",
+			}},
+			want: func(kh string) string {
+				return single(kh, "yes", "ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes"+
+					" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
+			},
+		},
+		{
+			name:    "cluster nodes",
+			cluster: true,
+			want: func(kh string) string {
+				return "# Holodeck cluster: 0a1b2c3d\n" +
+					"Host holodeck-0a1b2c3d-cp-0\n" +
+					"    HostName 198.51.100.10\n" +
+					"    User tester\n" +
+					"    IdentityFile /keys/id_test\n" +
+					"    StrictHostKeyChecking accept-new\n" +
+					"    UserKnownHostsFile " + kh + "\n" +
+					"\n" +
+					"Host holodeck-0a1b2c3d-worker-0\n" +
+					"    HostName 198.51.100.11\n" +
+					"    User tester\n" +
+					"    IdentityFile /keys/id_test\n" +
+					"    StrictHostKeyChecking accept-new\n" +
+					"    UserKnownHostsFile " + kh + "\n" +
+					"\n"
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// A fixed cache location keeps the expected output literal;
+			// get ssh-config only names the file.
+			t.Setenv("HOME", "/home/tester")
+			t.Setenv("XDG_CACHE_HOME", "/home/tester/.cache")
+			cacheDir, err := os.UserCacheDir()
+			require.NoError(t, err)
+			knownHostsPath := filepath.Join(cacheDir, "holodeck", "known_hosts")
+
+			var env v1alpha1.Environment
+			env.Name = "ssh-config"
+			env.Spec.Provider = v1alpha1.ProviderSSH
+			env.Spec.HostUrl = "198.51.100.7"
+			env.Spec.Username = "tester"
+			env.Spec.PrivateKey = "/keys/id_test"
+			env.Spec.SSHConfig = tc.cfg
+			if tc.cluster {
+				env.Spec.Cluster = &v1alpha1.ClusterSpec{}
+				env.Status.Cluster = &v1alpha1.ClusterStatus{Nodes: []v1alpha1.NodeStatus{
+					{Name: "cp-0", Role: "control-plane", PublicIP: "198.51.100.10"},
+					{Name: "worker-0", Role: "worker", PublicIP: "198.51.100.11"},
+				}}
+			}
+			data, err := jyaml.MarshalYAML(env)
+			require.NoError(t, err)
+			instances := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(instances, sshConfigInstanceID+".yaml"), data, 0o600))
+			m := command{log: logger.NewLogger(), cachePath: instances}
+
+			out, err := captureStdout(t, func() error { return m.runSSHConfig(sshConfigInstanceID) })
+
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				assert.Empty(t, out, "no Host block may be printed for an invalid sshConfig")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want(knownHostsPath), out)
+		})
+	}
+}

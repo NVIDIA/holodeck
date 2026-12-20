@@ -45,24 +45,28 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 		pinTarget  bool // record the target's real host key before the copy
 		pinBastion bool // record the bastion's real host key before the copy
 		wantErr    func(target, bastion string) string
-		// bastionDials is the number of connections the bastion accepts: one
-		// per attempt of the CLI's 3 while the bastion hop is rejected, else 1.
-		bastionDials int
+		// targetDials and bastionDials are the numbers of connections the
+		// target and the bastion accept. A rejected host key ends the dial at
+		// the first of the CLI's 3 attempts.
+		targetDials, bastionDials int
 	}{
 		{
-			name:   "direct strict rejects an unknown host key",
-			policy: "strict",
+			name:        "direct strict rejects an unknown host key",
+			policy:      "strict",
+			targetDials: 1,
 			wantErr: func(target, _ string) string {
 				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", target)
 			},
 		},
 		{
-			name:      "direct strict accepts the recorded host key",
-			policy:    "strict",
-			pinTarget: true,
+			name:        "direct strict accepts the recorded host key",
+			policy:      "strict",
+			pinTarget:   true,
+			targetDials: 1,
 		},
 		{
-			name: "direct without a policy accepts an unknown host key",
+			name:        "direct without a policy accepts an unknown host key",
+			targetDials: 1,
 		},
 		{
 			name:    "an invalid knownHostsPolicy is refused before dialing",
@@ -74,7 +78,7 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			viaBastion:   true,
 			policy:       "strict",
 			pinTarget:    true,
-			bastionDials: 3,
+			bastionDials: 1,
 			wantErr: func(_, bastion string) string {
 				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", bastion)
 			},
@@ -85,6 +89,7 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			policy:       "strict",
 			pinTarget:    true,
 			pinBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
 		},
 	}
@@ -139,8 +144,10 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			m := command{log: logger.NewLogger(), cachePath: cacheDir}
 			err = m.run(src, hostKeyInstanceID+":"+dst)
 
+			assert.Equal(t, tc.targetDials, target.Connections(), "connections the target accepted")
 			if bastion != nil {
 				assert.Equal(t, tc.bastionDials, bastion.Connections(), "connections the bastion accepted")
+				assert.Equal(t, tc.targetDials, bastion.Forwards(), "target connections the bastion forwarded")
 			}
 			if tc.wantErr != nil {
 				require.Error(t, err)
@@ -152,9 +159,6 @@ func TestCopyAppliesKnownHostsPolicy(t *testing.T) {
 			got, err := os.ReadFile(dst) //nolint:gosec // test fixture path
 			require.NoError(t, err)
 			assert.Equal(t, "host-key-payload", string(got))
-			if bastion != nil {
-				assert.GreaterOrEqual(t, bastion.Forwards(), 1, "the copy must go through the bastion")
-			}
 		})
 	}
 }

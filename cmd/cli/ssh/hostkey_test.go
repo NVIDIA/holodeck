@@ -124,66 +124,79 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		pinned     func(h hosts) []string // known_hosts before the run
 		wantErr    func(h hosts) string   // "" means the command succeeds
 		wantKnown  func(h hosts) []string // known_hosts after the run
-		// bastionDials is the number of connections the bastion accepts. The
-		// CLI makes 3 attempts and dials the bastion once per attempt until
-		// the bastion hop succeeds; later attempts reuse that hop.
-		bastionDials int
+		// bastionRefusesKey makes the bastion authorize a different client
+		// key, a failure that a retry may outlast.
+		bastionRefusesKey bool
+		// targetDials is the number of connections the target accepts and
+		// bastionDials the number the bastion accepts. The CLI makes up to 3
+		// attempts and dials the bastion once per attempt until the bastion
+		// hop succeeds; later attempts reuse that hop. A rejected host key
+		// ends the dial at the first attempt.
+		targetDials, bastionDials int
 	}{
 		{
-			name:   "direct strict rejects an unknown host key",
-			cfg:    strict,
-			pinned: func(hosts) []string { return nil },
+			name:        "direct strict rejects an unknown host key",
+			targetDials: 1,
+			cfg:         strict,
+			pinned:      func(hosts) []string { return nil },
 			wantErr: func(h hosts) string {
 				return fmt.Sprintf("unknown host %s rejected by strict host-key policy", target(h))
 			},
 			wantKnown: func(hosts) []string { return nil },
 		},
 		{
-			name:      "direct strict rejects a changed host key",
-			cfg:       strict,
-			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
-			wantErr:   func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
-			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			name:        "direct strict rejects a changed host key",
+			targetDials: 1,
+			cfg:         strict,
+			pinned:      func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			wantErr:     func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
+			wantKnown:   func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
 		},
 		{
-			name:      "direct strict accepts the recorded host key",
-			cfg:       strict,
-			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
-			wantErr:   func(hosts) string { return "" },
-			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+			name:        "direct strict accepts the recorded host key",
+			targetDials: 1,
+			cfg:         strict,
+			pinned:      func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+			wantErr:     func(hosts) string { return "" },
+			wantKnown:   func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
 		},
 		{
-			name:      "direct without sshConfig records an unknown host key",
-			cfg:       func(hosts) *v1alpha1.SSHConfig { return nil },
-			pinned:    func(hosts) []string { return nil },
-			wantErr:   func(hosts) string { return "" },
-			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
+			name:        "direct without sshConfig records an unknown host key",
+			targetDials: 1,
+			cfg:         func(hosts) *v1alpha1.SSHConfig { return nil },
+			pinned:      func(hosts) []string { return nil },
+			wantErr:     func(hosts) string { return "" },
+			wantKnown:   func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
 		},
 		{
-			name:      "direct accept-new rejects a changed host key",
-			cfg:       func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new"} },
-			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
-			wantErr:   func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
-			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			name:        "direct accept-new rejects a changed host key",
+			targetDials: 1,
+			cfg:         func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new"} },
+			pinned:      func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			wantErr:     func(h hosts) string { return fmt.Sprintf("host key mismatch for %s", target(h)) },
+			wantKnown:   func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
 		},
 		{
-			name:      "direct off skips host key verification",
-			cfg:       func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "off"} },
-			pinned:    func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
-			wantErr:   func(hosts) string { return "" },
-			wantKnown: func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			name:        "direct off skips host key verification",
+			targetDials: 1,
+			cfg:         func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "off"} },
+			pinned:      func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
+			wantErr:     func(hosts) string { return "" },
+			wantKnown:   func(h hosts) []string { return []string{knownHostsLine(target(h), h.other)} },
 		},
 		{
-			name:      "an invalid knownHostsPolicy is refused before dialing",
-			cfg:       func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "Strict"} },
-			pinned:    func(hosts) []string { return nil },
-			wantErr:   func(hosts) string { return `invalid knownHostsPolicy "Strict"` },
-			wantKnown: func(hosts) []string { return nil },
+			name:        "an invalid knownHostsPolicy is refused before dialing",
+			targetDials: 0,
+			cfg:         func(hosts) *v1alpha1.SSHConfig { return &v1alpha1.SSHConfig{KnownHostsPolicy: "Strict"} },
+			pinned:      func(hosts) []string { return nil },
+			wantErr:     func(hosts) string { return `invalid knownHostsPolicy "Strict"` },
+			wantKnown:   func(hosts) []string { return nil },
 		},
 		{
 			name:         "bastion strict rejects an unknown bastion host key",
+			targetDials:  0,
+			bastionDials: 1,
 			viaBastion:   true,
-			bastionDials: 3,
 			cfg:          strict,
 			pinned:       func(h hosts) []string { return []string{knownHostsLine(target(h), h.target.HostKey())} },
 			wantErr: func(h hosts) string {
@@ -193,8 +206,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion strict rejects a changed bastion host key",
+			targetDials:  0,
+			bastionDials: 1,
 			viaBastion:   true,
-			bastionDials: 3,
 			cfg:          strict,
 			pinned: func(h hosts) []string {
 				return []string{knownHostsLine(bastion(h), h.other), knownHostsLine(target(h), h.target.HostKey())}
@@ -206,8 +220,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion strict rejects an unknown target host key",
-			viaBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
+			viaBastion:   true,
 			cfg:          strict,
 			pinned:       func(h hosts) []string { return []string{knownHostsLine(bastion(h), h.bastion.HostKey())} },
 			wantErr: func(h hosts) string {
@@ -217,8 +232,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion strict rejects a changed target host key",
-			viaBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
+			viaBastion:   true,
 			cfg:          strict,
 			pinned: func(h hosts) []string {
 				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.other)}
@@ -230,8 +246,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion strict accepts the recorded host keys",
-			viaBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
+			viaBastion:   true,
 			cfg:          strict,
 			pinned: func(h hosts) []string {
 				return []string{knownHostsLine(bastion(h), h.bastion.HostKey()), knownHostsLine(target(h), h.target.HostKey())}
@@ -243,8 +260,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion without a policy records both host keys",
-			viaBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
+			viaBastion:   true,
 			cfg: func(h hosts) *v1alpha1.SSHConfig {
 				return &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: h.bastion.Addr()}}
 			},
@@ -256,8 +274,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion accept-new records an unknown target host key",
-			viaBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
+			viaBastion:   true,
 			cfg: func(h hosts) *v1alpha1.SSHConfig {
 				return &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new", Bastion: &v1alpha1.BastionConfig{Host: h.bastion.Addr()}}
 			},
@@ -269,8 +288,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion accept-new rejects a changed bastion host key",
+			targetDials:  0,
+			bastionDials: 1,
 			viaBastion:   true,
-			bastionDials: 3,
 			cfg: func(h hosts) *v1alpha1.SSHConfig {
 				return &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new", Bastion: &v1alpha1.BastionConfig{Host: h.bastion.Addr()}}
 			},
@@ -280,8 +300,9 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 		},
 		{
 			name:         "bastion off skips host key verification on both hops",
-			viaBastion:   true,
+			targetDials:  1,
 			bastionDials: 1,
+			viaBastion:   true,
 			cfg: func(h hosts) *v1alpha1.SSHConfig {
 				return &v1alpha1.SSHConfig{KnownHostsPolicy: "off", Bastion: &v1alpha1.BastionConfig{Host: h.bastion.Addr()}}
 			},
@@ -293,6 +314,19 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 				return []string{knownHostsLine(bastion(h), h.other), knownHostsLine(target(h), h.other)}
 			},
 		},
+		{
+			name:              "bastion that refuses the key is dialed once per attempt",
+			viaBastion:        true,
+			bastionRefusesKey: true,
+			targetDials:       0,
+			bastionDials:      3,
+			cfg: func(h hosts) *v1alpha1.SSHConfig {
+				return &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: h.bastion.Addr()}}
+			},
+			pinned:    func(hosts) []string { return nil },
+			wantErr:   func(hosts) string { return "unable to authenticate" },
+			wantKnown: func(h hosts) []string { return []string{knownHostsLine(bastion(h), h.bastion.HostKey())} },
+		},
 	}
 
 	for _, tc := range cases {
@@ -302,7 +336,11 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 			_, other := sshtest.GenerateKey(t)
 			h := hosts{target: sshtest.NewServer(t, pub, sshtest.WithExecOutput("hi\n")), other: other}
 			if tc.viaBastion {
-				h.bastion = sshtest.NewServer(t, pub, sshtest.WithForwarding())
+				authorized := pub
+				if tc.bastionRefusesKey {
+					authorized = other
+				}
+				h.bastion = sshtest.NewServer(t, authorized, sshtest.WithForwarding())
 			}
 			writeKnownHosts(t, knownHostsPath, tc.pinned(h))
 			m := command{log: logger.NewLogger(), cachePath: writeInstance(t, h.target.Addr(), keyPath, tc.cfg(h))}
@@ -316,31 +354,29 @@ func TestRunCommandAppliesKnownHostsPolicy(t *testing.T) {
 				require.NoError(t, err)
 			}
 			assert.ElementsMatch(t, tc.wantKnown(h), readKnownHosts(t, knownHostsPath))
+			assert.Equal(t, tc.targetDials, h.target.Connections(), "connections the target accepted")
 			if h.bastion == nil {
 				return
 			}
 			assert.Equal(t, tc.bastionDials, h.bastion.Connections(), "connections the bastion accepted")
-			// The target is reached through the bastion exactly when the
-			// bastion hop was accepted.
-			bastionAccepted := !strings.Contains(tc.wantErr(h), bastion(h))
-			if bastionAccepted {
-				assert.GreaterOrEqual(t, h.bastion.Forwards(), 1, "the target must be reached through the bastion")
-			} else {
-				assert.Zero(t, h.bastion.Forwards(), "a rejected bastion must not forward")
-			}
+			// Every target connection goes through the bastion.
+			assert.Equal(t, tc.targetDials, h.bastion.Forwards(), "target connections the bastion forwarded")
 		})
 	}
 }
 
-// TestInteractiveSSHAppliesKnownHostsPolicy checks the StrictHostKeyChecking
-// option the interactive session passes to the system ssh client. A stub ssh
-// on PATH records its arguments.
+// TestInteractiveSSHAppliesKnownHostsPolicy checks the host-key options and
+// the bastion route the interactive session passes to the system ssh client.
+// A stub ssh on PATH records its arguments.
 func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 	cases := []struct {
 		name    string
 		cfg     *v1alpha1.SSHConfig
 		want    string // StrictHostKeyChecking value; "" means ssh must not run
 		devNull bool   // whether UserKnownHostsFile is /dev/null instead of holodeck's file
+		// proxy is the ProxyCommand ssh must receive, given holodeck's
+		// known_hosts path; nil means none.
+		proxy   func(knownHosts string) string
 		wantErr string
 	}{
 		{name: "without sshConfig", cfg: nil, want: "accept-new"},
@@ -348,10 +384,57 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 		{name: "strict", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"}, want: "yes"},
 		{name: "off", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "off"}, want: "no", devNull: true},
 		{name: "invalid", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "Strict"}, wantErr: `invalid knownHostsPolicy "Strict"`},
+		{
+			name: "bastion with the target's user and key",
+			cfg:  &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want: "yes",
+			proxy: func(kh string) string {
+				return "ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + kh +
+					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "bastion with its own user, key and port",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: "/keys/id_jump",
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return "ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name:    "bastion under off skips verification on both hops",
+			cfg:     &v1alpha1.SSHConfig{KnownHostsPolicy: "off", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:    "no",
+			devNull: true,
+			proxy: func(string) string {
+				return "ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" +
+					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "bastion values are quoted for the shell",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "[2001:db8::9]:2200", Username: "o'brien", PrivateKey: "/keys/jump key;touch pwned",
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/jump key;touch pwned' -p 2200 -l 'o'\''brien' -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 2001:db8::9"
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			knownHostsPath := isolateKnownHosts(t)
+			// A fixed cache location keeps the expected arguments literal;
+			// the interactive session only names the file.
+			t.Setenv("HOME", "/home/tester")
+			t.Setenv("XDG_CACHE_HOME", "/home/tester/.cache")
+			cacheDir, err := os.UserCacheDir()
+			require.NoError(t, err)
+			knownHostsPath := filepath.Join(cacheDir, "holodeck", "known_hosts")
 			bin := t.TempDir()
 			argsFile := filepath.Join(t.TempDir(), "args")
 			stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$SSH_STUB_ARGS\"\n"
@@ -360,7 +443,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			t.Setenv("SSH_STUB_ARGS", argsFile)
 			m := command{log: logger.NewLogger(), cachePath: writeInstance(t, "198.51.100.7", "/keys/id_test", tc.cfg)}
 
-			err := m.run(testInstanceID, nil)
+			err = m.run(testInstanceID, nil)
 
 			if tc.wantErr != "" {
 				require.Error(t, err)
@@ -375,13 +458,16 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			if tc.devNull {
 				knownHostsFile = "/dev/null"
 			}
-			assert.Equal(t, []string{
+			want := []string{
 				"-i", "/keys/id_test",
 				"-o", "StrictHostKeyChecking=" + tc.want,
 				"-o", "UserKnownHostsFile=" + knownHostsFile,
-				"-o", "LogLevel=ERROR",
-				"tester@198.51.100.7",
-			}, strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"))
+			}
+			if tc.proxy != nil {
+				want = append(want, "-o", "ProxyCommand="+tc.proxy(knownHostsPath))
+			}
+			want = append(want, "-o", "LogLevel=ERROR", "tester@198.51.100.7")
+			assert.Equal(t, want, strings.Split(strings.TrimSuffix(string(got), "\n"), "\n"))
 		})
 	}
 }
