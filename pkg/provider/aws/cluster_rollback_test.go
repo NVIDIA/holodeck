@@ -1055,3 +1055,134 @@ func TestDelete_ContinuesPastAFailedLoadBalancerStep(t *testing.T) {
 		})
 	}
 }
+
+// dropRecord removes the named properties from the status a cache file
+// records, as in a file an earlier holodeck wrote.
+func dropRecord(t *testing.T, cacheFile string, names ...string) {
+	t.Helper()
+	env := readCache(t, cacheFile)
+	env.Status.Properties = slices.DeleteFunc(env.Status.Properties, func(prop v1alpha1.Properties) bool {
+		return slices.Contains(names, prop.Name)
+	})
+	if err := update(&env, cacheFile); err != nil {
+		t.Fatalf("write cache %s: %v", cacheFile, err)
+	}
+}
+
+// TestDelete_FinishesAnEarlierClusterPastAFailedLoadBalancerStep: a cache
+// file an earlier holodeck wrote records no target group, and Delete finds
+// it through the load balancer. When the listener or target group step
+// fails, the load balancer delete still detaches the target group, so the
+// first delete records it before any request that changes a resource. A
+// second delete then removes it, and the cache file says Terminated only
+// once it is gone.
+func TestDelete_FinishesAnEarlierClusterPastAFailedLoadBalancerStep(t *testing.T) {
+	const own = "delete-earlier-lb"
+	denied := func(method string) string {
+		return "AccessDenied: elasticloadbalancing:" + method + " is not allowed"
+	}
+	tests := []struct {
+		name string
+		// method fails once with AccessDenied.
+		method string
+		// drop are the properties the earlier cache file does not record.
+		drop []string
+		// want returns the error of the load balancer step.
+		want func(nlb clusterNLB) string
+	}{
+		{
+			name:   "listener delete denied, no target group recorded",
+			method: "DeleteListener", drop: []string{TargetGroupArn},
+			want: func(nlb clusterNLB) string {
+				return fmt.Sprintf("error deleting listener %s: %s\nerror deleting target group %[3]s: ResourceInUse: Target group '%[3]s' is currently in use by a listener or a rule",
+					nlb.listenerArn, denied("DeleteListener"), nlb.tgArn)
+			},
+		},
+		{
+			name:   "target group delete denied, no target group recorded",
+			method: "DeleteTargetGroup", drop: []string{TargetGroupArn},
+			want: func(nlb clusterNLB) string {
+				return fmt.Sprintf("error deleting target group %s: %s", nlb.tgArn, denied("DeleteTargetGroup"))
+			},
+		},
+		{
+			name:   "listener delete denied, no target group, region or account recorded",
+			method: "DeleteListener", drop: []string{TargetGroupArn, RegionName, AccountID},
+			want: func(nlb clusterNLB) string {
+				return fmt.Sprintf("error deleting listener %s: %s\nerror deleting target group %[3]s: ResourceInUse: Target group '%[3]s' is currently in use by a listener or a rule",
+					nlb.listenerArn, denied("DeleteListener"), nlb.tgArn)
+			},
+		},
+		{
+			name:   "target group delete denied, no target group, region or account recorded",
+			method: "DeleteTargetGroup", drop: []string{TargetGroupArn, RegionName, AccountID},
+			want: func(nlb clusterNLB) string {
+				return fmt.Sprintf("error deleting target group %s: %s", nlb.tgArn, denied("DeleteTargetGroup"))
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			createEnv(t, f, haClusterEnv(own+"-other"))
+			foreign := liveResources(f)
+			cacheFile := createEnv(t, f, haClusterEnv(own))
+			dropRecord(t, cacheFile, tt.drop...)
+			nlb := findClusterNLB(t, f, cacheFile)
+			f.Store.FailNext(tt.method, errors.New(denied(tt.method)))
+
+			mark := f.Store.CallCount()
+			p := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile)
+			// before holds the requests that changed a resource before the
+			// cache file first recorded the target group.
+			var recorded bool
+			var before []string
+			p.writeCache = func(env *v1alpha1.Environment, path string) error {
+				if !recorded && propertyValue(&env.Status, TargetGroupArn) == nlb.tgArn {
+					recorded, before = true, requestsSince(f, mark)
+				}
+				return update(env, path)
+			}
+			err := p.Delete()
+			want := "error destroying AWS resources: failed to delete load balancer resources: " + tt.want(nlb)
+			if err == nil || err.Error() != want {
+				t.Errorf("first Delete error:\n got: %v\nwant: %s", err, want)
+			}
+			if !recorded {
+				t.Errorf("the first delete never recorded target group %s in the cache file", nlb.tgArn)
+			} else if len(before) > 0 {
+				t.Errorf("the first delete recorded target group %s after %q, want before any request that changes a resource", nlb.tgArn, before)
+			}
+			assertLive(t, f, append(slices.Clone(foreign), "target-group "+nlb.tgArn), "after the failed delete")
+			env := readCache(t, cacheFile)
+			if meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+				t.Errorf("after the failed delete, the cache file says Terminated: %+v", env.Status.Conditions)
+			}
+
+			retryMark := f.Store.CallCount()
+			retry := newDeleteTestProvider(t, f, env, cacheFile)
+			// liveAtTerminated holds the resources left when the cache file
+			// first said Terminated.
+			var terminated bool
+			var liveAtTerminated []string
+			retry.writeCache = func(env *v1alpha1.Environment, path string) error {
+				if !terminated && meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+					terminated, liveAtTerminated = true, liveResources(f)
+				}
+				return update(env, path)
+			}
+			if err := retry.Delete(); err != nil {
+				t.Errorf("second Delete: %v", err)
+			}
+			assertRequests(t, requestsSince(f, retryMark), []string{"DeleteTargetGroup " + nlb.tgArn})
+			assertLive(t, f, foreign, "after the second delete")
+			if !terminated {
+				t.Errorf("the second delete never wrote Terminated to the cache file")
+			} else if slices.Contains(liveAtTerminated, "target-group "+nlb.tgArn) {
+				t.Errorf("the cache file said Terminated while target group %s was live", nlb.tgArn)
+			}
+		})
+	}
+}
