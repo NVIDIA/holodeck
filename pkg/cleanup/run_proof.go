@@ -152,8 +152,9 @@ type githubJobs struct {
 // completed, at the tagged attempt or a later one, and every job of the
 // tagged attempt and of the latest attempt is completed, each listed once,
 // on pages that add up to total_count. Any other answer, including an
-// error, a redirect or an unexpected body, is an error that says why; a 403
-// or 404 for the run names the permission the token needs. The commit is
+// error, a redirect or an unexpected body, is an error that says why. A 403
+// or 404 for the run that is not a rate limit names the permission the
+// token needs, and a 404 also a deleted run. The commit is
 // not compared: a pull_request run reports the head of the pull request,
 // not the merge commit the CommitSHA tag holds, and the run ID, read under
 // the tagged repository, already names one run.
@@ -173,8 +174,14 @@ func (c *Cleaner) proveRunFinished(ctx context.Context, tags map[string]string) 
 	var run githubRun
 	if err := c.getGitHub(ctx, base, runPath, &run); err != nil {
 		var status *httpStatusError
-		if errors.As(err, &status) && (status.code == http.StatusForbidden || status.code == http.StatusNotFound) {
-			return fmt.Errorf("%w: the GitHub token needs actions: read on %s", err, r.repository)
+		if errors.As(err, &status) && !status.rateLimited() {
+			switch status.code {
+			case http.StatusForbidden:
+				return fmt.Errorf("%w: the GitHub token needs actions: read on %s", err, r.repository)
+			case http.StatusNotFound:
+				return fmt.Errorf("%w: the run was deleted, or the GitHub token needs actions: read on %s",
+					err, r.repository)
+			}
 		}
 		return err
 	}
@@ -270,13 +277,32 @@ func githubBase(raw string) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// httpStatusError is a GitHub API answer with a status other than 200.
+// httpStatusError is a GitHub API answer with a status other than 200, with
+// the rate limit headers it came with.
 type httpStatusError struct {
 	path string
 	code int
+	// remaining is X-RateLimit-Remaining, and retryAfter Retry-After.
+	remaining, retryAfter string
+}
+
+// rateLimited reports whether the answer is GitHub's for a spent primary or
+// secondary rate limit: a 429, or a 403 with no requests remaining or with
+// a time to retry after.
+func (e *httpStatusError) rateLimited() bool {
+	switch e.code {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden:
+		return e.remaining == "0" || e.retryAfter != ""
+	}
+	return false
 }
 
 func (e *httpStatusError) Error() string {
+	if e.rateLimited() {
+		return fmt.Sprintf("GET %s: HTTP %d: GitHub API rate limit exceeded", e.path, e.code)
+	}
 	return fmt.Sprintf("GET %s: HTTP %d", e.path, e.code)
 }
 
@@ -313,7 +339,12 @@ func (c *Cleaner) getGitHub(ctx context.Context, base, path string, v any) error
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return &httpStatusError{path: path, code: resp.StatusCode}
+		return &httpStatusError{
+			path:       path,
+			code:       resp.StatusCode,
+			remaining:  strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")),
+			retryAfter: strings.TrimSpace(resp.Header.Get("Retry-After")),
+		}
 	}
 	ct := resp.Header.Get("Content-Type")
 	if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
