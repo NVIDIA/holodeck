@@ -857,3 +857,85 @@ func TestDelete_RefusesRecordedTargetGroupOfAnotherEnvironment(t *testing.T) {
 		})
 	}
 }
+
+// TestCreateCluster_SaysWhenTheRollbackCannotWriteTheCacheFile: every cache
+// file write fails once the VPC is recorded, so the cache file records the
+// VPC and not the subnet the create made next. A rollback that deletes both
+// reports that it did and that the cache file could not say so. A rollback
+// that stops reports the resource the cache file does not record, since no
+// delete can find it from there.
+func TestCreateCluster_SaysWhenTheRollbackCannotWriteTheCacheFile(t *testing.T) {
+	const denyErr = "AccessDenied: ec2:DeleteSubnet is not allowed"
+	tests := []struct {
+		name string
+		// deny makes the rollback's subnet deletes fail.
+		deny bool
+		// want returns the error the create must return.
+		want func(createErr, cacheFile, subnet string) string
+		// requests returns the requests the rollback must make.
+		requests func(t *testing.T, w *createWatch) []string
+		// left returns what the rollback must leave.
+		left func(w *createWatch) []string
+	}{
+		{
+			name: "the rollback deletes everything",
+			want: func(createErr, cacheFile, _ string) string {
+				return fmt.Sprintf("%[1]s; the resources the create made are deleted, but the cache file %[2]s could not be written to say so: %[1]s",
+					createErr, cacheFile)
+			},
+			requests: func(t *testing.T, w *createWatch) []string { return rollbackRequests(t, w, "subnet", "vpc") },
+			left:     func(*createWatch) []string { return nil },
+		},
+		{
+			name: "the rollback stops at a resource the cache file does not record",
+			deny: true,
+			want: func(createErr, cacheFile, subnet string) string {
+				return fmt.Sprintf("%[1]s; error rolling back the create: failed to delete VPC resources: error deleting subnet %[3]s: %[4]s; "+
+					"the cache file %[2]s could not be written and does not record %[3]s: %[1]s",
+					createErr, cacheFile, subnet, denyErr)
+			},
+			requests: func(_ *testing.T, w *createWatch) []string {
+				return slices.Repeat([]string{"DeleteSubnet " + w.id("subnet")}, maxRetries)
+			},
+			left: func(w *createWatch) []string { return []string{"subnet " + w.id("subnet"), "vpc " + w.id("vpc")} },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			controls := rollbackControls(t, f)
+			if tt.deny {
+				for range maxRetries {
+					f.Store.FailNext("DeleteSubnet", errors.New(denyErr))
+				}
+			}
+
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+			p, w := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
+			injected := errors.New("injected: read-only file system")
+			var vpcRecorded atomic.Bool
+			p.writeCache = func(env *v1alpha1.Environment, path string) error {
+				if vpcRecorded.Load() {
+					return injected
+				}
+				if propertyValue(&env.Status, VpcID) != "" {
+					vpcRecorded.Store(true)
+				}
+				return update(env, path)
+			}
+
+			mark := f.Store.CallCount()
+			err := p.Create()
+			createErr := "error recording cluster resources in the cache file: " + injected.Error()
+			if want := tt.want(createErr, cacheFile, w.id("subnet")); err == nil || err.Error() != want {
+				t.Fatalf("Create error:\n got: %v\nwant: %s", err, want)
+			}
+			if !errors.Is(err, injected) {
+				t.Errorf("Create error %v does not wrap %q", err, injected)
+			}
+			assertRequests(t, requestsSince(f, mark), tt.requests(t, w))
+			assertLive(t, f, append(controls, tt.left(w)...), "after the rollback")
+		})
+	}
+}
