@@ -132,6 +132,12 @@ func (m command) build() *cli.Command {
 				return ctx, errors.New("create --provision is not supported for provider eks")
 			}
 
+			// Environment.Validate does not check the toolkit for every
+			// provider; reject a bad toolkit source before any cloud call.
+			if err := opts.cfg.Spec.NVIDIAContainerToolkit.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid nvidiaContainerToolkit in %s: %w", opts.envFile, err)
+			}
+
 			// Reject a malformed sshConfig up front, before any cloud/SSH action.
 			if err := opts.cfg.Spec.SSHConfig.Validate(); err != nil {
 				return ctx, fmt.Errorf("invalid sshConfig in %s: %w", opts.envFile, err)

@@ -19,6 +19,7 @@ package templates
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"text/template"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -156,13 +157,14 @@ SOURCE="git"
 GIT_REPO="{{.GitRepo}}"
 GIT_REF="{{.GitRef}}"
 GIT_COMMIT="{{.GitCommit}}"
+GIT_COMMIT_SHA="{{.GitCommitSHA}}"
 IMAGE_DIGEST="{{.ImageDigest}}"
 CONTAINER_RUNTIME="{{.ContainerRuntime}}"
 ENABLE_CDI="{{.EnableCDI}}"
 
 # holodeck_ctk_image_packages DIGEST COMMIT WORK_DIR FORMAT ARCH
 # Pulls ghcr.io/nvidia/container-toolkit@DIGEST, checks that the image was
-# built from COMMIT, and sets CTK_PACKAGES to the libnvidia-container and
+# built from COMMIT, the full commit SHA, and sets CTK_PACKAGES to the libnvidia-container and
 # nvidia-container-toolkit packages in it for FORMAT (deb or rpm) and ARCH.
 # The image is pulled only by digest, never by tag. Returns 1 when DIGEST
 # is empty or the image cannot be pulled; the caller then builds from source.
@@ -197,7 +199,7 @@ holodeck_ctk_image_packages() {
     if [[ -f "${work}/artifacts/manifest.txt" ]]; then
         built=$(sed -n 's/^#GIT_COMMIT=//p' "${work}/artifacts/manifest.txt" | head -n 1)
     fi
-    if [[ -z "$built" || -z "$commit" || "$built" != "$commit"* ]]; then
+    if [[ -z "$built" || -z "$commit" || "$built" != "$commit" ]]; then
         holodeck_error 12 "$COMPONENT" "${image} was built from commit '${built}', expected ${commit}"
     fi
     for name in libnvidia-container1 libnvidia-container-tools nvidia-container-toolkit-base nvidia-container-toolkit; do
@@ -246,7 +248,7 @@ else
     CTK_PACKAGE_ARCH=$(uname -m)
 fi
 
-if holodeck_ctk_image_packages "${IMAGE_DIGEST}" "${GIT_COMMIT}" "${WORK_DIR}" "${CTK_PACKAGE_FORMAT}" "${CTK_PACKAGE_ARCH}"; then
+if holodeck_ctk_image_packages "${IMAGE_DIGEST}" "${GIT_COMMIT_SHA}" "${WORK_DIR}" "${CTK_PACKAGE_FORMAT}" "${CTK_PACKAGE_ARCH}"; then
     holodeck_progress "$COMPONENT" 4 5 "Installing packages from the toolkit image"
 
     holodeck_log "INFO" "$COMPONENT" "Installing: ${CTK_PACKAGES[*]##*/}"
@@ -651,6 +653,9 @@ func NewContainerToolkit(env v1alpha1.Environment) (*ContainerToolkit, error) {
 	return ctk, nil
 }
 
+// ctkFullCommitPattern matches a full git commit SHA.
+var ctkFullCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 // SetResolvedCommit sets the resolved git commit SHA.
 func (t *ContainerToolkit) SetResolvedCommit(shortSHA string) {
 	t.GitCommit = shortSHA
@@ -664,6 +669,11 @@ func (t *ContainerToolkit) Execute(tpl *bytes.Buffer, env v1alpha1.Environment) 
 	case "package", "":
 		tmpl = ctkPackageTmpl
 	case "git":
+		// The image check compares the full SHA, and the value is
+		// rendered into the script: accept only a full lowercase SHA.
+		if (t.ImageDigest != "" || t.GitCommitSHA != "") && !ctkFullCommitPattern.MatchString(t.GitCommitSHA) {
+			return fmt.Errorf("nvidia container toolkit: resolved commit %q is not a 40-digit lowercase hex SHA", t.GitCommitSHA)
+		}
 		tmpl = ctkGitTmpl
 	case "latest":
 		tmpl = ctkLatestTmpl
