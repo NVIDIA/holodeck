@@ -17,6 +17,7 @@
 package aws_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -75,11 +76,17 @@ func TestStandardTags(t *testing.T) {
 // a run it is shown is the run of the workflow that made the resource. A
 // reference it cannot read, one in another repository, or a path longer
 // than the 256 characters a tag value holds gives an empty value: a check
-// against it then fails instead of matching another workflow.
+// against it then fails instead of matching another workflow. Every value
+// matches the tag value pattern that Elastic Load Balancing and IAM share,
+// [\p{L}\p{Z}\p{N}_.:/=+\-@]* (their API references, type Tag): a rune
+// outside it becomes '_', so a workflow file named with one does not fail
+// the CreateLoadBalancer or CreateRole that carries the tag.
 // Mutations: keep the "@<ref>" suffix -> the "branch" row is RED; drop the
 // repository check -> the "another repository" row is RED; drop the length
-// check -> the "too long" row is RED.
+// check -> the "too long" row is RED; keep the refused runes -> the
+// "characters" row is RED.
 func TestStandardTagsWorkflow(t *testing.T) {
+	tagValue := regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`)
 	long := "o/r/.github/workflows/" + strings.Repeat("w", 240) + ".yaml@refs/heads/main"
 	tests := []struct {
 		name string
@@ -95,6 +102,12 @@ func TestStandardTagsWorkflow(t *testing.T) {
 		{name: "not a workflow file", ref: "o/r/ci.yml@refs/heads/main", want: ""},
 		{name: "no file name", ref: "o/r/.github/workflows/@refs/heads/main", want: ""},
 		{name: "too long", ref: long, want: ""},
+		{
+			name: "characters ELB and IAM refuse",
+			ref:  "o/r/.github/workflows/e2e (gpu)~1!#.yaml@refs/heads/main",
+			want: ".github/workflows/e2e _gpu__1__.yaml",
+		},
+		{name: "letters of any script", ref: "o/r/.github/workflows/prüfung.yaml@refs/heads/main", want: ".github/workflows/prüfung.yaml"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,6 +118,7 @@ func TestStandardTagsWorkflow(t *testing.T) {
 
 			last := tags[len(tags)-1]
 			require.Equal(t, internalaws.Tag{Key: "GitHubWorkflow", Value: tc.want}, last)
+			require.Regexp(t, tagValue, last.Value)
 		})
 	}
 }
