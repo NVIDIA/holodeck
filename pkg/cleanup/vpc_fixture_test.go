@@ -18,6 +18,7 @@ package cleanup_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -361,12 +362,12 @@ func finishedRun() *ghRun {
 	}
 }
 
-// serveGitHub starts a fake GitHub API for run. It answers 401 to a request
-// without sweepToken and 404 to any path it does not serve.
+// serveGitHub starts a fake GitHub API for run, over HTTPS. It answers 401
+// to a request without sweepToken and 404 to any path it does not serve.
 func serveGitHub(t *testing.T, run *ghRun) *httptest.Server {
 	t.Helper()
 	base := "/repos/" + sweepRepo + "/actions/runs/" + sweepRunID
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+sweepToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -420,6 +421,39 @@ func serveJobs(w http.ResponseWriter, r *http.Request, run *ghRun, attempt int) 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// hostTransport sends a request for host, with a path under prefix, to
+// srv with prefix cut from the path, and fails any other request without
+// sending it. It records the host and path of every request it is given.
+type hostTransport struct {
+	host, prefix string
+	srv          *httptest.Server
+
+	mu   sync.Mutex
+	seen []string
+}
+
+func (h *hostTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	h.mu.Lock()
+	h.seen = append(h.seen, r.URL.Host+r.URL.Path)
+	h.mu.Unlock()
+	if h.srv == nil || r.URL.Host != h.host || !strings.HasPrefix(r.URL.Path, h.prefix+"/") {
+		return nil, fmt.Errorf("request for %s%s refused by the test", r.URL.Host, r.URL.Path)
+	}
+	out := r.Clone(r.Context())
+	out.URL.Host = strings.TrimPrefix(h.srv.URL, "https://")
+	out.URL.Path = strings.TrimPrefix(r.URL.Path, h.prefix)
+	out.Host = ""
+	return h.srv.Client().Transport.RoundTrip(out)
+}
+
+// requests returns the host and path of each request h was given, in
+// order.
+func (h *hostTransport) requests() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.seen)
 }
 
 // newSweepCleaner returns a cleaner over f in testRegion that reads the

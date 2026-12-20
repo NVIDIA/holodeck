@@ -24,6 +24,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -45,6 +48,7 @@ const (
 	proofRunID    = "4242"
 	proofWorkflow = ".github/workflows/e2e.yaml"
 	proofSHA      = "0123456789abcdef0123456789abcdef01234567"
+	proofRunPath  = "/repos/" + proofRepo + "/actions/runs/" + proofRunID
 )
 
 // seedRunVPC creates, through the fake, a holodeck VPC tagged as made by
@@ -68,19 +72,20 @@ func seedRunVPC(t *testing.T, f *awsfake.Fake) string {
 	return aws.ToString(out.Vpc.VpcId)
 }
 
-// serveFinishedRun serves, for a client that sends proofToken, run
-// proofRunID as completed by its only attempt with one completed job.
-// Without the token it answers 401.
+// serveFinishedRun serves over HTTPS, for a client that sends proofToken,
+// run proofRunID as completed by its only attempt with one completed job,
+// also under /api/v3 as GitHub Enterprise Server does. Without the token it
+// answers 401.
 func serveFinishedRun(t *testing.T) *httptest.Server {
 	t.Helper()
-	runPath := "/repos/" + proofRepo + "/actions/runs/" + proofRunID
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	runPath := proofRunPath
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+proofToken {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		var body any
-		switch r.URL.Path {
+		switch strings.TrimPrefix(r.URL.Path, "/api/v3") {
 		case runPath:
 			body = map[string]any{
 				"id": 4242, "run_number": 77, "run_attempt": 1, "status": "completed",
@@ -102,20 +107,54 @@ func serveFinishedRun(t *testing.T) *httptest.Server {
 	return srv
 }
 
+// apiTransport sends a request for the host of srv to srv and fails any
+// other without sending it. It records the host and path of each request.
+type apiTransport struct {
+	srv *httptest.Server
+
+	mu   sync.Mutex
+	seen []string
+}
+
+func (a *apiTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	a.mu.Lock()
+	a.seen = append(a.seen, r.URL.Host+r.URL.Path)
+	a.mu.Unlock()
+	if "https://"+r.URL.Host != a.srv.URL {
+		return nil, fmt.Errorf("request for %s refused by the test", r.URL.Host)
+	}
+	return a.srv.Client().Transport.RoundTrip(r)
+}
+
+func (a *apiTransport) requests() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.seen)
+}
+
 // TestCleanupProofInputs: the cleanup command passes GITHUB_TOKEN to the
-// cleaner and pins the AWS account to --account. Without a token, or with
-// credentials of another account, the VPC is kept and the refusal is
-// logged.
+// cleaner, asks the GitHub API at GITHUB_API_URL when it is set, and pins
+// the AWS account to --account. Without a token, with a GITHUB_API_URL that
+// is not https, or with credentials of another account, the VPC is kept
+// and the refusal is logged; the token goes to no other host.
 // Mutations: drop the GITHUB_TOKEN pass-through -> the "env token" row RED;
-// ignore --account -> the "other account" rows delete the VPC -> RED.
+// ignore GITHUB_API_URL -> the "GITHUB_API_URL" rows RED; ignore --account
+// -> the "other account" rows delete the VPC -> RED.
 func TestCleanupProofInputs(t *testing.T) {
 	tests := []struct {
 		name  string
 		token string
 		flags []string
+		// api is GITHUB_API_URL, {srv} standing for the host of the fake
+		// GitHub API; when it is set, the cleaner's own default is
+		// https://api.github.com, a host the test refuses.
+		api string
 		// refusal is the error logged for the VPC; "" means it is deleted.
 		refusal string
 	}{
+		{name: "GITHUB_API_URL", token: proofToken, api: "https://{srv}/api/v3"},
+		{name: "GITHUB_API_URL over http", token: proofToken, api: "http://{srv}/api/v3",
+			refusal: `no proof that its GitHub Actions run finished: GitHub API URL "http://{srv}/api/v3" is not https://<host>[/<path>]`},
 		{name: "env token", token: proofToken},
 		{name: "pinned account", token: proofToken, flags: []string{"--account", "123456789012"}},
 		{name: "no token", refusal: "no proof that its GitHub Actions run finished: no GitHub token"},
@@ -130,6 +169,14 @@ func TestCleanupProofInputs(t *testing.T) {
 			f := awsfake.New()
 			vpcID := seedRunVPC(t, f)
 			srv := serveFinishedRun(t)
+			host := strings.TrimPrefix(srv.URL, "https://")
+			api := strings.ReplaceAll(tc.api, "{srv}", host)
+			t.Setenv("GITHUB_API_URL", api)
+			base := srv.URL
+			if api != "" {
+				base = "https://api.github.com"
+			}
+			to := &apiTransport{srv: srv}
 			log := logger.NewLogger()
 			log.Out = io.Discard
 			app := &cli.Command{Commands: []*cli.Command{cleanup.NewCommand(log,
@@ -139,7 +186,7 @@ func TestCleanupProofInputs(t *testing.T) {
 				pkgcleanup.WithIAMClient(f.IAM),
 				pkgcleanup.WithELBClient(f.ELB),
 				pkgcleanup.WithSTSClient(f.STS),
-				pkgcleanup.WithGitHubAPI(srv.URL, srv.Client().Transport),
+				pkgcleanup.WithGitHubAPI(base, to),
 			)}}
 			args := append([]string{"holodeck", "cleanup", "--region", "us-west-2"}, tc.flags...)
 
@@ -149,11 +196,18 @@ func TestCleanupProofInputs(t *testing.T) {
 			if tc.refusal == "" {
 				require.NoError(t, err, out)
 				assert.NotContains(t, f.Store.Vpcs, vpcID)
+				if api != "" {
+					run := host + "/api/v3" + proofRunPath
+					assert.Equal(t, []string{run, run + "/attempts/1/jobs"}, to.requests())
+				}
 				return
 			}
 			require.EqualError(t, err, "cleanup completed with errors: 0 succeeded, 1 failed")
 			assert.Contains(t, out, fmt.Sprintf("failed to cleanup VPC %s: vpc %s was not deleted: %s\n",
-				vpcID, vpcID, tc.refusal))
+				vpcID, vpcID, strings.ReplaceAll(tc.refusal, "{srv}", host)))
+			if api != "" {
+				assert.Empty(t, to.requests(), "requests sent with the token")
+			}
 			assert.Contains(t, f.Store.Vpcs, vpcID)
 			assert.Zero(t, f.Store.CallsTo("DeleteVpc"))
 		})

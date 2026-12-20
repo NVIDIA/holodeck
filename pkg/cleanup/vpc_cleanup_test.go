@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,23 +83,26 @@ func seedSweep(t *testing.T, f *awsfake.Fake, edit func([]ec2types.Tag) []ec2typ
 // gets no write at all; the environment of another run stays intact.
 func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 	tests := []struct {
-		name   string
-		tags   func([]ec2types.Tag) []ec2types.Tag
-		run    func(*ghRun)
-		opts   []cleanup.CleanerOption
+		name string
+		tags func([]ec2types.Tag) []ec2types.Tag
+		run  func(*ghRun)
+		opts []cleanup.CleanerOption
+		// api, when set, is the GitHub API URL the cleaner gets, with a
+		// transport that sends nothing.
+		api    string
 		reason string
 	}{
 		{
 			name:   "HTTP 403",
 			run:    func(r *ghRun) { r.Override = answer(http.StatusForbidden, "application/json", `{"message":"denied"}`) },
-			reason: "GET " + runPath + ": HTTP 403",
+			reason: "GET " + runPath + ": HTTP 403: the GitHub token needs actions: read on " + sweepRepo,
 		},
 		{
 			name: "HTTP 404",
 			run: func(r *ghRun) {
 				r.Override = answer(http.StatusNotFound, "application/json", `{"message":"Not Found"}`)
 			},
-			reason: "GET " + runPath + ": HTTP 404",
+			reason: "GET " + runPath + ": HTTP 404: the GitHub token needs actions: read on " + sweepRepo,
 		},
 		{
 			name:   "no GitHub token",
@@ -210,11 +214,6 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			reason: "run 4242 has number 78, not 77",
 		},
 		{
-			name:   "run of another commit",
-			run:    func(r *ghRun) { r.HeadSHA = "fedcba9876543210fedcba9876543210fedcba98" },
-			reason: `run 4242 is of commit "fedcba9876543210fedcba9876543210fedcba98", not "0123abcd"`,
-		},
-		{
 			name:   "run older than the tagged attempt",
 			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withTag(tags, "GitHubRunAttempt", "2") },
 			reason: "run 4242 reports attempt 1, older than attempt 2",
@@ -302,9 +301,29 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			reason: "tag GitHubWorkflow is not set",
 		},
 		{
-			name:   "no CommitSHA tag",
-			tags:   func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "CommitSHA") },
-			reason: "tag CommitSHA is not set",
+			name:   "API URL over http",
+			api:    "http://ghes.example.com/api/v3",
+			reason: `GitHub API URL "http://ghes.example.com/api/v3" is not https://<host>[/<path>]`,
+		},
+		{
+			name:   "API URL with user info",
+			api:    "https://user:secret@ghes.example.com/api/v3",
+			reason: `GitHub API URL "https://user:xxxxx@ghes.example.com/api/v3" is not https://<host>[/<path>]`,
+		},
+		{
+			name:   "API URL with a query",
+			api:    "https://ghes.example.com/api/v3?per_page=1",
+			reason: `GitHub API URL "https://ghes.example.com/api/v3?per_page=1" is not https://<host>[/<path>]`,
+		},
+		{
+			name:   "API URL without a host",
+			api:    "https:///api/v3",
+			reason: `GitHub API URL "https:///api/v3" is not https://<host>[/<path>]`,
+		},
+		{
+			name:   "API URL that does not parse",
+			api:    "https://ghes.example.com/%zz",
+			reason: "GitHub API URL is not a URL",
 		},
 	}
 	for _, tc := range tests {
@@ -315,13 +334,19 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			if tc.run != nil {
 				tc.run(run)
 			}
-			c := newSweepCleaner(t, f, serveGitHub(t, run), tc.opts...)
+			opts := slices.Clone(tc.opts)
+			refused := &hostTransport{}
+			if tc.api != "" {
+				opts = append(opts, cleanup.WithGitHubAPI(tc.api, refused))
+			}
+			c := newSweepCleaner(t, f, serveGitHub(t, run), opts...)
 			from := len(f.Store.CallLog())
 
 			err := c.CleanupVPC(t.Context(), env.vpc)
 
 			assert.EqualError(t, err, "vpc "+env.vpc+" was not deleted: "+noProof+tc.reason)
 			assert.Equal(t, []string{}, writesSince(f, from))
+			assert.Empty(t, refused.requests(), "requests sent with the token")
 			requireIntact(t, f, env)
 			requireIntact(t, f, foreign)
 		})
@@ -357,6 +382,20 @@ func TestCleanupVPCDeletesWithRunProof(t *testing.T) {
 		},
 		{name: "repository name in another case", run: func(r *ghRun) { r.Repo = "nvidia/Holodeck" }},
 		{name: "pinned account", opts: []cleanup.CleanerOption{cleanup.WithAccount(sweepAccount)}},
+		{
+			// GITHUB_SHA, which CommitSHA holds, is the test merge commit of
+			// a pull_request run; head_sha is the head of the pull request.
+			name: "run of a pull request",
+			run:  func(r *ghRun) { r.HeadSHA = "360feebf00000000000000000000000000000000" },
+		},
+		{name: "no CommitSHA tag", tags: func(tags []ec2types.Tag) []ec2types.Tag { return withoutTag(tags, "CommitSHA") }},
+		{
+			name: "workflow file with characters ELB and IAM refuse",
+			tags: func(tags []ec2types.Tag) []ec2types.Tag {
+				return withTag(tags, "GitHubWorkflow", ".github/workflows/e2e _gpu_.yaml")
+			},
+			run: func(r *ghRun) { r.Path = ".github/workflows/e2e (gpu).yaml" },
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -373,6 +412,67 @@ func TestCleanupVPCDeletesWithRunProof(t *testing.T) {
 
 			assert.Equal(t, fullDelete(env), writesSince(f, from))
 			assert.NotContains(t, f.Store.Vpcs, env.vpc)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// TestCleanupVPCSendsTokenOnlyToAPIHost: the cleaner asks the GitHub API
+// at the URL WithGitHubAPI gave, https://api.github.com when it gave none,
+// and sends no request, so no token, to any other host.
+// Mutations: lose the default URL -> the "default" row is RED; keep a
+// trailing slash -> the "trailing slash" row is RED.
+func TestCleanupVPCSendsTokenOnlyToAPIHost(t *testing.T) {
+	tests := []struct {
+		name, api, host, prefix string
+	}{
+		{name: "default", host: "api.github.com"},
+		{name: "GitHub Enterprise Server", api: "https://ghes.example.com/api/v3", host: "ghes.example.com", prefix: "/api/v3"},
+		{name: "trailing slash", api: "https://ghes.example.com/api/v3/", host: "ghes.example.com", prefix: "/api/v3"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			env, foreign := seedSweep(t, f, nil)
+			to := &hostTransport{host: tc.host, prefix: tc.prefix, srv: serveGitHub(t, finishedRun())}
+			c := newTestCleaner(t, f, cleanup.WithClock(steppingClock()), cleanup.WithSTSClient(f.STS),
+				cleanup.WithGitHubToken(sweepToken), cleanup.WithGitHubAPI(tc.api, to))
+			from := len(f.Store.CallLog())
+
+			require.NoError(t, c.CleanupVPC(t.Context(), env.vpc))
+
+			assert.Equal(t, fullDelete(env), writesSince(f, from))
+			run := tc.host + tc.prefix + runPath
+			assert.Equal(t, []string{run, run + "/attempts/1/jobs", run + "/attempts/1/jobs"}, to.requests())
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// TestCleanupOfAVPCAlreadyGone: a VPC that no longer exists in the
+// cleaner's account and region has nothing left to delete, so a cleanup
+// that runs again after a full one succeeds, forced or not, without a
+// write or a GitHub request.
+// Mutation: refuse a VPC that DescribeVpcs does not find -> RED.
+func TestCleanupOfAVPCAlreadyGone(t *testing.T) {
+	entries := map[string]func(c *cleanup.Cleaner, ctx context.Context, vpc string) error{
+		"CleanupVPC":         (*cleanup.Cleaner).CleanupVPC,
+		"DeleteVPCResources": (*cleanup.Cleaner).DeleteVPCResources,
+	}
+	for entry, clean := range entries {
+		t.Run(entry, func(t *testing.T) {
+			f := awsfake.New()
+			env, foreign := seedSweep(t, f, nil)
+			require.NoError(t, newSweepCleaner(t, f, serveGitHub(t, finishedRun())).DeleteVPCResources(t.Context(), env.vpc))
+			require.NotContains(t, f.Store.Vpcs, env.vpc)
+			refused := &hostTransport{}
+			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()), cleanup.WithGitHubAPI("https://api.github.com", refused))
+			from := len(f.Store.CallLog())
+
+			require.NoError(t, clean(c, t.Context(), env.vpc))
+
+			assert.Equal(t, []string{}, writesSince(f, from))
+			assert.Empty(t, refused.requests())
 			requireIntact(t, f, foreign)
 		})
 	}
@@ -444,12 +544,6 @@ func ownershipCases() []ownershipCase {
 	owned := sweepTags(mainEnvName, "1")
 	foreignTags := withTag(owned, "GitHubRunId", "5151")
 	return []ownershipCase{
-		{
-			name: "unknown vpc",
-			setup: func(t *testing.T, f *awsfake.Fake, e sweepEnv) (string, string) {
-				return "vpc-0missing", "describe vpc: InvalidVpcID.NotFound: resource vpc-0missing not found"
-			},
-		},
 		{
 			name:   "no region",
 			region: "none",
