@@ -19,6 +19,7 @@
 package utils
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -724,18 +725,23 @@ users:
 // fails because the kubeconfig is a mount point (EBUSY) or on another file
 // system (EXDEV), the kubeconfig, longer than the new one, is written in
 // place: the same file, now mode 0600 with exactly the new content, and no
-// other file is left in the directory. A file with a second link is not
+// other file is left in the directory. A file with a second link, or one
+// whose mode cannot be changed as the caller does not own it, is not
 // written in place, and any other rename failure is returned; either way
 // the directory is as it was.
 // Mutations: return every rename error -> the EBUSY and EXDEV rows RED;
 // write in place without the link check -> the hard-link row rewrites the
 // other checkout -> RED; write in place without truncating -> the file
-// keeps the tail of the stale kubeconfig -> RED.
+// keeps the tail of the stale kubeconfig -> RED; truncate before changing
+// the mode -> the not-owned row empties the kubeconfig -> RED.
 func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 	tests := []struct {
 		name   string
 		errno  syscall.Errno
 		before func(t *testing.T, dest string, other checkout)
+		// notOwned: changing the mode of the existing kubeconfig fails, as
+		// it does for a file of another user that the caller may write.
+		notOwned bool
 		// wantErr, when set, is the error replace must return.
 		wantErr func(dest string) string
 	}{
@@ -749,6 +755,12 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 				require.NoError(t, os.Link(other.kubeconfig(), dest))
 			},
 			wantErr: func(dest string) string { return dest + " has 2 links" },
+		},
+		{
+			name:     "a mount point of another user",
+			errno:    syscall.EBUSY,
+			notOwned: true,
+			wantErr:  func(string) string { return "injected: chmod: operation not permitted" },
 		},
 		{
 			name:  "any other rename failure",
@@ -775,6 +787,16 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 				tmp = oldname
 				return rename(oldname, newname)
 			}}
+			if tc.notOwned {
+				hooks.chmod = func(f *os.File, mode fs.FileMode) error {
+					info, err := f.Stat()
+					require.NoError(t, err)
+					if os.SameFile(info, inode) {
+						return errors.New("injected: chmod: operation not permitted")
+					}
+					return f.Chmod(mode)
+				}
+			}
 			d, err := openKubeconfigDirWith(ws.kubeconfig(), hooks)
 			require.NoError(t, err)
 			defer d.close()
