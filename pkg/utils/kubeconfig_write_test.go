@@ -22,9 +22,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -616,6 +618,210 @@ func TestWriteKubeconfigFileRefusesANonRegularOutput(t *testing.T) {
 
 			require.EqualError(t, err, dest+" exists and is not a regular file")
 			require.Equal(t, before, snapshot(t, base))
+		})
+	}
+}
+
+// TestKubeconfigDirRefusesADirectorySwappedBeforeTheOpen: when the
+// resolved directory is replaced after it is resolved and before it is
+// opened, by a symbolic link to another checkout or by another checkout
+// moved there, the open fails and the other checkout is left as it was.
+// Mutation: drop the device and inode comparison after the open -> the
+// write lands in the other checkout -> RED.
+func TestKubeconfigDirRefusesADirectorySwappedBeforeTheOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		// swap replaces ws with other, parking ws at parked.
+		swap func(t *testing.T, ws, parked string, other checkout)
+	}{
+		{name: "a symbolic link to another checkout", swap: func(t *testing.T, ws, parked string, other checkout) {
+			require.NoError(t, os.Rename(ws, parked))
+			require.NoError(t, os.Symlink(other.dir, ws))
+		}},
+		{name: "another checkout moved in its place", swap: func(t *testing.T, ws, parked string, other checkout) {
+			require.NoError(t, os.Rename(ws, parked))
+			require.NoError(t, os.Rename(other.dir, ws))
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			ws := newCheckout(t, filepath.Join(base, "ws"), servedKubeconfig)
+			other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
+			parked := filepath.Join(base, "parked")
+			before := snapshot(t, other.dir)
+			resolved, err := filepath.EvalSymlinks(ws.dir)
+			require.NoError(t, err)
+			hooks := kubeconfigHooks{beforeOpenDir: func() { tc.swap(t, ws.dir, parked, other) }}
+
+			d, err := openKubeconfigDirWith(ws.kubeconfig(), hooks)
+			if err == nil {
+				writeErr := d.replace([]byte("written\n"))
+				d.close()
+				require.NoError(t, writeErr)
+			}
+
+			require.EqualError(t, err, resolved+" changed while it was opened")
+			// The other checkout is at its own path, or at ws after the move.
+			otherNow := other.dir
+			if _, statErr := os.Lstat(otherNow); statErr != nil {
+				otherNow = ws.dir
+			}
+			require.Equal(t, before, snapshot(t, otherNow))
+		})
+	}
+}
+
+// renameFailing returns a rename hook that fails with errno, as rename(2)
+// does onto a bind-mounted file.
+func renameFailing(errno syscall.Errno) func(oldname, newname string) error {
+	return func(oldname, newname string) error {
+		return &os.LinkError{Op: "renameat", Old: oldname, New: newname, Err: errno}
+	}
+}
+
+// TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot: when the rename
+// fails because the kubeconfig is a mount point (EBUSY) or on another file
+// system (EXDEV), the kubeconfig is written in place: the same file, now
+// mode 0600 with the new content, and no other file is left in the
+// directory. A file with a second link is not written in place, and any
+// other rename failure is returned; either way the directory is as it was.
+// Mutations: return every rename error -> the EBUSY and EXDEV rows RED;
+// write in place without the link check -> the hard-link row rewrites the
+// other checkout -> RED.
+func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
+	tests := []struct {
+		name   string
+		errno  syscall.Errno
+		before func(t *testing.T, dest string, other checkout)
+		// wantErr, when set, is the error replace must return.
+		wantErr func(dest string) string
+	}{
+		{name: "the kubeconfig is a mount point", errno: syscall.EBUSY},
+		{name: "the kubeconfig is on another file system", errno: syscall.EXDEV},
+		{
+			name:  "a mount point with a second link",
+			errno: syscall.EBUSY,
+			before: func(t *testing.T, dest string, other checkout) {
+				require.NoError(t, os.Remove(dest))
+				require.NoError(t, os.Link(other.kubeconfig(), dest))
+			},
+			wantErr: func(dest string) string { return dest + " has 2 links" },
+		},
+		{
+			name:  "any other rename failure",
+			errno: syscall.EACCES,
+			wantErr: func(string) string {
+				return "renameat <tmp> kubeconfig: permission denied"
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			ws := newCheckout(t, filepath.Join(base, "ws"), "stale\n")
+			other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
+			if tc.before != nil {
+				tc.before(t, ws.kubeconfig(), other)
+			}
+			wsBefore, otherBefore := snapshot(t, ws.dir), snapshot(t, other.dir)
+			inode, err := os.Lstat(ws.kubeconfig())
+			require.NoError(t, err)
+			var tmp string
+			rename := renameFailing(tc.errno)
+			hooks := kubeconfigHooks{rename: func(oldname, newname string) error {
+				tmp = oldname
+				return rename(oldname, newname)
+			}}
+			d, err := openKubeconfigDirWith(ws.kubeconfig(), hooks)
+			require.NoError(t, err)
+			defer d.close()
+
+			err = d.replace([]byte(servedKubeconfig))
+
+			require.Equal(t, otherBefore, snapshot(t, other.dir))
+			if tc.wantErr != nil {
+				require.Error(t, err)
+				msg := err.Error()
+				if tmp != "" {
+					msg = strings.ReplaceAll(msg, tmp, "<tmp>")
+				}
+				require.Equal(t, tc.wantErr(ws.kubeconfig()), msg)
+				require.Equal(t, wsBefore, snapshot(t, ws.dir))
+				return
+			}
+			require.NoError(t, err)
+			requireOwnKubeconfig(t, ws.kubeconfig(), servedKubeconfig)
+			after, err := os.Lstat(ws.kubeconfig())
+			require.NoError(t, err)
+			require.True(t, os.SameFile(inode, after), "the kubeconfig was replaced, not written in place")
+			wsAfter := snapshot(t, ws.dir)
+			delete(wsBefore, "kubeconfig")
+			delete(wsAfter, "kubeconfig")
+			require.Equal(t, wsBefore, wsAfter)
+		})
+	}
+}
+
+// TestKubeconfigReadRefusesAFileSwappedAfterTheCheck: when the kubeconfig
+// passes its checks and is then replaced, before it is opened, by a hard
+// link to another checkout's kubeconfig, a symbolic link to another file in
+// the same directory, or a FIFO, read fails without waiting and returns
+// nothing.
+// Mutations: drop the comparison of the file opened with the file checked
+// -> the link rows read the other file and the FIFO row reads nothing ->
+// RED; open without O_NONBLOCK -> the FIFO row waits for a writer -> RED.
+func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
+	tests := []struct {
+		name string
+		swap func(t *testing.T, dest string, other checkout)
+	}{
+		{name: "a hard link to another checkout's kubeconfig", swap: func(t *testing.T, dest string, other checkout) {
+			require.NoError(t, os.Remove(dest))
+			require.NoError(t, os.Link(other.kubeconfig(), dest))
+		}},
+		{name: "a symbolic link to another file in the directory", swap: func(t *testing.T, dest string, _ checkout) {
+			require.NoError(t, os.Remove(dest))
+			require.NoError(t, os.Symlink(".env.local", dest))
+		}},
+		{name: "a FIFO", swap: func(t *testing.T, dest string, _ checkout) {
+			require.NoError(t, os.Remove(dest))
+			require.NoError(t, syscall.Mkfifo(dest, 0o600))
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			ws := newCheckout(t, filepath.Join(base, "ws"), servedKubeconfig)
+			other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
+			hooks := kubeconfigHooks{beforeOpenFile: func() { tc.swap(t, ws.kubeconfig(), other) }}
+			d, err := openKubeconfigDirWith(ws.kubeconfig(), hooks)
+			require.NoError(t, err)
+			defer d.close()
+
+			type result struct {
+				data []byte
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				data, err := d.read()
+				done <- result{data, err}
+			}()
+			var got result
+			select {
+			case got = <-done:
+			case <-time.After(10 * time.Second):
+				// Let the blocked open return, so the goroutine ends.
+				if f, err := os.OpenFile(ws.kubeconfig(), os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+					_ = f.Close()
+				}
+				<-done
+				t.Fatal("read waited on the FIFO")
+			}
+
+			require.EqualError(t, got.err, ws.kubeconfig()+" changed while it was opened")
+			require.Nil(t, got.data)
 		})
 	}
 }
