@@ -192,13 +192,20 @@ func WithGitHubToken(token string) CleanerOption {
 	}
 }
 
-// WithGitHubAPI sets the base URL of the GitHub REST API and the transport
-// of its requests; nil means http.DefaultTransport. Tests point it at a
-// local server.
+// WithGitHubAPI sets the base URL of the GitHub REST API, such as
+// GITHUB_API_URL, and the transport of its requests. An empty baseURL or a
+// nil transport leaves that part as it is: by default
+// https://api.github.com and http.DefaultTransport. The base URL must be
+// https://<host>[/<path>]; with any other, CleanupVPC sends nothing and
+// refuses.
 func WithGitHubAPI(baseURL string, transport http.RoundTripper) CleanerOption {
 	return func(c *Cleaner) {
-		c.githubAPI = baseURL
-		c.githubTransport = transport
+		if baseURL != "" {
+			c.githubAPI = baseURL
+		}
+		if transport != nil {
+			c.githubTransport = transport
+		}
 	}
 }
 
@@ -292,12 +299,13 @@ func (c *Cleaner) GetTagValue(ctx context.Context, vpcID, key string) (string, e
 // CleanupVPC deletes vpcID and everything in it, as DeleteVPCResources
 // does, once the GitHub Actions run that made it is proven finished: the
 // run its tags name (GitHubRepository, GitHubRunId, GitHubRunAttempt,
-// GitHubRunNumber, GitHubWorkflow, CommitSHA) is completed and every job of
-// the tagged and of the latest attempt is completed (proveRunFinished).
-// Without that proof, whatever the reason (no token, an HTTP error, a
-// redirect, a malformed or incomplete answer, a running job), it deletes
-// nothing and returns a *RunProofError. The token is the one WithGitHubToken
-// gave.
+// GitHubRunNumber, GitHubWorkflow) is completed and every job of the tagged
+// and of the latest attempt is completed (proveRunFinished). Without that
+// proof, whatever the reason (no token, an API URL that is not https, an
+// HTTP error, a redirect, a malformed or incomplete answer, a running job),
+// it deletes nothing and returns a *RunProofError. The token is the one
+// WithGitHubToken gave, sent only to the API WithGitHubAPI named. A VPC
+// that is already gone needs no proof, as in DeleteVPCResources.
 func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 	return c.cleanVPC(ctx, vpcID, true)
 }
@@ -306,6 +314,10 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // asking GitHub whether the run that made it finished: the forced cleanup.
 // The provided context controls cancellation and timeout for all operations.
 // If the context is cancelled, cleanup will stop and return an error.
+//
+// A VPC that DescribeVpcs no longer finds in the cleaner's account and
+// region has nothing left to delete: it returns nil without a write, so a
+// cleanup that runs again after a full one succeeds.
 //
 // Before its first write it verifies the VPC and everything it would write
 // to, and deletes nothing unless all of it passes (*VPCOwnershipError):
@@ -340,6 +352,9 @@ func (c *Cleaner) cleanVPC(ctx context.Context, vpcID string, proof bool) error 
 	s, tags, err := c.checkVPC(ctx, vpcID)
 	if err != nil {
 		return err
+	}
+	if s == nil {
+		return nil
 	}
 	if proof {
 		if err := c.proveRunFinished(ctx, tags); err != nil {

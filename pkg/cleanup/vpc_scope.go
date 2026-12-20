@@ -18,6 +18,7 @@ package cleanup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	"github.com/aws/smithy-go"
 
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 )
@@ -211,7 +213,9 @@ func (c *Cleaner) callerAccount(ctx context.Context, vpcID string) (string, erro
 }
 
 // checkVPC verifies that vpcID is a holodeck VPC of the caller's account,
-// with a region set, and returns its scope, still empty, and its tags.
+// with a region set, and returns its scope, still empty, and its tags. A
+// VPC that DescribeVpcs does not find gives a nil scope and no error: it is
+// already gone.
 func (c *Cleaner) checkVPC(ctx context.Context, vpcID string) (*vpcScope, map[string]string, error) {
 	if c.region == "" {
 		return nil, nil, refuse(vpcID, "no region set")
@@ -221,6 +225,10 @@ func (c *Cleaner) checkVPC(ctx context.Context, vpcID string) (*vpcScope, map[st
 		return nil, nil, err
 	}
 	out, err := c.ec2.DescribeVpcs(ctx, &ec2.DescribeVpcsInput{VpcIds: []string{vpcID}})
+	if isVPCNotFound(err) {
+		c.log.Info("VPC %s is not in account %s in region %s: nothing to delete", vpcID, account, c.region)
+		return nil, nil, nil
+	}
 	if err != nil {
 		return nil, nil, refuse(vpcID, "describe vpc: %v", err)
 	}
@@ -247,6 +255,15 @@ func (c *Cleaner) checkVPC(ctx context.Context, vpcID string) (*vpcScope, map[st
 	}
 	s.clusterNames = []string{tags["Name"]}
 	return s, tags, nil
+}
+
+// isVPCNotFound reports whether err says that the VPC does not exist.
+func isVPCNotFound(err error) bool {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.ErrorCode() == "InvalidVpcID.NotFound"
+	}
+	return err != nil && strings.Contains(err.Error(), "InvalidVpcID.NotFound")
 }
 
 // inventory reads everything in s's VPC that the cleanup writes to and

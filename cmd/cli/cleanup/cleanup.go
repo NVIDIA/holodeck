@@ -69,9 +69,9 @@ This command will:
 - Verify that the VPC and each resource in it belong to holodeck, to the
   account of the credentials (--account pins it) and to the region, and
   keep the VPC otherwise
-- Without --force, verify through the GitHub API (token from GITHUB_TOKEN)
-  that the GitHub Actions run named by the VPC's tags finished, and keep
-  the VPC otherwise
+- Without --force, verify through the GitHub API (token from GITHUB_TOKEN,
+  API at GITHUB_API_URL, default https://api.github.com) that the GitHub
+  Actions run named by the VPC's tags finished, and keep the VPC otherwise
 - Delete all resources in the VPC including:
   * EC2 instances
   * Network interfaces in state available
@@ -163,6 +163,7 @@ func (m *command) run(cmd *cli.Command) error {
 	// Create the cleaner
 	opts := append(slices.Clone(m.cleanerOpts),
 		pkgcleanup.WithGitHubToken(os.Getenv("GITHUB_TOKEN")),
+		pkgcleanup.WithGitHubAPI(os.Getenv("GITHUB_API_URL"), nil),
 		pkgcleanup.WithAccount(m.account))
 	cleaner, err := pkgcleanup.New(m.log, region, opts...)
 	if err != nil {

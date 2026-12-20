@@ -25,10 +25,12 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"regexp"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 )
 
 const (
@@ -43,10 +45,6 @@ const (
 	githubTimeout = 10 * time.Second
 )
 
-// commitPattern is a commit SHA or a prefix of one, as the CommitSHA tag
-// holds it.
-var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
-
 // The tags that name the GitHub Actions run that made an environment.
 const (
 	tagRepository = "GitHubRepository"
@@ -54,7 +52,6 @@ const (
 	tagRunAttempt = "GitHubRunAttempt"
 	tagRunNumber  = "GitHubRunNumber"
 	tagWorkflow   = "GitHubWorkflow"
-	tagCommit     = "CommitSHA"
 )
 
 // RunProofError is the refusal of CleanupVPC to delete a VPC because the
@@ -76,7 +73,6 @@ type runTags struct {
 	attempt    int64
 	number     int64
 	workflow   string
-	commit     string
 }
 
 // readRunTags reads the run tags from tags. Each must be set and well
@@ -110,12 +106,6 @@ func readRunTags(tags map[string]string) (runTags, error) {
 	if !strings.HasPrefix(r.workflow, ".github/workflows/") || len(r.workflow) == len(".github/workflows/") {
 		return r, fmt.Errorf("tag %s is %q, not a workflow file", tagWorkflow, r.workflow)
 	}
-	if r.commit, err = requiredTag(tags, tagCommit); err != nil {
-		return r, err
-	}
-	if !commitPattern.MatchString(r.commit) {
-		return r, fmt.Errorf("tag %s is %q, not a commit", tagCommit, r.commit)
-	}
 	return r, nil
 }
 
@@ -140,7 +130,6 @@ type githubRun struct {
 	RunAttempt int64  `json:"run_attempt"`
 	Status     string `json:"status"`
 	Path       string `json:"path"`
-	HeadSHA    string `json:"head_sha"`
 	Repository struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
@@ -159,11 +148,15 @@ type githubJobs struct {
 
 // proveRunFinished returns nil only when the GitHub API shows that the run
 // tags name finished: the run is in the tagged repository, of the tagged
-// workflow, number and commit, completed, at the tagged attempt or a later
-// one, and every job of the tagged attempt and of the latest attempt is
-// completed, each listed once, on pages that add up to total_count. Any
-// other answer, including an error, a redirect or an unexpected body, is an
-// error that says why.
+// workflow (its path as internalaws.WorkflowTagValue writes it) and number,
+// completed, at the tagged attempt or a later one, and every job of the
+// tagged attempt and of the latest attempt is completed, each listed once,
+// on pages that add up to total_count. Any other answer, including an
+// error, a redirect or an unexpected body, is an error that says why; a 403
+// or 404 for the run names the permission the token needs. The commit is
+// not compared: a pull_request run reports the head of the pull request,
+// not the merge commit the CommitSHA tag holds, and the run ID, read under
+// the tagged repository, already names one run.
 func (c *Cleaner) proveRunFinished(ctx context.Context, tags map[string]string) error {
 	r, err := readRunTags(tags)
 	if err != nil {
@@ -172,9 +165,17 @@ func (c *Cleaner) proveRunFinished(ctx context.Context, tags map[string]string) 
 	if c.githubToken == "" {
 		return errors.New("no GitHub token")
 	}
+	base, err := githubBase(c.githubAPI)
+	if err != nil {
+		return err
+	}
 	runPath := fmt.Sprintf("/repos/%s/actions/runs/%d", r.repository, r.runID)
 	var run githubRun
-	if err := c.getGitHub(ctx, runPath, &run); err != nil {
+	if err := c.getGitHub(ctx, base, runPath, &run); err != nil {
+		var status *httpStatusError
+		if errors.As(err, &status) && (status.code == http.StatusForbidden || status.code == http.StatusNotFound) {
+			return fmt.Errorf("%w: the GitHub token needs actions: read on %s", err, r.repository)
+		}
 		return err
 	}
 	switch {
@@ -182,12 +183,10 @@ func (c *Cleaner) proveRunFinished(ctx context.Context, tags map[string]string) 
 		return fmt.Errorf("run %d reports id %d", r.runID, run.ID)
 	case !strings.EqualFold(run.Repository.FullName, r.repository):
 		return fmt.Errorf("run %d is of repository %q, not %q", r.runID, run.Repository.FullName, r.repository)
-	case run.Path != r.workflow:
+	case internalaws.WorkflowTagValue(run.Path) != r.workflow:
 		return fmt.Errorf("run %d is of workflow %q, not %q", r.runID, run.Path, r.workflow)
 	case run.RunNumber != r.number:
 		return fmt.Errorf("run %d has number %d, not %d", r.runID, run.RunNumber, r.number)
-	case !strings.HasPrefix(run.HeadSHA, r.commit) || !commitPattern.MatchString(run.HeadSHA):
-		return fmt.Errorf("run %d is of commit %q, not %q", r.runID, run.HeadSHA, r.commit)
 	case run.RunAttempt < r.attempt:
 		return fmt.Errorf("run %d reports attempt %d, older than attempt %d", r.runID, run.RunAttempt, r.attempt)
 	case run.Status != "completed":
@@ -198,7 +197,7 @@ func (c *Cleaner) proveRunFinished(ctx context.Context, tags map[string]string) 
 		attempts = append(attempts, run.RunAttempt)
 	}
 	for _, attempt := range attempts {
-		if err := c.proveAttemptFinished(ctx, runPath, r.runID, attempt); err != nil {
+		if err := c.proveAttemptFinished(ctx, base, runPath, r.runID, attempt); err != nil {
 			return err
 		}
 	}
@@ -208,7 +207,7 @@ func (c *Cleaner) proveRunFinished(ctx context.Context, tags map[string]string) 
 // proveAttemptFinished reads every page of the jobs of attempt of run and
 // returns nil only when each job is listed once, belongs to that run and
 // attempt, and is completed, and the pages list total_count jobs.
-func (c *Cleaner) proveAttemptFinished(ctx context.Context, runPath string, run, attempt int64) error {
+func (c *Cleaner) proveAttemptFinished(ctx context.Context, base, runPath string, run, attempt int64) error {
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("attempt %d of run %d: %s", attempt, run, fmt.Sprintf(format, a...))
 	}
@@ -217,7 +216,7 @@ func (c *Cleaner) proveAttemptFinished(ctx context.Context, runPath string, run,
 	for page := 1; ; page++ {
 		var jobs githubJobs
 		path := fmt.Sprintf("%s/attempts/%d/jobs?per_page=%d&page=%d", runPath, attempt, jobsPerPage, page)
-		if err := c.getGitHub(ctx, path, &jobs); err != nil {
+		if err := c.getGitHub(ctx, base, path, &jobs); err != nil {
 			return err
 		}
 		switch {
@@ -256,14 +255,40 @@ func (c *Cleaner) proveAttemptFinished(ctx context.Context, runPath string, run,
 	}
 }
 
-// getGitHub GETs path from the GitHub API and decodes its JSON body into v.
-// It does not follow redirects. Anything but a 200 with one JSON value of
-// at most maxGitHubBody bytes is an error that names path.
-func (c *Cleaner) getGitHub(ctx context.Context, path string, v any) error {
+// githubBase returns raw, the base URL of the GitHub API, without trailing
+// slashes, or an error unless it is https://<host>[/<path>] with no user,
+// query or fragment: the token goes to that host only.
+func githubBase(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("GitHub API URL is not a URL")
+	}
+	if u.Scheme != "https" || u.Host == "" || u.Opaque != "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", fmt.Errorf("GitHub API URL %q is not https://<host>[/<path>]", u.Redacted())
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+// httpStatusError is a GitHub API answer with a status other than 200.
+type httpStatusError struct {
+	path string
+	code int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("GET %s: HTTP %d", e.path, e.code)
+}
+
+// getGitHub GETs path from the GitHub API at base and decodes its JSON body
+// into v. It does not follow redirects. Anything but a 200 with one JSON
+// value of at most maxGitHubBody bytes is an error that names path; for
+// another status, an *httpStatusError.
+func (c *Cleaner) getGitHub(ctx context.Context, base, path string, v any) error {
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("GET %s: %s", path, fmt.Sprintf(format, a...))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.githubAPI+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -288,7 +313,7 @@ func (c *Cleaner) getGitHub(ctx context.Context, path string, v any) error {
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return fail("HTTP %d", resp.StatusCode)
+		return &httpStatusError{path: path, code: resp.StatusCode}
 	}
 	ct := resp.Header.Get("Content-Type")
 	if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
