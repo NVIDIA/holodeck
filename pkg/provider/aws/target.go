@@ -19,6 +19,7 @@ package aws
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
@@ -75,20 +76,30 @@ func (p *Provider) checkTarget(cache *AWS) error {
 	return nil
 }
 
-// checkFound refuses a cache file that records no region or account when
-// it records resources and none of them exists in the region and account
-// the provider acts in. Its resources may live in another region or
+// recordsTarget reports whether cache records both the region and the
+// account the environment was created in.
+func recordsTarget(cache *AWS) bool {
+	return cache.Region != "" && cache.AccountID != ""
+}
+
+// foundAny reports whether verifyRecordedResources found any resource.
+func foundAny(owned *ownedResources) bool {
+	return len(describedIDs(&owned.cache)) > 0 || len(owned.instanceIDs) > 0 || owned.nlb != nil
+}
+
+// checkFound refuses a cache file that lacks the region or the account
+// when it records resources and none of them exists in the region and
+// account the provider acts in. Its resources may live in another region or
 // account, and a delete that reported success would drop the only record
 // of them. owned is what verifyRecordedResources found of what cache and
 // cluster record.
 func (p *Provider) checkFound(cache *AWS, cluster *v1alpha1.ClusterStatus, owned *ownedResources) error {
-	if cache.Region != "" && cache.AccountID != "" {
+	if recordsTarget(cache) {
 		return nil
 	}
 	recorded := len(describedIDs(cache)) > 0 || len(recordedInstanceIDs(cache, cluster)) > 0 ||
 		(cluster != nil && cluster.LoadBalancerDNS != "")
-	found := len(describedIDs(&owned.cache)) > 0 || len(owned.instanceIDs) > 0 || owned.nlb != nil
-	if !recorded || found {
+	if !recorded || foundAny(owned) {
 		return nil
 	}
 	account, err := p.callerAccount()
@@ -96,8 +107,38 @@ func (p *Provider) checkFound(cache *AWS, cluster *v1alpha1.ClusterStatus, owned
 		account = fmt.Sprintf("unknown (%v)", err)
 	}
 	return fmt.Errorf("none of the resources the cache file records exist in region %s of account %s, "+
-		"and the cache file records no region or account: rerun with AWS_REGION set to the region the environment was created in, and credentials of its account",
-		p.region, account)
+		"and the cache file does not record the region and account the environment was created in: "+
+		"if it was created in another region or account, rerun with AWS_REGION set to its region and credentials of its account; "+
+		"if its resources were already deleted, remove the cache file %s",
+		p.region, account, p.cacheFile)
+}
+
+// recordFound writes to the cache file, before Delete changes anything, the
+// region the provider acts in and the account its credentials belong to,
+// when the cache file lacks either and Delete found one of its resources
+// there. A delete that fails after it removed some of them then leaves a
+// cache file that checkTarget binds to that region and account, and whose
+// retry checkFound does not refuse once the rest is gone.
+func (p *Provider) recordFound(cache *AWS, owned *ownedResources) error {
+	if recordsTarget(cache) || !foundAny(owned) {
+		return nil
+	}
+	account, err := p.callerAccount()
+	if err != nil {
+		return fmt.Errorf("%w; no resources were deleted", err)
+	}
+	status := &p.Environment.Status
+	status.Properties = slices.DeleteFunc(status.Properties, func(prop v1alpha1.Properties) bool {
+		return prop.Name == RegionName || prop.Name == AccountID
+	})
+	status.Properties = append(status.Properties,
+		v1alpha1.Properties{Name: RegionName, Value: p.region},
+		v1alpha1.Properties{Name: AccountID, Value: account})
+	if err := update(p.DeepCopy(), p.cacheFile); err != nil {
+		return fmt.Errorf("record region %s and account %s in the cache file: %w; no resources were deleted",
+			p.region, account, err)
+	}
+	return nil
 }
 
 // describedIDs returns the IDs in cache, other than instance IDs, that

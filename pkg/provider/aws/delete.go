@@ -43,8 +43,9 @@ const (
 // on the resources the cache file records, only in the region and account
 // it records (checkTarget), and only after each of them passed the
 // ownership check in verifyRecordedResources. It keeps a cache file that
-// records no region or account and none of whose resources exists
-// (checkFound).
+// lacks the region or account and none of whose resources exists
+// (checkFound). When it finds one of them, it records the region and
+// account first (recordFound).
 func (p *Provider) Delete() error {
 	cacheEnv, cache, err := p.readCacheFile()
 	if err != nil {
@@ -68,6 +69,9 @@ func (p *Provider) Delete() error {
 	}
 	if err := p.checkFound(cache, cacheEnv.Status.Cluster, owned); err != nil {
 		return err
+	}
+	if err := p.recordFound(cache, owned); err != nil {
+		return fmt.Errorf("error recording the region and account of the resources found: %w", err)
 	}
 
 	if err := p.delete(&owned.cache, owned.instanceIDs, owned.nlb); err != nil {

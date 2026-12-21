@@ -166,7 +166,15 @@ func (p *Provider) Create() error {
 		return fmt.Errorf("error creating security group: %w", err)
 	}
 	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{SecurityGroupid: cache.SecurityGroupid}
+		// deleteSecurityGroups writes the cache file from cleanupCache, so
+		// it carries the region and account recordTarget recorded: without
+		// them Delete takes the cache file for one an earlier holodeck
+		// wrote.
+		cleanupCache := &AWS{
+			SecurityGroupid: cache.SecurityGroupid,
+			Region:          cache.Region,
+			AccountID:       cache.AccountID,
+		}
 		return p.deleteSecurityGroups(cleanupCache)
 	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Security Group created"); err != nil {

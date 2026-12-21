@@ -56,12 +56,17 @@ account:
 error verifying the region and account of the cache file: the cache file records account 111122223333 in region us-west-2, the credentials belong to account 444455556666; no resources were deleted
 ```
 
+A failed `create` keeps both in the cache file, so `delete` removes what its
+rollback left, then the cache file.
+
 A cache file from an earlier Holodeck records neither, so `delete` acts in
-`AWS_REGION`, else in the region of the spec. When none of the resources the
-cache file records exists there, `delete` keeps the cache file and fails:
+`AWS_REGION`, else in the region of the spec. When it finds one of the
+resources the cache file records, it first records that region and the
+account of the credentials, so a retry after a failed delete acts there too.
+When none of them exists there, `delete` keeps the cache file and fails:
 
 ```text
-none of the resources the cache file records exist in region us-east-1 of account 111122223333, and the cache file records no region or account: rerun with AWS_REGION set to the region the environment was created in, and credentials of its account
+none of the resources the cache file records exist in region us-east-1 of account 111122223333, and the cache file does not record the region and account the environment was created in: if it was created in another region or account, rerun with AWS_REGION set to its region and credentials of its account; if its resources were already deleted, remove the cache file /home/user/.cache/holodeck/123e4567-e89b-12d3-a456-426614174000.yaml
 ```
 
 ## EKS Environments
