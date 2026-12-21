@@ -134,7 +134,7 @@ func (p *Provider) recordFound(cache *AWS, owned *ownedResources) error {
 	status.Properties = append(status.Properties,
 		v1alpha1.Properties{Name: RegionName, Value: p.region},
 		v1alpha1.Properties{Name: AccountID, Value: account})
-	if err := update(p.DeepCopy(), p.cacheFile); err != nil {
+	if err := p.writeCacheFile(p.DeepCopy()); err != nil {
 		return fmt.Errorf("record region %s and account %s in the cache file: %w; no resources were deleted",
 			p.region, account, err)
 	}
