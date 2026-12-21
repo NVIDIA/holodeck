@@ -239,6 +239,42 @@ func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancer(t *testing.T) {
 	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 }
 
+// TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancerItCannotDelete: when
+// the load balancer delete fails after its listener deletes, no listener
+// forwards to the target group any more, so no later list finds it through
+// the load balancer that stays. The teardown still deletes the group. The
+// load balancer keeps its subnets, so the leak check names the three, and a
+// rerun deletes them and empties the store.
+// Mutation: skip the target group deletes after a failed load balancer
+// delete -> the group stays after the rerun -> RED.
+func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancerItCannotDelete(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	w := seedWorkload(t, f, s)
+	tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+	require.Len(t, tgs, 1)
+	f.Store.FailNext("DeleteLoadBalancer", &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"})
+	c := newTestCleaner(t, f)
+
+	err := c.TeardownEKS(t.Context(), &s, testCluster)
+
+	require.Len(t, s.SubnetIDs, 2)
+	require.EqualError(t, err, "leak check failed: load balancer "+w.nlbARN+" still exists; "+
+		"leak check failed: subnet "+s.SubnetIDs[0]+" still exists; "+
+		"leak check failed: subnet "+s.SubnetIDs[1]+" still exists")
+	assert.Equal(t, tgs, inputIDs(f, "DeleteTargetGroup",
+		func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+	assert.Empty(t, f.Store.TargetGroups)
+	assert.Contains(t, f.Store.LoadBalancers, w.nlbARN)
+	assert.Empty(t, f.Store.Listeners)
+
+	require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
+	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+}
+
 // TestTeardownEKSDeletesTheTargetGroupsPastAFailedStep: with the ELBv2
 // delete rules of the API reference on, a failed listener delete, target
 // group list or target group delete either still ends with the workload's
