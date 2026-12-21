@@ -27,7 +27,9 @@ multinode cluster, from the first control-plane node or from the node that
 `--node` names. The environment must have `kubernetes.install: true`. With
 `kubernetes.remoteAccess: true`, the server URL is rewritten to
 `https://<host>:6443` for the host it was downloaded from (see
-[Remote-access kubeconfig](../../README.md#remote-access-kubeconfig-opt-in)).
+[Remote-access kubeconfig](../../README.md#remote-access-kubeconfig-opt-in)),
+before the file is written: the output is written once and never read
+back, so `-o /dev/stdout > kc.yaml` works on macOS too.
 
 ```bash
 holodeck get kubeconfig abc123

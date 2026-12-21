@@ -52,8 +52,11 @@ import (
 // or thread in /proc, nothing is created or renamed: path must lead to an
 // existing regular file, which is written in place. Their entries are made
 // by root or the kernel, so a link there is followed: /dev/stdout and
-// /dev/fd/1 lead to the file standard output is redirected to. Other
-// directories under /dev, such as /dev/shm, are written as any other.
+// /dev/fd/1 lead to the file standard output is redirected to. On macOS
+// such a name opens a copy of the descriptor, which reads only if it was
+// opened for reading, so GetKubeConfig writes it once and never reads it.
+// Other directories under /dev, such as /dev/shm, are written as any
+// other.
 func WriteKubeconfigFile(path string, data []byte) error {
 	d, err := openKubeconfigDir(path)
 	if err != nil {
@@ -205,7 +208,8 @@ func (d *kubeconfigDir) close() {
 // regular file with one link, and reads the file it checked: a symbolic
 // link, a second hard link, or a file swapped in after the check, is not
 // read. In a descriptor directory it reads the regular file the name
-// leads to.
+// leads to; on macOS that fails unless the descriptor the name copies was
+// opened for reading.
 func (d *kubeconfigDir) read() ([]byte, error) {
 	open := d.openChecked
 	if d.device {

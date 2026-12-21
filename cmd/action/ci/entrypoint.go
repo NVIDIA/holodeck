@@ -201,12 +201,11 @@ func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile, kube
 	}
 
 	if cfg.Spec.Kubernetes.Install {
+		// GetKubeConfig sets a remote-access server before it writes the
+		// file.
 		err = utils.GetKubeConfig(r.log, cfg, hostURL, kubeconfig)
 		if err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
-		}
-		if err := utils.ApplyRemoteAccess(cfg, hostURL, kubeconfig); err != nil {
-			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}
 

@@ -565,11 +565,10 @@ func runSingleNodeProvision(log *logger.FunLogger, opts *options) error {
 				break
 			}
 		}
+		// GetKubeConfig sets a remote-access server before it writes the
+		// file.
 		if err = utils.GetKubeConfig(log, &opts.cache, hostUrl, opts.kubeconfig); err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
-		}
-		if err := utils.ApplyRemoteAccess(&opts.cache, hostUrl, opts.kubeconfig); err != nil {
-			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}
 
@@ -641,11 +640,10 @@ func runMultinodeProvision(log *logger.FunLogger, opts *options) error {
 			}
 		}
 		if hostUrl != "" {
+			// GetKubeConfig sets a remote-access server before it writes
+			// the file.
 			if err := utils.GetKubeConfig(log, &opts.cache, hostUrl, opts.kubeconfig); err != nil {
 				return fmt.Errorf("failed to get kubeconfig: %w", err)
-			}
-			if err := utils.ApplyRemoteAccess(&opts.cache, hostUrl, opts.kubeconfig); err != nil {
-				return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 			}
 		}
 	}

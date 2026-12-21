@@ -68,6 +68,11 @@ var (
 // does, a new regular file, mode 0600, owned by the calling user whoever
 // owns the directory, so a failed rewrite leaves the file as it was. A
 // failure returns an error wrapping ErrRewriteFailed.
+//
+// Deprecated: GetKubeConfig sets the server before it writes the
+// kubeconfig. ApplyRemoteAccess reads the file back, which fails for
+// standard output redirected to a file on macOS: /dev/stdout opens there
+// as a copy of the descriptor, which the shell opened only for writing.
 func ApplyRemoteAccess(cfg *v1alpha1.Environment, hostUrl, path string) error {
 	if !cfg.Spec.Kubernetes.RemoteAccess {
 		return nil
@@ -75,8 +80,7 @@ func ApplyRemoteAccess(cfg *v1alpha1.Environment, hostUrl, path string) error {
 	if hostUrl == "" {
 		return fmt.Errorf("ApplyRemoteAccess: hostUrl is empty")
 	}
-	serverURL := fmt.Sprintf("https://%s:6443", hostUrl)
-	if err := rewriteKubeConfig(path, serverURL); err != nil {
+	if err := rewriteKubeConfig(path, remoteServerURL(hostUrl)); err != nil {
 		return fmt.Errorf("%w: %w", ErrRewriteFailed, err)
 	}
 	return nil
@@ -93,6 +97,12 @@ func RewriteKubeConfigServer(path string, serverURL string) error {
 	return rewriteKubeConfig(path, serverURL)
 }
 
+// remoteServerURL is the server a kubeconfig with remote access names: the
+// API server port of host.
+func remoteServerURL(host string) string {
+	return fmt.Sprintf("https://%s:6443", host)
+}
+
 // rewriteKubeConfig sets the server of every cluster in the kubeconfig at
 // path to serverURL.
 func rewriteKubeConfig(path, serverURL string) error {
@@ -107,18 +117,9 @@ func rewriteKubeConfig(path, serverURL string) error {
 		return fmt.Errorf("reading kubeconfig: %w", err)
 	}
 
-	var cfg kubeConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("parsing kubeconfig: %w", err)
-	}
-
-	for i := range cfg.Clusters {
-		cfg.Clusters[i].Cluster.Server = serverURL
-	}
-
-	out, err := yaml.Marshal(&cfg)
+	out, err := setServer(data, serverURL)
 	if err != nil {
-		return fmt.Errorf("marshaling kubeconfig: %w", err)
+		return err
 	}
 
 	if err := d.replace(out); err != nil {
@@ -128,9 +129,33 @@ func rewriteKubeConfig(path, serverURL string) error {
 	return nil
 }
 
+// setServer returns the kubeconfig data with the server of every cluster
+// set to serverURL.
+func setServer(data []byte, serverURL string) ([]byte, error) {
+	var cfg kubeConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("parsing kubeconfig: %w", err)
+	}
+
+	for i := range cfg.Clusters {
+		cfg.Clusters[i].Cluster.Server = serverURL
+	}
+
+	out, err := yaml.Marshal(&cfg)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling kubeconfig: %w", err)
+	}
+	return out, nil
+}
+
 // GetKubeConfig downloads the kubeconfig file from the remote host and
 // writes it to dest with WriteKubeconfigFile: a new regular file, mode
 // 0600, owned by the calling user, that replaces whatever dest named.
+//
+// With Spec.Kubernetes.RemoteAccess, the server of every cluster is set to
+// https://<hostUrl>:6443 before the file is written, so dest is written
+// once and never read back; a kubeconfig that cannot be rewritten fails
+// with an error wrapping ErrRewriteFailed, and nothing is written.
 func GetKubeConfig(log *logger.FunLogger, cfg *v1alpha1.Environment, hostUrl string, dest string) error {
 	remoteFilePath := "${HOME}/.kube/config"
 
@@ -169,6 +194,12 @@ func GetKubeConfig(log *logger.FunLogger, cfg *v1alpha1.Environment, hostUrl str
 	err = session.Wait()
 	if err != nil {
 		return fmt.Errorf("error waiting for remote command: %w", err)
+	}
+
+	if cfg.Spec.Kubernetes.RemoteAccess {
+		if data, err = setServer(data, remoteServerURL(hostUrl)); err != nil {
+			return fmt.Errorf("%w: %w", ErrRewriteFailed, err)
+		}
 	}
 
 	// Write the file only once the whole kubeconfig arrived, without
