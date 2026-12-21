@@ -239,6 +239,154 @@ func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancer(t *testing.T) {
 	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 }
 
+// TestTeardownEKSDeletesTheTargetGroupsPastAFailedStep: with the ELBv2
+// delete rules of the API reference on, a failed listener delete, target
+// group list or target group delete either still ends with the workload's
+// target group gone or fails the teardown: it never reports success while
+// the group stays. The load balancer delete also deletes its listeners, so
+// the target groups go after it, and a group still in use is deleted again
+// every 10s, 12 attempts in all. A failed list keeps the load balancer and
+// its listeners, so a rerun finds the group through them. A group already
+// gone counts as deleted.
+// Mutations: delete the target groups before the load balancer -> the
+// throttled listener and in-use rows keep the group -> RED; log a failed
+// list -> RED; delete the load balancer after a failed list -> the rerun
+// cannot find the group -> RED; drop the retry -> the in-use row RED; retry
+// past 12 attempts or retry a denied delete -> RED; log a failed target
+// group delete -> the in-use and denied rows RED; return a NotFound -> the
+// already-gone row RED.
+func TestTeardownEKSDeletesTheTargetGroupsPastAFailedStep(t *testing.T) {
+	t.Parallel()
+	const (
+		retry        = 10 * time.Second
+		decommission = 30 * time.Second
+	)
+	throttled := &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"}
+	inUse := &smithy.GenericAPIError{Code: "ResourceInUse", Message: "Target group is currently in use by a listener or a rule"}
+	prefix := "teardown eks cluster " + testCluster + ": delete load balancers: "
+	tests := []struct {
+		name string
+		fail func(f *awsfake.Fake)
+		// wantErr is the first teardown's error, "" for none.
+		wantErr       func(lb, tg string) string
+		wantTGDeletes int
+		wantSleeps    []time.Duration
+		// left is what a teardown without error leaves, by kind.
+		left map[string]int
+		// rerun: the first teardown kept the load balancer, its listener
+		// and the target group, and a second one empties the store.
+		rerun bool
+	}{
+		{
+			name:          "throttled listener delete",
+			fail:          func(f *awsfake.Fake) { f.Store.FailNext("DeleteListener", throttled) },
+			wantTGDeletes: 1,
+			wantSleeps:    []time.Duration{decommission},
+		},
+		{
+			name: "throttled target group list",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeTargetGroups", throttled) },
+			wantErr: func(lb, _ string) string {
+				return prefix + "describe target groups of load balancer " + lb + ": api error Throttling: Rate exceeded"
+			},
+			rerun: true,
+		},
+		{
+			name: "target group in use twice after the load balancer delete",
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DeleteTargetGroup", inUse)
+				f.Store.FailNext("DeleteTargetGroup", inUse)
+			},
+			wantTGDeletes: 3,
+			wantSleeps:    []time.Duration{retry, retry, decommission},
+		},
+		{
+			name: "target group in use at every attempt",
+			fail: func(f *awsfake.Fake) {
+				for range 13 {
+					f.Store.FailNext("DeleteTargetGroup", inUse)
+				}
+			},
+			wantErr: func(_, tg string) string {
+				return prefix + "delete target group " + tg +
+					" after 12 attempts: api error ResourceInUse: Target group is currently in use by a listener or a rule"
+			},
+			wantTGDeletes: 12,
+			wantSleeps:    append(slices.Repeat([]time.Duration{retry}, 11), decommission),
+		},
+		{
+			// The injected NotFound keeps the fake's group, as if another
+			// client deleted it between the list and the delete.
+			name: "target group already gone",
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DeleteTargetGroup", &smithy.GenericAPIError{
+					Code: "TargetGroupNotFound", Message: "One or more target groups not found",
+				})
+			},
+			wantTGDeletes: 1,
+			wantSleeps:    []time.Duration{decommission},
+			left:          map[string]int{"targetgroups": 1},
+		},
+		{
+			name: "denied target group delete",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteTargetGroup", accessDenied()) },
+			wantErr: func(_, tg string) string {
+				return prefix + "delete target group " + tg + ": api error AccessDeniedException: denied"
+			},
+			wantTGDeletes: 1,
+			// A denied write stops the cleanup at that write (stopsCleanup),
+			// before the decommission wait.
+			wantSleeps: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+			require.Len(t, tgs, 1)
+			tg := tgs[0]
+			tt.fail(f)
+			var slept []time.Duration
+			c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				return nil
+			}))
+
+			err := c.TeardownEKS(t.Context(), &s, testCluster)
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tt.wantErr(w.nlbARN, tg))
+			}
+			var wantDeletes []string
+			for range tt.wantTGDeletes {
+				wantDeletes = append(wantDeletes, tg)
+			}
+			assert.Equal(t, wantDeletes, inputIDs(f, "DeleteTargetGroup",
+				func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+			assert.Equal(t, tt.wantSleeps, slept)
+			if !tt.rerun {
+				if tt.wantErr == nil {
+					assert.Equal(t, counts(tt.left), f.Store.ResourceCounts())
+				}
+				return
+			}
+			assert.Contains(t, f.Store.LoadBalancers, w.nlbARN)
+			assert.Len(t, f.Store.Listeners, 1)
+			assert.Contains(t, f.Store.TargetGroups, tg)
+
+			require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
+			assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+		})
+	}
+}
+
 // TestTeardownEKSLeavesOthersAlone: next to the environment under test sit
 // a second eks environment with its own workload, an owned volume of
 // another cluster, an untagged volume, a volume of the same cluster tagged
