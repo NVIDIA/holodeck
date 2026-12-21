@@ -343,7 +343,11 @@ name:
 
 1. the load balancers in the VPC, Classic and ELBv2 (NLB or ALB), that the
    workload's `type: LoadBalancer` Services created, with their target groups
-   and listeners;
+   and listeners. An ELBv2 target group goes after its load balancer, and
+   while AWS reports it in use its delete is retried every 10 seconds, 12
+   attempts in all. A target group that still cannot be deleted fails the
+   teardown with `delete target group <arn>: <cause>`; once its load balancer
+   is gone no later run finds it, so delete it by hand;
 1. the node groups, then the cluster, each with a wait of up to 30 minutes;
 1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
    `available`, which PersistentVolumeClaims leave behind when you installed
