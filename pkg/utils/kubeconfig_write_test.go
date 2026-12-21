@@ -413,16 +413,22 @@ func TestApplyRemoteAccessMissingDirectory(t *testing.T) {
 // directory the links lead to, the file a later open of the path reads, as
 // a new regular file, mode 0600, and leave the links and every other file
 // as they were.
+// A relative path is taken from the working directory as the kernel takes
+// it.
 // Mutations: refuse a directory that is a symbolic link -> the ~/.kube and
 // /tmp rows RED; drop the ".." from the path before resolving its links ->
 // the ".." rows replace the file beside the link or find no kubeconfig to
-// rewrite -> RED.
+// rewrite -> RED; join a relative path to the working directory with
+// filepath.Join, which drops the ".." too -> the relative ".." row RED.
 func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 	layouts := []struct {
 		name string
 		// layout makes the directories and links under base and returns the
 		// path the writer is given and the path the links lead it to.
 		layout func(t *testing.T, base string) (dest, real string)
+		// relative: dest is relative to base, the working directory of the
+		// write.
+		relative bool
 	}{
 		{
 			name: "the directory is a link, as a managed ~/.kube",
@@ -461,6 +467,17 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 				require.NoError(t, os.Symlink(real, filepath.Join(base, "L")))
 				writeFileMode(t, filepath.Join(base, "out"), otherKubeconfig, 0o644)
 				return base + "/L/../out", filepath.Join(base, "A", "out")
+			},
+		},
+		{
+			name:     "a relative .. follows a linked directory, with a file beside the link",
+			relative: true,
+			layout: func(t *testing.T, base string) (string, string) {
+				real := filepath.Join(base, "A", "real")
+				require.NoError(t, os.MkdirAll(real, 0o750))
+				require.NoError(t, os.Symlink(real, filepath.Join(base, "L")))
+				writeFileMode(t, filepath.Join(base, "out"), otherKubeconfig, 0o644)
+				return "L/../out", filepath.Join(base, "A", "out")
 			},
 		},
 	}
@@ -510,6 +527,9 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 				require.NoError(t, err)
 				before := snapshot(t, base)
 				delete(before, rel)
+				if l.relative {
+					t.Chdir(base)
+				}
 
 				require.NoError(t, w.write(cfg, host, dest))
 
