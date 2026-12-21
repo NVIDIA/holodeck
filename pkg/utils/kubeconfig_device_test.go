@@ -110,13 +110,15 @@ func TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo(t *testing.T)
 	requireNothingNewInDev(t)
 }
 
-// TestKubeconfigWritersWriteThroughAnOpenDescriptor: a path in /dev/fd or
-// /proc/self/fd names a file the process holds open. The writers write the
-// kubeconfig into that file, longer before, in place, mode 0600 and
-// truncated, and read it back from there; nothing else is created in its
-// directory.
-// Mutation: replace the path as any other link -> the create in the
-// descriptor directory fails -> RED.
+// TestKubeconfigWritersWriteThroughAnOpenDescriptor: a path in /dev/fd,
+// /proc/self/fd or /proc/thread-self/fd names a file the process holds
+// open. The writers write the kubeconfig into that file, longer before, in
+// place, mode 0600 and truncated, and read it back from there; nothing
+// else is created in its directory.
+// Mutations: replace the path as any other link -> the create in the
+// descriptor directory fails -> RED; take only /proc/<pid>/fd for a
+// descriptor directory -> the thread's /proc/<pid>/task/<tid>/fd row
+// fails -> RED.
 func TestKubeconfigWritersWriteThroughAnOpenDescriptor(t *testing.T) {
 	tests := []struct {
 		name string
@@ -124,6 +126,7 @@ func TestKubeconfigWritersWriteThroughAnOpenDescriptor(t *testing.T) {
 	}{
 		{name: "/dev/fd/<n>", path: func(fd uintptr) string { return fmt.Sprintf("/dev/fd/%d", fd) }},
 		{name: "/proc/self/fd/<n>", path: func(fd uintptr) string { return fmt.Sprintf("/proc/self/fd/%d", fd) }},
+		{name: "/proc/thread-self/fd/<n>", path: func(fd uintptr) string { return fmt.Sprintf("/proc/thread-self/fd/%d", fd) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -226,4 +229,69 @@ func TestWriteKubeconfigFileCreatesNothingInDev(t *testing.T) {
 	_, statErr := os.Lstat(path)
 	require.ErrorIs(t, statErr, fs.ErrNotExist)
 	requireNothingNewInDev(t)
+}
+
+// TestWriteKubeconfigFileWritesInDevShmAsAnywhere: /dev/shm is a tmpfs
+// users write to, not a directory of descriptors. A kubeconfig written in
+// it, or in a directory under it, is a new regular file, mode 0600, and a
+// symbolic link at the path is replaced, its target left as it was, as in
+// any other directory. The test skips without a writable /dev/shm.
+// Mutation: treat every directory under /dev as /dev itself -> the new
+// file fails as a missing one, and the link is followed and its target
+// overwritten -> RED.
+func TestWriteKubeconfigFileWritesInDevShmAsAnywhere(t *testing.T) {
+	probe, err := os.MkdirTemp("/dev/shm", "holodeck-test-")
+	if err != nil {
+		t.Skipf("no writable /dev/shm: %v", err)
+	}
+	require.NoError(t, os.Remove(probe))
+	dirs := []struct {
+		name string
+		// dir returns the directory to write in; private: no other process
+		// writes in it, so it must hold nothing but the kubeconfig after.
+		dir     func(t *testing.T) string
+		private bool
+	}{
+		{name: "in /dev/shm", dir: func(*testing.T) string { return "/dev/shm" }},
+		{name: "in a directory under /dev/shm", private: true, dir: func(t *testing.T) string {
+			sub, err := os.MkdirTemp("/dev/shm", "holodeck-test-")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = os.RemoveAll(sub) })
+			return sub
+		}},
+	}
+	outputs := []struct {
+		name string
+		// before puts something at path; target is a file elsewhere.
+		before func(t *testing.T, path, target string)
+	}{
+		{name: "a new file", before: func(*testing.T, string, string) {}},
+		{name: "a symbolic link to a file elsewhere", before: func(t *testing.T, path, target string) {
+			require.NoError(t, os.Symlink(target, path))
+		}},
+	}
+	for _, d := range dirs {
+		for _, o := range outputs {
+			t.Run(o.name+", "+d.name, func(t *testing.T) {
+				dir := d.dir(t)
+				path := filepath.Join(dir, "holodeck-test-"+rand.Text())
+				t.Cleanup(func() { _ = os.Remove(path) })
+				target := filepath.Join(t.TempDir(), "target")
+				writeFileMode(t, target, otherKubeconfig, 0o644)
+				o.before(t, path, target)
+
+				require.NoError(t, WriteKubeconfigFile(path, []byte(servedKubeconfig)))
+
+				requireOwnKubeconfig(t, path, servedKubeconfig)
+				data, err := os.ReadFile(target) //nolint:gosec // G304: a path under t.TempDir()
+				require.NoError(t, err)
+				require.Equal(t, otherKubeconfig, string(data))
+				if d.private {
+					entries, err := os.ReadDir(dir)
+					require.NoError(t, err)
+					require.Len(t, entries, 1, "files beside the kubeconfig: %v", entries)
+				}
+			})
+		}
+	}
 }
