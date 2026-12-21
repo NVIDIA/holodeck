@@ -378,6 +378,11 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 		// known_hosts path; nil means none.
 		proxy   func(knownHosts string) string
 		wantErr string
+		// cacheHome replaces the default XDG_CACHE_HOME, /home/tester/.cache.
+		cacheHome string
+		// knownHosts, when set, is the UserKnownHostsFile value ssh must
+		// receive instead of the plain path.
+		knownHosts string
 	}{
 		{name: "without sshConfig", cfg: nil, want: "accept-new"},
 		{name: "accept-new", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new"}, want: "accept-new"},
@@ -425,13 +430,80 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 2001:db8::9"
 			},
 		},
+		{
+			// OpenSSH splits a UserKnownHostsFile value on whitespace and
+			// expands %-tokens in it.
+			name:       "a cache path with a space and a percent sign reaches ssh as one file",
+			cacheHome:  "/home/tester/My 50% Cache",
+			cfg:        &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"},
+			want:       "yes",
+			knownHosts: `"/home/tester/My 50%% Cache/holodeck/known_hosts"`,
+		},
+		{
+			// The outer ssh expands %-tokens in the ProxyCommand, then the
+			// bastion hop expands them in its UserKnownHostsFile.
+			name:       "the bastion hop gets the cache path escaped for both expansions",
+			cacheHome:  "/home/tester/My 50% Cache",
+			cfg:        &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:       "yes",
+			knownHosts: `"/home/tester/My 50%% Cache/holodeck/known_hosts"`,
+			proxy: func(string) string {
+				return `ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
+					` -o 'UserKnownHostsFile="/home/tester/My 50%%%% Cache/holodeck/known_hosts"'` +
+					` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`
+			},
+		},
+		{
+			name: "percent signs in bastion values survive the ProxyCommand expansion",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "[fe80::1%eth0]:2200", Username: "ops%1",
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return "ssh -i /keys/id_test -p 2200 -l 'ops%%1' -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+					" -o LogLevel=ERROR -W '[%h]:%p' -- 'fe80::1%%eth0'"
+			},
+		},
+		{
+			name:      "off does not use the cache path",
+			cacheHome: `/home/tester/a"b`,
+			cfg:       &v1alpha1.SSHConfig{KnownHostsPolicy: "off"},
+			want:      "no",
+			devNull:   true,
+		},
+		{
+			name:      "a double quote in the cache path is refused",
+			cacheHome: `/home/tester/a"b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\"b/holodeck/known_hosts" to ssh: it contains "\""`,
+		},
+		{
+			name:      "a backslash in the cache path is refused",
+			cacheHome: `/home/tester/a\b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\b/holodeck/known_hosts" to ssh: it contains "\\"`,
+		},
+		{
+			// OpenSSH expands ${NAME} from the environment and has no escape
+			// for it.
+			name:      "an environment reference in the cache path is refused",
+			cacheHome: "/home/tester/${X}",
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/${X}/holodeck/known_hosts" to ssh: it contains "${"`,
+		},
+		{
+			name:      "a line break in the cache path is refused",
+			cacheHome: "/home/tester/a\nb",
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\nb/holodeck/known_hosts" to ssh: it contains "\n"`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// A fixed cache location keeps the expected arguments literal;
 			// the interactive session only names the file.
+			cacheHome := "/home/tester/.cache"
+			if tc.cacheHome != "" {
+				cacheHome = tc.cacheHome
+			}
 			t.Setenv("HOME", "/home/tester")
-			t.Setenv("XDG_CACHE_HOME", "/home/tester/.cache")
+			t.Setenv("XDG_CACHE_HOME", cacheHome)
 			cacheDir, err := os.UserCacheDir()
 			require.NoError(t, err)
 			knownHostsPath := filepath.Join(cacheDir, "holodeck", "known_hosts")
@@ -448,13 +520,16 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
-				assert.NoFileExists(t, argsFile, "ssh must not run with an invalid policy")
+				assert.NoFileExists(t, argsFile, "ssh must not run with options it would misread")
 				return
 			}
 			require.NoError(t, err)
 			got, err := os.ReadFile(argsFile) //nolint:gosec // test fixture path
 			require.NoError(t, err)
 			knownHostsFile := knownHostsPath
+			if tc.knownHosts != "" {
+				knownHostsFile = tc.knownHosts
+			}
 			if tc.devNull {
 				knownHostsFile = "/dev/null"
 			}

@@ -72,6 +72,8 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 		// want is the expected output given holodeck's known_hosts path.
 		want    func(kh string) string
 		wantErr string
+		// cacheHome replaces the default XDG_CACHE_HOME, /home/tester/.cache.
+		cacheHome string
 	}{
 		{
 			name: "without sshConfig",
@@ -123,13 +125,69 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 					"\n"
 			},
 		},
+		{
+			// ssh_config splits an argument on whitespace and expands
+			// %-tokens in UserKnownHostsFile.
+			name:      "a cache path with a space and a percent sign is one quoted argument",
+			cacheHome: "/home/tester/My 50% Cache",
+			cfg:       &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"},
+			want: func(string) string {
+				return single(`"/home/tester/My 50%% Cache/holodeck/known_hosts"`, "yes", "")
+			},
+		},
+		{
+			// ssh expands %-tokens in the ProxyCommand, then the bastion hop
+			// expands them in its UserKnownHostsFile.
+			name:      "the ProxyCommand escapes the cache path for both expansions",
+			cacheHome: "/home/tester/My 50% Cache",
+			cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: "/keys/id_jump",
+			}},
+			want: func(string) string {
+				return single(`"/home/tester/My 50%% Cache/holodeck/known_hosts"`, "yes",
+					`ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes`+
+						` -o 'UserKnownHostsFile="/home/tester/My 50%%%% Cache/holodeck/known_hosts"'`+
+						` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`)
+			},
+		},
+		{
+			name:      "a cache path ssh cannot read back is refused",
+			cacheHome: `/home/tester/a"b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\"b/holodeck/known_hosts" to ssh: it contains "\""`,
+		},
+		{
+			name:      "cluster nodes get the escaped cache path",
+			cluster:   true,
+			cacheHome: "/home/tester/My 50% Cache",
+			want: func(string) string {
+				return "# Holodeck cluster: 0a1b2c3d\n" +
+					"Host holodeck-0a1b2c3d-cp-0\n" +
+					"    HostName 198.51.100.10\n" +
+					"    User tester\n" +
+					"    IdentityFile /keys/id_test\n" +
+					"    StrictHostKeyChecking accept-new\n" +
+					`    UserKnownHostsFile "/home/tester/My 50%% Cache/holodeck/known_hosts"` + "\n" +
+					"\n" +
+					"Host holodeck-0a1b2c3d-worker-0\n" +
+					"    HostName 198.51.100.11\n" +
+					"    User tester\n" +
+					"    IdentityFile /keys/id_test\n" +
+					"    StrictHostKeyChecking accept-new\n" +
+					`    UserKnownHostsFile "/home/tester/My 50%% Cache/holodeck/known_hosts"` + "\n" +
+					"\n"
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// A fixed cache location keeps the expected output literal;
 			// get ssh-config only names the file.
+			cacheHome := "/home/tester/.cache"
+			if tc.cacheHome != "" {
+				cacheHome = tc.cacheHome
+			}
 			t.Setenv("HOME", "/home/tester")
-			t.Setenv("XDG_CACHE_HOME", "/home/tester/.cache")
+			t.Setenv("XDG_CACHE_HOME", cacheHome)
 			cacheDir, err := os.UserCacheDir()
 			require.NoError(t, err)
 			knownHostsPath := filepath.Join(cacheDir, "holodeck", "known_hosts")
@@ -159,7 +217,7 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
-				assert.Empty(t, out, "no Host block may be printed for an invalid sshConfig")
+				assert.Empty(t, out, "no Host block may be printed with options ssh would misread")
 				return
 			}
 			require.NoError(t, err)
