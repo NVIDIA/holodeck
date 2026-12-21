@@ -77,7 +77,7 @@ Host holodeck-<instance-id>
     IdentityFile <private-key>
     StrictHostKeyChecking <accept-new|yes|no>
     UserKnownHostsFile <known-hosts-file>
-    ProxyCommand ssh -i <key> -p <port> -l <user> ... -W '[%h]:%p' -- <bastion>
+    ProxyCommand ssh -o IdentityFile=<key> -p <port> -l <user> ... -W '[%h]:%p' -- <bastion>
 ```
 
 The host-key options make OpenSSH check host keys as holodeck does under
@@ -96,7 +96,9 @@ character is printed in double quotes, and each `%` doubled, so that ssh reads
 it back as one file. `ProxyCommand` appears only when
 `sshConfig.bastion` is set: it reaches the host through the bastion with the
 bastion's user, key and port, and checks the bastion's host key with the same
-options.
+options. It passes the bastion's key as `IdentityFile`, written like the
+known_hosts path, and doubles each `%` in it once more, since ssh expands
+`ProxyCommand` before it runs it.
 
 For a multinode cluster it prints one `Host holodeck-<instance-id>-<node>`
 entry per node, or only the one that `--node` names. The user is `ubuntu`
@@ -123,9 +125,14 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
     `sshConfig`, such as an unknown `knownHostsPolicy`, before it prints
     anything.
 - `cannot pass holodeck's known_hosts path "..." to ssh: it contains ...`:
-    the user cache directory holds `"`, `\`, `${` or a control character,
-    which ssh would not read back as the same path. An interactive
+    the user cache directory holds `"`, `${`, a control character, or a
+    backslash before another backslash, a single quote or a space. ssh
+    expands `${`, and OpenSSH reads those backslashes as escapes from
+    release 8.7 on but not before, so no form names the same file for
+    both. Any other backslash is passed unchanged. An interactive
     `holodeck ssh` fails the same way.
+- `cannot pass the bastion key path "..." to ssh: ...`: the key the bastion
+    hop uses holds one of the same characters, or ends in a backslash.
 
 ## Related Commands
 

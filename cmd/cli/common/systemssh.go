@@ -71,7 +71,11 @@ func NewSystemSSHOptions(keyPath, userName string, cfg *v1alpha1.SSHConfig) (Sys
 		opts.UserKnownHostsFile = arg
 	}
 	if cfg != nil && cfg.Bastion != nil {
-		opts.ProxyCommand = bastionProxyCommand(keyPath, userName, cfg.Bastion, opts)
+		proxy, err := bastionProxyCommand(keyPath, userName, cfg.Bastion, opts)
+		if err != nil {
+			return SystemSSHOptions{}, err
+		}
+		opts.ProxyCommand = proxy
 	}
 	return opts, nil
 }
@@ -92,24 +96,39 @@ func strictHostKeyChecking(policy sshutil.HostKeyPolicy) string {
 }
 
 // sshConfigArg returns path as one argument of an OpenSSH option that names a
-// file, such as UserKnownHostsFile, in a form OpenSSH reads back as path.
-// OpenSSH splits such a value on whitespace, so a path with any character
-// shellQuote would quote goes in double quotes, and it expands %-tokens, so
-// each % is doubled. It also expands ${NAME}, which has no escape, and inside
-// quotes it rewrites backslash escapes, so a path with "${", a backslash, a
-// double quote or a control character is an error.
+// file, such as UserKnownHostsFile or IdentityFile, in a form OpenSSH reads
+// back as path. OpenSSH splits such a value on whitespace and quotes, so a
+// path with a character shellQuote would quote, other than a backslash, goes
+// in double quotes, and it expands %-tokens, so each % is doubled.
+//
+// Some paths have no such form, and are an error. OpenSSH expands ${NAME},
+// which has no escape. OpenSSH 8.7 and later read a backslash before another
+// backslash, a quote or a space as an escape, and older releases read it
+// literally, so a backslash followed by one of those characters, or by the
+// closing quote, would name a different file on one of them. Any other
+// backslash is read literally by both, and stays as it is. A double quote
+// would need such an escape, and a control character would end the option.
 func sshConfigArg(path string) (string, error) {
 	if i := strings.IndexFunc(path, unicode.IsControl); i >= 0 {
 		r, _ := utf8.DecodeRuneInString(path[i:])
 		return "", fmt.Errorf("it contains %q", string(r))
 	}
-	for _, bad := range []string{`"`, `\`, "${"} {
+	for _, bad := range []string{`"`, "${"} {
 		if strings.Contains(path, bad) {
 			return "", fmt.Errorf("it contains %q", bad)
 		}
 	}
+	for i := 0; i < len(path); i++ {
+		switch {
+		case path[i] != '\\':
+		case i == len(path)-1:
+			return "", fmt.Errorf("it ends in %q", `\`)
+		case strings.IndexByte(`\' `, path[i+1]) >= 0:
+			return "", fmt.Errorf("it contains %q", path[i:i+2])
+		}
+	}
 	arg := strings.ReplaceAll(path, "%", "%%")
-	if strings.IndexFunc(path, func(r rune) bool { return !shellSafe(r) }) >= 0 {
+	if strings.IndexFunc(path, func(r rune) bool { return !shellSafe(r) && r != '\\' }) >= 0 {
 		arg = `"` + arg + `"`
 	}
 	return arg, nil
@@ -121,8 +140,11 @@ func sshConfigArg(path string) (string, error) {
 // carries the bastion's own key and the holodeck known_hosts file. OpenSSH
 // expands %-tokens in the command and then runs it with the user's shell, so
 // every value from the sshConfig is quoted and has its percent signs doubled;
-// only the -W argument keeps its tokens.
-func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConfig, opts SystemSSHOptions) string {
+// only the -W argument keeps its tokens. The bastion hop expands %-tokens in
+// its identity file again, and -i checks the unexpanded path first, so the
+// key is an IdentityFile option written as sshConfigArg does, like the
+// known_hosts file. A key path sshConfigArg refuses is an error.
+func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConfig, opts SystemSSHOptions) (string, error) {
 	user := bastion.Username
 	if user == "" {
 		user = userName
@@ -131,6 +153,10 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 	if key == "" {
 		key = keyPath
 	}
+	identity, err := sshConfigArg(key)
+	if err != nil {
+		return "", fmt.Errorf("cannot pass the bastion key path %q to ssh: %w", key, err)
+	}
 	host, port := bastion.Host, "22"
 	if h, p, err := net.SplitHostPort(bastion.Host); err == nil {
 		host, port = h, p
@@ -138,7 +164,7 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 	arg := func(s string) string { return strings.ReplaceAll(shellQuote(s), "%", "%%") }
 	return strings.Join([]string{
 		"ssh",
-		"-i", arg(key),
+		"-o", arg("IdentityFile=" + identity),
 		"-p", arg(port),
 		"-l", arg(user),
 		"-o", arg("StrictHostKeyChecking=" + opts.StrictHostKeyChecking),
@@ -146,7 +172,7 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 		"-o", "LogLevel=ERROR",
 		"-W", "'[%h]:%p'",
 		"--", arg(host),
-	}, " ")
+	}, " "), nil
 }
 
 // shellQuote returns s as one POSIX shell word: unchanged when every character
