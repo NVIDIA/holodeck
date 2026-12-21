@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -81,6 +82,14 @@ func answerWith(status int, header map[string]string, body string) func(http.Res
 	}
 }
 
+// secondaryLimitBody returns the body of a GitHub secondary rate limit
+// answer, padded to size bytes.
+func secondaryLimitBody(size int) string {
+	head := `{"message":"You have exceeded a secondary rate limit.","pad":"`
+	tail := `"}`
+	return head + strings.Repeat("x", size-len(head)-len(tail)) + tail
+}
+
 // onPage returns an Override that answers the jobs page page of attempt 1
 // with answer and leaves every other request to the server.
 func onPage(page int, answer func(http.ResponseWriter, *http.Request) bool) func(http.ResponseWriter, *http.Request) bool {
@@ -129,7 +138,8 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			name: "HTTP 403 with requests left",
 			run: func(r *ghRun) {
 				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4999"},
-					`{"message":"Resource not accessible by integration"}`)
+					`{"message":"Resource not accessible by integration",`+
+						`"documentation_url":"https://docs.github.com/rest/actions/workflow-runs#get-a-workflow-run"}`)
 			},
 			reason: "GET " + runPath + ": HTTP 403: the GitHub token needs actions: read on " + sweepRepo,
 		},
@@ -170,6 +180,67 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 					`{"message":"API rate limit exceeded for installation ID 1."}`))
 			},
 			reason: "GET " + jobsPath(1, 2) + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "secondary rate limit without rate limit headers",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4990"},
+					`{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",`+
+						`"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "secondary rate limit named by documentation_url alone",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4990"},
+					`{"message":"Please wait a few minutes before you try again.",`+
+						`"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "rate limit named by the message alone",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4990"},
+					`{"message":"API rate limit exceeded for installation ID 1.",`+
+						`"documentation_url":"https://docs.github.com/rest/actions/workflow-runs#get-a-workflow-run"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "X-RateLimit-Remaining 0 alone",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "0"},
+					`{"message":"Forbidden"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "Retry-After alone",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"Retry-After": "60"},
+					`{"message":"Forbidden"}`)
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			name: "rate limit named in a 64 KiB body",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4990"},
+					secondaryLimitBody(64<<10))
+			},
+			reason: "GET " + runPath + ": HTTP 403: GitHub API rate limit exceeded",
+		},
+		{
+			// Only the first 64 KiB of an error body is read, so a longer
+			// body is not JSON and names nothing.
+			name: "rate limit named in a body over 64 KiB",
+			run: func(r *ghRun) {
+				r.Override = answerWith(http.StatusForbidden, map[string]string{"X-RateLimit-Remaining": "4990"},
+					secondaryLimitBody(64<<10+1))
+			},
+			reason: "GET " + runPath + ": HTTP 403: the GitHub token needs actions: read on " + sweepRepo,
 		},
 		{
 			name:   "no GitHub token",
@@ -423,6 +494,54 @@ func TestCleanupVPCRefusesWithoutRunProof(t *testing.T) {
 			requireIntact(t, f, foreign)
 		})
 	}
+}
+
+// countingBody is a response body that counts the bytes read from it.
+type countingBody struct {
+	r    io.Reader
+	read int
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.read += n
+	return n, err
+}
+
+func (b *countingBody) Close() error { return nil }
+
+// forbiddenTransport answers every request with a 403 whose body is body.
+type forbiddenTransport struct{ body *countingBody }
+
+func (f forbiddenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{"Content-Type": {"application/json"}, "X-Ratelimit-Remaining": {"4990"}},
+		Body:       f.body,
+		Request:    r,
+	}, nil
+}
+
+// TestCleanupVPCReadsAtMost64KiBOfAnErrorBody: of a 403 with an 8 MiB body,
+// the cleanup reads at most 64 KiB and one byte, so a large answer cannot
+// make it read without bound. The body names nothing and the VPC is kept.
+func TestCleanupVPCReadsAtMost64KiBOfAnErrorBody(t *testing.T) {
+	f := awsfake.New()
+	env, foreign := seedSweep(t, f, nil)
+	body := &countingBody{r: strings.NewReader(secondaryLimitBody(8 << 20))}
+	c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()),
+		cleanup.WithGitHubAPI("https://api.github.com", forbiddenTransport{body}))
+	from := len(f.Store.CallLog())
+
+	err := c.CleanupVPC(t.Context(), env.vpc)
+
+	assert.EqualError(t, err, "vpc "+env.vpc+" was not deleted: "+noProof+
+		"GET "+runPath+": HTTP 403: the GitHub token needs actions: read on "+sweepRepo)
+	assert.Positive(t, body.read, "bytes of the error body read")
+	assert.LessOrEqual(t, body.read, 64<<10+1, "bytes of the error body read")
+	assert.Equal(t, []string{}, writesSince(f, from))
+	requireIntact(t, f, env)
+	requireIntact(t, f, foreign)
 }
 
 // TestCleanupVPCDeletesWithRunProof: with the run proven finished, the VPC
