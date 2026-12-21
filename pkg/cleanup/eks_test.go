@@ -275,6 +275,42 @@ func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancerItCannotDelete(t *testi
 	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 }
 
+// TestTeardownEKSStopsTheTargetGroupRetryWhenItsWaitEnds: when the wait
+// before deleting a target group still in use again ends with the
+// context's error, the teardown deletes the group no more and fails with
+// that error.
+// Mutation: ignore the failed wait -> the retry deletes the group and the
+// teardown returns nil -> RED.
+func TestTeardownEKSStopsTheTargetGroupRetryWhenItsWaitEnds(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	seedWorkload(t, f, s)
+	tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+	require.Len(t, tgs, 1)
+	f.Store.FailNext("DeleteTargetGroup", &smithy.GenericAPIError{
+		Code: "ResourceInUse", Message: "Target group is currently in use by a listener or a rule",
+	})
+	// Only the 10s retry wait ends early; the 30s decommission wait passes.
+	c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+		if d == 10*time.Second {
+			return context.Canceled
+		}
+		return nil
+	}))
+
+	err := c.TeardownEKS(t.Context(), &s, testCluster)
+
+	require.EqualError(t, err, "teardown eks cluster "+testCluster+": delete load balancers: delete target group "+
+		tgs[0]+": wait to retry: context canceled")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, tgs, inputIDs(f, "DeleteTargetGroup",
+		func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+	assert.Contains(t, f.Store.TargetGroups, tgs[0])
+}
+
 // TestTeardownEKSDeletesTheTargetGroupsPastAFailedStep: with the ELBv2
 // delete rules of the API reference on, a failed listener delete, target
 // group list or target group delete either still ends with the workload's
