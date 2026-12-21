@@ -41,6 +41,9 @@ const (
 	jobsPerPage = 100
 	// maxGitHubBody bounds the size of one GitHub API response.
 	maxGitHubBody = 4 << 20
+	// maxGitHubErrorBody bounds what is read of a GitHub API answer with a
+	// status other than 200.
+	maxGitHubErrorBody = 64 << 10
 	// githubTimeout bounds one GitHub API request.
 	githubTimeout = 10 * time.Second
 )
@@ -284,19 +287,42 @@ type httpStatusError struct {
 	code int
 	// remaining is X-RateLimit-Remaining, and retryAfter Retry-After.
 	remaining, retryAfter string
+	// limitBody reports whether the body names a rate limit.
+	limitBody bool
 }
 
 // rateLimited reports whether the answer is GitHub's for a spent primary or
-// secondary rate limit: a 429, or a 403 with no requests remaining or with
-// a time to retry after.
+// secondary rate limit: a 429, or a 403 with no requests remaining, with a
+// time to retry after, or with a body that names a rate limit. GitHub may
+// answer a secondary rate limit with neither header.
 func (e *httpStatusError) rateLimited() bool {
 	switch e.code {
 	case http.StatusTooManyRequests:
 		return true
 	case http.StatusForbidden:
-		return e.remaining == "0" || e.retryAfter != ""
+		return e.remaining == "0" || e.retryAfter != "" || e.limitBody
 	}
 	return false
+}
+
+// namesRateLimit reports whether body, a GitHub API error of at most
+// maxGitHubErrorBody bytes, names a rate limit: its message says "rate
+// limit", or its documentation_url points at secondary rate limits. It
+// reads at most one byte past that bound; a longer body names nothing.
+func namesRateLimit(body io.Reader) bool {
+	b, err := io.ReadAll(io.LimitReader(body, maxGitHubErrorBody+1))
+	if err != nil || len(b) > maxGitHubErrorBody {
+		return false
+	}
+	var answer struct {
+		Message          string `json:"message"`
+		DocumentationURL string `json:"documentation_url"`
+	}
+	if err := json.Unmarshal(b, &answer); err != nil {
+		return false
+	}
+	return strings.Contains(answer.Message, "rate limit") ||
+		strings.Contains(answer.DocumentationURL, "secondary-rate-limits")
 }
 
 func (e *httpStatusError) Error() string {
@@ -309,7 +335,8 @@ func (e *httpStatusError) Error() string {
 // getGitHub GETs path from the GitHub API at base and decodes its JSON body
 // into v. It does not follow redirects. Anything but a 200 with one JSON
 // value of at most maxGitHubBody bytes is an error that names path; for
-// another status, an *httpStatusError.
+// another status, an *httpStatusError that reads at most
+// maxGitHubErrorBody+1 bytes of the body.
 func (c *Cleaner) getGitHub(ctx context.Context, base, path string, v any) error {
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("GET %s: %s", path, fmt.Sprintf(format, a...))
@@ -344,6 +371,7 @@ func (c *Cleaner) getGitHub(ctx context.Context, base, path string, v any) error
 			code:       resp.StatusCode,
 			remaining:  strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")),
 			retryAfter: strings.TrimSpace(resp.Header.Get("Retry-After")),
+			limitBody:  namesRateLimit(resp.Body),
 		}
 	}
 	ct := resp.Header.Get("Content-Type")

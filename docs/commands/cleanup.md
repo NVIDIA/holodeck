@@ -123,9 +123,11 @@ cleanup reads that run from the GitHub API at `GITHUB_API_URL` with
 
 Any other answer keeps the VPC: a missing token or tag, an HTTP status other
 than 200, a redirect, a response that is not JSON, or a job list that is
-incomplete, repeated or for another run. The error says why. A 429, or a 403
-with `X-RateLimit-Remaining: 0` or a `Retry-After` header, is reported as a
-spent rate limit. Any other 403 for the run names the `actions: read`
+incomplete, repeated or for another run. The error says why. A 429 is
+reported as a spent rate limit, and so is a 403 with
+`X-RateLimit-Remaining: 0`, a `Retry-After` header, or a JSON body of at most
+64 KiB whose `message` says `rate limit` or whose `documentation_url` names
+secondary rate limits. Any other 403 for the run names the `actions: read`
 permission the token lacks, and a 404 names both causes: a deleted run, or
 that permission. The commit is not compared: a `pull_request` run reports the
 head of the pull request, not the merge commit that `CommitSHA` holds.

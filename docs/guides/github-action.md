@@ -293,10 +293,12 @@ only when that run and every job of its tagged and latest attempts completed.
 The default `github_token` needs `permissions: actions: read` on the job, as
 in the example above. Without it the API answers 403 or 404, the error names
 the missing permission, every VPC is kept and the step fails. A spent API
-rate limit and a deleted run keep the VPC too, and the error names them. So
-do a missing tag and any answer it cannot verify. On GitHub Enterprise
-Server the cleanup asks the instance's API, which `GITHUB_API_URL` names. Set
-`force_cleanup` to `true` to skip the run check. See
+rate limit and a deleted run keep the VPC too. The error names a rate limit
+when GitHub marks it as one, by status, header or error message, and names
+both causes of a 404. A missing tag and any answer it cannot verify keep the
+VPC as well. On GitHub Enterprise Server the cleanup asks the instance's API,
+which `GITHUB_API_URL` names. Set `force_cleanup` to `true` to skip the run
+check. See
 [cleanup](../commands/cleanup.md#ownership) for each check.
 
 For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
