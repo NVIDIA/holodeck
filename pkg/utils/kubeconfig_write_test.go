@@ -20,6 +20,7 @@ package utils
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"sigs.k8s.io/yaml"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
@@ -69,17 +71,38 @@ kind: Config
 users: null
 `
 
+// remoteKubeconfig is servedKubeconfig as GetKubeConfig writes it with
+// remote access on, for the host it downloads it from: the server is
+// https://<host>:6443. A test host's address carries its port, so the URL
+// is not one a client could use; the tests compare bytes.
+func remoteKubeconfig(host string) string {
+	return strings.Replace(rewrittenKubeconfig, "public.example.com", host, 1)
+}
+
+// fileOpens is what a test counts of the opens of one file: the opens, the
+// reads, and the closes of the file opened for writing and opened only for
+// reading.
+type fileOpens struct {
+	Opened, Read, ClosedWritten, ClosedUnwritten int
+}
+
 // kubeconfigHost starts an SSH host that prints servedKubeconfig for any
 // command and returns an environment that reaches it with remote access on,
 // and the host's address. HOME and XDG_CACHE_HOME point at a new directory,
 // so the host key is new and accepted on first use.
 func kubeconfigHost(t *testing.T) (*v1alpha1.Environment, string) {
 	t.Helper()
+	return kubeconfigHostServing(t, servedKubeconfig)
+}
+
+// kubeconfigHostServing is kubeconfigHost with a host that prints served.
+func kubeconfigHostServing(t *testing.T, served string) (*v1alpha1.Environment, string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", home)
 	keyPath, pub := sshtest.GenerateKey(t)
-	srv := sshtest.NewServer(t, pub, sshtest.WithExecOutput(servedKubeconfig))
+	srv := sshtest.NewServer(t, pub, sshtest.WithExecOutput(served))
 	cfg := &v1alpha1.Environment{
 		Spec: v1alpha1.EnvironmentSpec{
 			Auth: v1alpha1.Auth{
@@ -183,7 +206,8 @@ func requireOwnKubeconfig(t *testing.T, path, want string) {
 
 // TestGetKubeConfigReplacesThePath: GetKubeConfig leaves a new regular file
 // at the path it is given, mode 0600, owned by the caller, with the
-// downloaded content, whatever the path named before. A file at the path
+// downloaded content and, remote access on, the host's server, whatever
+// the path named before. A file at the path
 // keeps neither its mode nor its inode, a symbolic link is replaced and its
 // target, in another checkout, is not written or created, and the other
 // files of both checkouts keep their bytes and modes; no other file is left
@@ -226,7 +250,7 @@ func TestGetKubeConfigReplacesThePath(t *testing.T) {
 
 			require.NoError(t, GetKubeConfig(logger.NewLogger(), cfg, host, ws.kubeconfig()))
 
-			requireOwnKubeconfig(t, ws.kubeconfig(), servedKubeconfig)
+			requireOwnKubeconfig(t, ws.kubeconfig(), remoteKubeconfig(host))
 			require.Equal(t, otherBefore, snapshot(t, other.dir))
 			wsAfter := snapshot(t, ws.dir)
 			delete(wsBefore, "kubeconfig")
@@ -234,6 +258,63 @@ func TestGetKubeConfigReplacesThePath(t *testing.T) {
 			require.Equal(t, wsBefore, wsAfter)
 		})
 	}
+}
+
+// TestGetKubeConfigWritesTheRemoteKubeconfigOnce: with remote access on,
+// GetKubeConfig sets the server of the downloaded kubeconfig before it
+// writes the file, and writes it once. Given /dev/fd/<n> for a file open
+// only for writing, as a shell's `> kc.yaml` holds standard output, it
+// opens that file once, for writing, and never reads it: macOS opens
+// /dev/fd/<n> as a copy of descriptor n, so a read there fails. The file
+// ends with the rewritten kubeconfig, in place, mode 0600. On Linux,
+// inotify counts the opens.
+// Mutations: write the downloaded kubeconfig, then rewrite the file as
+// ApplyRemoteAccess does -> two more opens, one of them only for reading
+// -> RED; leave the server as downloaded -> RED.
+func TestGetKubeConfigWritesTheRemoteKubeconfigOnce(t *testing.T) {
+	cfg, host := kubeconfigHost(t)
+	out := filepath.Join(t.TempDir(), "kc.yaml")
+	writeFileMode(t, out, staleKubeconfig, 0o644)
+	created, err := os.Lstat(out)
+	require.NoError(t, err)
+	f, err := os.OpenFile(out, os.O_WRONLY, 0) //nolint:gosec // G304: a path under t.TempDir()
+	require.NoError(t, err)
+	defer f.Close() //nolint:errcheck // written through another descriptor
+	stop := watchOpens(t, out)
+
+	err = GetKubeConfig(logger.NewLogger(), cfg, host, fmt.Sprintf("/dev/fd/%d", f.Fd()))
+	opens, counted := stop()
+
+	require.NoError(t, err)
+	if counted {
+		require.Equal(t, fileOpens{Opened: 1, ClosedWritten: 1}, opens)
+	}
+	requireOwnKubeconfig(t, out, remoteKubeconfig(host))
+	written, err := os.Lstat(out)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(created, written), "kc.yaml was replaced, not written in place")
+}
+
+// TestGetKubeConfigKeepsTheFileWhenTheServerCannotBeSet: with remote
+// access on, a downloaded kubeconfig that does not parse fails
+// GetKubeConfig with an error wrapping ErrRewriteFailed, and the file at
+// the path keeps its content.
+// Mutation: write the download when its server cannot be set -> no error,
+// and the file holds the download -> RED.
+func TestGetKubeConfigKeepsTheFileWhenTheServerCannotBeSet(t *testing.T) {
+	const served = "clusters: [\n"
+	var parsed kubeConfig
+	parseErr := yaml.Unmarshal([]byte(served), &parsed)
+	require.Error(t, parseErr)
+	cfg, host := kubeconfigHostServing(t, served)
+	dest := filepath.Join(t.TempDir(), "kubeconfig")
+	writeFileMode(t, dest, otherKubeconfig, 0o600)
+
+	err := GetKubeConfig(logger.NewLogger(), cfg, host, dest)
+
+	require.ErrorIs(t, err, ErrRewriteFailed)
+	require.EqualError(t, err, "kubeconfig server URL rewrite failed: parsing kubeconfig: "+parseErr.Error())
+	requireOwnKubeconfig(t, dest, otherKubeconfig)
 }
 
 // TestApplyRemoteAccessRewritesOnlyItsOwnFile: ApplyRemoteAccess rewrites
@@ -388,14 +469,15 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 		// existing: the writer rewrites a kubeconfig already at the path.
 		existing bool
 		write    func(cfg *v1alpha1.Environment, host, dest string) error
-		want     string
+		// want returns the kubeconfig written, given the host.
+		want func(host string) string
 	}{
 		{
 			name: "GetKubeConfig",
 			write: func(cfg *v1alpha1.Environment, host, dest string) error {
 				return GetKubeConfig(logger.NewLogger(), cfg, host, dest)
 			},
-			want: servedKubeconfig,
+			want: remoteKubeconfig,
 		},
 		{
 			name:     "ApplyRemoteAccess",
@@ -403,7 +485,7 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 			write: func(cfg *v1alpha1.Environment, _, dest string) error {
 				return ApplyRemoteAccess(cfg, "public.example.com", dest)
 			},
-			want: rewrittenKubeconfig,
+			want: func(string) string { return rewrittenKubeconfig },
 		},
 		{
 			name:     "RewriteKubeConfigServer",
@@ -411,7 +493,7 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 			write: func(_ *v1alpha1.Environment, _, dest string) error {
 				return RewriteKubeConfigServer(dest, "https://public.example.com:6443")
 			},
-			want: rewrittenKubeconfig,
+			want: func(string) string { return rewrittenKubeconfig },
 		},
 	}
 	for _, l := range layouts {
@@ -431,10 +513,11 @@ func TestKubeconfigWritersFollowLinkedDirectories(t *testing.T) {
 
 				require.NoError(t, w.write(cfg, host, dest))
 
-				requireOwnKubeconfig(t, real, w.want)
+				want := w.want(host)
+				requireOwnKubeconfig(t, real, want)
 				data, err := os.ReadFile(dest) //nolint:gosec // G304: a path under t.TempDir()
 				require.NoError(t, err)
-				require.Equal(t, w.want, string(data), "the kernel reads %s elsewhere", dest)
+				require.Equal(t, want, string(data), "the kernel reads %s elsewhere", dest)
 				after := snapshot(t, base)
 				delete(after, rel)
 				require.Equal(t, before, after)
@@ -486,21 +569,22 @@ func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 	writers := []struct {
 		name  string
 		write func(cfg *v1alpha1.Environment, host, dest string) error
-		want  string
+		// want returns the kubeconfig written, given the host.
+		want func(host string) string
 	}{
 		{
 			name: "GetKubeConfig",
 			write: func(cfg *v1alpha1.Environment, host, dest string) error {
 				return GetKubeConfig(logger.NewLogger(), cfg, host, dest)
 			},
-			want: servedKubeconfig,
+			want: remoteKubeconfig,
 		},
 		{
 			name: "ApplyRemoteAccess",
 			write: func(cfg *v1alpha1.Environment, _, dest string) error {
 				return ApplyRemoteAccess(cfg, "public.example.com", dest)
 			},
-			want: rewrittenKubeconfig,
+			want: func(string) string { return rewrittenKubeconfig },
 		},
 	}
 	swaps := []struct {
@@ -548,7 +632,7 @@ func TestKubeconfigWritersStayInTheirDirectory(t *testing.T) {
 				delete(wsAfter, "kubeconfig")
 				require.Equal(t, wsBefore, wsAfter)
 				require.NoError(t, w.write(cfg, host, ws.kubeconfig()))
-				requireOwnKubeconfig(t, ws.kubeconfig(), w.want)
+				requireOwnKubeconfig(t, ws.kubeconfig(), w.want(host))
 			})
 		}
 	}
