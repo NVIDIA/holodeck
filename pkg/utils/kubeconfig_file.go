@@ -109,14 +109,21 @@ func openKubeconfigDir(path string) (*kubeconfigDir, error) {
 // The directory part is resolved as written, not cleaned first: a ".."
 // after a symbolic link leads to the parent of the link's target, as it
 // does for the kernel, so the kubeconfig is the file a later open of path
-// reads.
+// reads. A relative directory part is put after the working directory
+// first, so the directory resolved is an absolute path whatever links the
+// working directory was reached through.
 func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, error) {
 	dir, name := filepath.Split(path)
 	if name == "" || name == "." || name == ".." {
 		return nil, fmt.Errorf("%q does not name a file", path)
 	}
-	if dir == "" {
-		dir = "."
+	if !filepath.IsAbs(dir) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		// Not filepath.Join, which would clean a ".." after a link away.
+		dir = strings.TrimSuffix(wd, string(filepath.Separator)) + string(filepath.Separator) + dir
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
