@@ -415,6 +415,34 @@ const sudoMisreportsHash = `sudo() {
 }
 `
 
+// sudoHashFails stands in for sudo on a host where sha256sum prints the
+// digest PREVIOUS for DEST but exits with an error.
+const sudoHashFails = `sudo() {
+    if [[ "$1" == sha256sum ]]; then
+        printf '%s  %s\n' PREVIOUS "$DEST"
+        return 1
+    fi
+    "$@"
+}
+`
+
+// rootSearchesBase stands in for sudo on a host where only root can search
+// BASE, the directory above DEST's directory: each command run through it
+// sees the tree, while the test user's own checks on DEST get EACCES.
+const rootSearchesBase = `sudo() {
+    local rc=0
+    chmod 0700 "$BASE"
+    "$@" || rc=$?
+    chmod 0000 "$BASE"
+    return "$rc"
+}
+`
+
+// errorWithHint replaces the holodeck_error stub so that the remediation
+// prints as a HINT line.
+const errorWithHint = `holodeck_error() { holodeck_log "ERROR" "$2" "$3"; if [[ -n "${4:-}" ]]; then holodeck_log "HINT" "$2" "$4"; fi; exit "$1"; }
+`
+
 // An existing runc whose digest the provisioning user cannot compute must
 // stop the pinned install unchanged. The test runs the template's own
 // release list and install function, with the URL, digest and destination
@@ -677,6 +705,18 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			wantRequests: 0,
 		},
 		{
+			name:     "hash command that fails stops the install unchanged",
+			served:   release,
+			existing: writeDest(previous, 0o755),
+			sudo:     strings.ReplaceAll(sudoHashFails, "PREVIOUS", fixtureSHA256(previous)),
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] Cannot compute the sha256 of DEST\n" +
+				"[HINT] [containerd] Check that root can read DEST, or move it aside, then rerun\n",
+			wantDest:     previous,
+			wantMode:     0o755,
+			wantRequests: 0,
+		},
+		{
 			name:         "earlier release only root can read is replaced",
 			served:       release,
 			existing:     writeDest(previous, 0o311),
@@ -717,9 +757,7 @@ func TestHolodeckInstallRunc(t *testing.T) {
 				tc.existing(t, dest)
 			}
 
-			// holodeck_error prints its remediation as a HINT line here.
-			res := runShell(t, work, []string{fx.caEnv, "DEST=" + dest}, fn+tc.sudo+
-				`holodeck_error() { holodeck_log "ERROR" "$2" "$3"; if [[ -n "${4:-}" ]]; then holodeck_log "HINT" "$2" "$4"; fi; exit "$1"; }`+"\n"+
+			res := runShell(t, work, []string{fx.caEnv, "DEST=" + dest}, fn+tc.sudo+errorWithHint+
 				"COMPONENT=containerd\n"+
 				"holodeck_install_runc '"+url+"' '"+want+"' '"+prev+"' '"+dest+"' '"+work+"'\n")
 
@@ -749,6 +787,172 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			for _, e := range entries {
 				assert.NotContains(t, e.Name(), "holodeck-new", "no staged file left next to dest")
 			}
+		})
+	}
+}
+
+// DEST and its directory sbin are examined as root, and an existing sbin
+// keeps its mode. In the locked cases only root can search BASE, the
+// directory above sbin, so the test user cannot see DEST at all.
+func TestHolodeckInstallRuncDirectoryAccess(t *testing.T) {
+	fn := extractShellFunc(t, renderContainerdSource(t, v1alpha1.RuntimeSourceGit), "holodeck_install_runc")
+
+	release := []byte("#!/bin/sh\necho runc 1.6.1 fixture\n")
+	previous := []byte("#!/bin/sh\necho runc 1.2.3 fixture\n")
+	foreign := []byte("#!/bin/sh\necho operator runc\n")
+	want := fixtureSHA256(release)
+	notRegular := "[ERROR] [containerd] DEST exists and is not a regular file\n" +
+		"[HINT] [containerd] Remove DEST, then rerun the installer\n"
+	writeDest := func(content []byte) func(t *testing.T, dest string) {
+		return func(t *testing.T, dest string) {
+			require.NoError(t, os.WriteFile(dest, content, 0o755)) //nolint:gosec // G306: an executable fixture
+			require.NoError(t, os.Chmod(dest, 0o755))              //nolint:gosec // G302: an executable fixture
+		}
+	}
+
+	tests := []struct {
+		name         string
+		locked       bool        // only root can search BASE
+		sbinMode     os.FileMode // 0: sbin does not exist
+		existing     func(t *testing.T, dest string)
+		wantCode     int
+		wantOutput   string
+		wantRequests int32
+		wantType     os.FileMode // type bits of DEST afterwards
+		wantDest     []byte      // content of a regular DEST afterwards
+		wantSbinMode os.FileMode
+	}{
+		{
+			name:     "unknown binary root alone can reach stops the install unchanged",
+			locked:   true,
+			sbinMode: 0o700,
+			existing: writeDest(foreign),
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes\n" +
+				"[HINT] [containerd] Holodeck replaces only the runc release binaries that earlier holodeck versions installed; move DEST aside, then rerun\n",
+			wantDest:     foreign,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:         "earlier release root alone can reach is replaced",
+			locked:       true,
+			sbinMode:     0o700,
+			existing:     writeDest(previous),
+			wantOutput:   "[INFO] [containerd] Replacing runc at DEST (sha256 " + fixtureSHA256(previous) + ")\n",
+			wantRequests: 1,
+			wantDest:     release,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:         "matching release root alone can reach is kept without a download",
+			locked:       true,
+			sbinMode:     0o700,
+			existing:     writeDest(release),
+			wantOutput:   "[INFO] [containerd] runc at DEST matches sha256 " + want + "\n",
+			wantDest:     release,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:     "symbolic link root alone can reach stops the install",
+			locked:   true,
+			sbinMode: 0o700,
+			existing: func(t *testing.T, dest string) {
+				target := filepath.Join(filepath.Dir(dest), "target")
+				require.NoError(t, os.WriteFile(target, previous, 0o755)) //nolint:gosec // G306: an executable fixture
+				require.NoError(t, os.Symlink(target, dest))
+			},
+			wantCode:     5,
+			wantOutput:   notRegular,
+			wantType:     os.ModeSymlink,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:     "directory root alone can reach stops the install",
+			locked:   true,
+			sbinMode: 0o700,
+			existing: func(t *testing.T, dest string) {
+				require.NoError(t, os.Mkdir(dest, 0o700))
+			},
+			wantCode:     5,
+			wantOutput:   notRegular,
+			wantType:     os.ModeDir,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:         "fresh install root alone can reach keeps the directory mode",
+			locked:       true,
+			sbinMode:     0o700,
+			wantOutput:   "[INFO] [containerd] Installed runc at DEST (sha256 " + want + ")\n",
+			wantRequests: 1,
+			wantDest:     release,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:         "fresh install keeps the mode of an existing directory",
+			sbinMode:     0o700,
+			wantOutput:   "[INFO] [containerd] Installed runc at DEST (sha256 " + want + ")\n",
+			wantRequests: 1,
+			wantDest:     release,
+			wantSbinMode: 0o700,
+		},
+		{
+			name:         "fresh install creates a missing directory with mode 0755",
+			wantOutput:   "[INFO] [containerd] Installed runc at DEST (sha256 " + want + ")\n",
+			wantRequests: 1,
+			wantDest:     release,
+			wantSbinMode: 0o755,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.locked && os.Geteuid() == 0 {
+				t.Skip("root searches any directory")
+			}
+			fx := newRuncFixture(t, release)
+			work := t.TempDir()
+			base := t.TempDir()
+			sbin := filepath.Join(base, "sbin")
+			dest := filepath.Join(sbin, "runc")
+			if tc.sbinMode != 0 {
+				require.NoError(t, os.Mkdir(sbin, tc.sbinMode))
+				require.NoError(t, os.Chmod(sbin, tc.sbinMode))
+			}
+			if tc.existing != nil {
+				tc.existing(t, dest)
+			}
+			sudo := ""
+			if tc.locked {
+				sudo = rootSearchesBase
+				require.NoError(t, os.Chmod(base, 0))
+				t.Cleanup(func() { _ = os.Chmod(base, 0o700) }) //nolint:gosec // G302: t.TempDir removes it
+				_, err := os.Lstat(dest)
+				require.ErrorIs(t, err, os.ErrPermission, "the test user must not see dest")
+			}
+
+			res := runShell(t, work, []string{fx.caEnv, "BASE=" + base, "DEST=" + dest}, fn+sudo+errorWithHint+
+				"COMPONENT=containerd\n"+
+				"holodeck_install_runc '"+fx.url+"' '"+want+"' '"+fixtureSHA256(previous)+"' '"+dest+"' '"+work+"'\n")
+			if tc.locked {
+				require.NoError(t, os.Chmod(base, 0o700)) //nolint:gosec // G302: a directory needs its search bit
+			}
+
+			assert.Equal(t, tc.wantCode, res.Code, res.Output)
+			assert.Contains(t, res.Output, strings.ReplaceAll(tc.wantOutput, "DEST", dest))
+			assert.Equal(t, tc.wantRequests, fx.requests.Load(), "requests to the fixture server")
+
+			info, err := os.Lstat(dest)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantType, info.Mode().Type(), "dest type")
+			if tc.wantDest != nil {
+				assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "dest mode")
+				got, err := os.ReadFile(dest) //nolint:gosec // G304: dest is in t.TempDir
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantDest, got)
+			}
+			sbinInfo, err := os.Stat(sbin)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantSbinMode, sbinInfo.Mode().Perm(), "mode of the directory that holds dest")
 		})
 	}
 }
