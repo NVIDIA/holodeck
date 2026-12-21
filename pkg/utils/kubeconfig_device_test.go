@@ -102,7 +102,11 @@ func requireWrittenToRedirectedStdout(t *testing.T, test, path, dir, pwd string)
 	devBefore, err := os.Lstat("/dev/stdout")
 	require.NoError(t, err)
 
-	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$") //nolint:gosec // G204: the test binary itself
+	// os.Args[0] may be relative, as in `./u.test`, and exec would look for
+	// it in cmd.Dir; os.Executable is absolute.
+	self, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.Command(self, "-test.run=^"+test+"$") //nolint:gosec // G204: the test binary itself
 	cmd.Env = append(os.Environ(), stdoutWriterEnv+"="+path)
 	if dir != "" {
 		cmd.Dir = dir
