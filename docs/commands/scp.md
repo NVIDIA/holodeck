@@ -10,8 +10,10 @@ holodeck scp [flags] <source> <destination>
 
 Write the remote side as `<instance-id>:<path>`. A single-file copy writes the
 destination path itself and creates its parent directory when missing, so the
-destination names the file: a destination that is a directory fails with
-`is a directory`.
+destination names the file. A download to an existing local directory fails
+with `is a directory`. An upload to an existing remote directory fails with
+`failed to create remote file: sftp: "Failure" (SSH_FX_FAILURE)`, the generic
+error that the instance's OpenSSH SFTP server returns.
 
 ## Flags
 
