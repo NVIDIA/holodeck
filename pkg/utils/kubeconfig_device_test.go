@@ -38,20 +38,34 @@ import (
 // rewrittenKubeconfig holds it.
 const publicServer = "https://public.example.com:6443"
 
-// stdoutWriterEnv, set to 1 in the environment of the test binary, makes
-// TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo write the
-// kubeconfig to /dev/stdout and rewrite it there, as `holodeck get
-// kubeconfig -o /dev/stdout` does with remote access on, then exit.
-const stdoutWriterEnv = "HOLODECK_TEST_WRITE_KUBECONFIG_TO_STDOUT"
+// stdoutWriterEnv, set in the environment of the test binary, makes the
+// test it runs write the kubeconfig to the path it holds, from the working
+// directory the binary starts in, and rewrite its server there, as
+// `holodeck get kubeconfig -o <path>` does with remote access on, then
+// exit.
+const stdoutWriterEnv = "HOLODECK_TEST_WRITE_KUBECONFIG_TO"
 
-// writeToStdout is the process TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo
-// runs: it writes the kubeconfig to /dev/stdout, rewrites its server, and
-// exits 0, or prints the error to standard error and exits 1. It exits
-// before the testing package prints anything to standard output.
-func writeToStdout() {
-	err := WriteKubeconfigFile("/dev/stdout", []byte(servedKubeconfig))
+// writerPath returns the path stdoutWriterEnv names, and false unless it
+// is one of the paths these tests give a writer: the path comes from that
+// list, not from the environment.
+func writerPath() (string, bool) {
+	env := os.Getenv(stdoutWriterEnv)
+	for _, p := range []string{"/dev/stdout", "dev/stdout", "stdout", "../dev/stdout"} {
+		if p == env {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// writeAndExit is the process the tests that redirect standard output run:
+// it writes the kubeconfig to path, rewrites its server, and exits 0, or
+// prints the error to standard error and exits 1. It exits before the
+// testing package prints anything to standard output.
+func writeAndExit(path string) {
+	err := WriteKubeconfigFile(path, []byte(servedKubeconfig))
 	if err == nil {
-		err = RewriteKubeConfigServer("/dev/stdout", publicServer)
+		err = RewriteKubeConfigServer(path, publicServer)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -69,20 +83,16 @@ func requireNothingNewInDev(t *testing.T) {
 	require.Empty(t, found, "files created in /dev")
 }
 
-// TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo: with
-// standard output redirected to a file, as `holodeck get kubeconfig -o
-// /dev/stdout > kc.yaml` runs it, the writers write the kubeconfig into
-// that file, in place, mode 0600, and read it back from there: /dev/stdout
-// stays the link it was, and nothing is created in /dev.
-// Mutation: replace /dev/stdout as any other link -> the process fails to
-// create its file in /dev, or as root replaces /dev/stdout, and kc.yaml
-// stays empty -> RED.
-func TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo(t *testing.T) {
-	if os.Getenv(stdoutWriterEnv) == "1" {
-		writeToStdout()
-	}
+// requireWrittenToRedirectedStdout runs the test named test of this binary
+// as the writer of path, in the working directory dir with PWD set to pwd
+// when dir is not empty, and with standard output redirected to a new
+// kc.yaml of mode 0644, as a shell's `> kc.yaml` makes it. It fails unless
+// the writer exits 0, kc.yaml holds the rewritten kubeconfig, written in
+// place, mode 0600, /dev/stdout is the link it was, and nothing is new in
+// /dev.
+func requireWrittenToRedirectedStdout(t *testing.T, test, path, dir, pwd string) {
+	t.Helper()
 	out := filepath.Join(t.TempDir(), "kc.yaml")
-	// As the shell's `> kc.yaml`, under the usual umask.
 	f, err := os.Create(out) //nolint:gosec // G304: a path under t.TempDir()
 	require.NoError(t, err)
 	defer f.Close()                          //nolint:errcheck // the child wrote through its own descriptor
@@ -92,8 +102,12 @@ func TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo(t *testing.T)
 	devBefore, err := os.Lstat("/dev/stdout")
 	require.NoError(t, err)
 
-	cmd := exec.Command(os.Args[0], "-test.run=^TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo$") //nolint:gosec // G204: the test binary itself
-	cmd.Env = append(os.Environ(), stdoutWriterEnv+"=1")
+	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$") //nolint:gosec // G204: the test binary itself
+	cmd.Env = append(os.Environ(), stdoutWriterEnv+"="+path)
+	if dir != "" {
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Env, "PWD="+pwd)
+	}
 	cmd.Stdout = f
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -108,6 +122,57 @@ func TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, devBefore.Mode(), devAfter.Mode())
 	requireNothingNewInDev(t)
+}
+
+// TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo: with
+// standard output redirected to a file, as `holodeck get kubeconfig -o
+// /dev/stdout > kc.yaml` runs it, the writers write the kubeconfig into
+// that file, in place, mode 0600, and read it back from there: /dev/stdout
+// stays the link it was, and nothing is created in /dev.
+// Mutation: replace /dev/stdout as any other link -> the process fails to
+// create its file in /dev, or as root replaces /dev/stdout, and kc.yaml
+// stays empty -> RED.
+func TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo(t *testing.T) {
+	if path, ok := writerPath(); ok {
+		writeAndExit(path)
+	}
+	requireWrittenToRedirectedStdout(t, "TestKubeconfigWritersWriteTheFileStandardOutputIsRedirectedTo", "/dev/stdout", "", "")
+}
+
+// TestKubeconfigWritersWriteStdoutNamedFromTheWorkingDirectory: a relative
+// path that leads to /dev/stdout is written as /dev/stdout is, into the
+// file standard output is redirected to, whether it is taken from /, from
+// /dev, from /proc through "..", or from a link to /dev that PWD names.
+// Mutations: check the directory as resolved, relative -> every row creates
+// its file in /dev, which fails as a user and as root replaces /dev/stdout
+// -> RED; make the resolved directory absolute from PWD as written -> the
+// link row does the same -> RED.
+func TestKubeconfigWritersWriteStdoutNamedFromTheWorkingDirectory(t *testing.T) {
+	if path, ok := writerPath(); ok {
+		writeAndExit(path)
+	}
+	tests := []struct {
+		name string
+		// dir is the working directory; empty for a new link to /dev,
+		// which PWD then names.
+		dir  string
+		path string
+	}{
+		{name: "dev/stdout from /", dir: "/", path: "dev/stdout"},
+		{name: "stdout from /dev", dir: "/dev", path: "stdout"},
+		{name: "../dev/stdout from /proc", dir: "/proc", path: "../dev/stdout"},
+		{name: "stdout from a link to /dev that PWD names", path: "stdout"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tc.dir
+			if dir == "" {
+				dir = filepath.Join(t.TempDir(), "dev")
+				require.NoError(t, os.Symlink("/dev", dir))
+			}
+			requireWrittenToRedirectedStdout(t, "TestKubeconfigWritersWriteStdoutNamedFromTheWorkingDirectory", tc.path, dir, dir)
+		})
+	}
 }
 
 // TestKubeconfigWritersWriteThroughAnOpenDescriptor: a path in /dev/fd,
