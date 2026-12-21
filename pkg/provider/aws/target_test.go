@@ -18,12 +18,14 @@ package aws
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
@@ -66,7 +68,8 @@ func createRequests(f *awsfake.Fake) []string {
 //
 // Mutations: skip the account lookup or the record -> the rows that check
 // the cache file RED; keep creating when the record cannot be written or
-// the account lookup fails -> those rows RED.
+// the account lookup fails -> those rows RED; accept an empty account from
+// GetCallerIdentity -> "the account lookup returns no account" RED.
 func TestCreateRecordsRegionAndAccount(t *testing.T) {
 	creates := []struct {
 		name   string
@@ -124,6 +127,23 @@ func TestCreateRecordsRegionAndAccount(t *testing.T) {
 				err := c.create(newDeleteTestProvider(t, f, c.env(), cacheFile))
 
 				want := "create aws environment: get caller identity: ExpiredToken: the security token included in the request is expired"
+				if err == nil || err.Error() != want {
+					t.Errorf("create error = %v, want %q", err, want)
+				}
+				if reqs := createRequests(f); len(reqs) != 0 {
+					t.Errorf("create made %q, want no request that makes a resource", reqs)
+				}
+			})
+
+			t.Run("the account lookup returns no account", func(t *testing.T) {
+				t.Setenv("AWS_REGION", "")
+				f := awsfake.New()
+				f.Store.SetAccount("")
+				cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+
+				err := c.create(newDeleteTestProvider(t, f, c.env(), cacheFile))
+
+				want := "create aws environment: get caller identity: the response has no account"
 				if err == nil || err.Error() != want {
 					t.Errorf("create error = %v, want %q", err, want)
 				}
@@ -207,45 +227,164 @@ func TestNewActsInTheRecordedRegion(t *testing.T) {
 	}
 }
 
-// dropCacheProps removes status properties from a cache file, as a cache
-// file an earlier holodeck wrote lacks them.
-func dropCacheProps(t *testing.T, cacheFile string, names ...string) {
+// TestCreateRecordsTheProfileRegion: for an environment that names no
+// region, with AWS_REGION unset, the provider acts in the region of the AWS
+// profile, and Create records that region, the one its clients use.
+//
+// Mutation: keep the region of the environment ("") instead of the region
+// the SDK resolved -> RED.
+func TestCreateRecordsTheProfileRegion(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(config, []byte("[default]\nregion = ap-south-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", config)
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	f := awsfake.New()
+	f.Store.SetAccount(testAccount)
+	env := singleNodeEnv("profile-region-test")
+	env.Spec.Region = ""
+	cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+
+	// Without an STS client New loads the SDK configuration, as it does for
+	// holodeck create; the fake then stands in for STS.
+	p, err := New(mockLogger(), env, cacheFile,
+		WithEC2Client(f.EC2),
+		WithSSMClient(f.SSM),
+		WithELBv2Client(f.ELBv2),
+		WithSleep(func(time.Duration) {}),
+		WithCallerCIDR(func() (string, error) { return testCallerCIDR, nil }))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	p.sts = f.STS
+
+	if err := p.Create(); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if got := cacheProps(t, cacheFile)[regionProp]; got != "ap-south-1" {
+		t.Errorf("cache file records region %q, want ap-south-1, the region of the profile", got)
+	}
+}
+
+// TestDeleteAfterAFailedCreate: a create that fails after it recorded the
+// region and account keeps both in the cache file through its rollback, so
+// holodeck delete then succeeds, and removes the cache file, instead of
+// taking it for a cache file from an earlier holodeck.
+//
+// Mutation: write the cache file from the rollback without the region and
+// account -> the RunInstances row RED.
+func TestDeleteAfterAFailedCreate(t *testing.T) {
+	for _, method := range []string{"CreateVpc", "CreateSubnet", "CreateInternetGateway", "CreateRouteTable", "CreateSecurityGroup", "RunInstances"} {
+		t.Run(method+" fails", func(t *testing.T) {
+			t.Setenv("AWS_REGION", "")
+			f := awsfake.New()
+			f.Store.SetAccount(testAccount)
+			f.Store.FailNext(method, errors.New("UnauthorizedOperation: you are not authorized to perform this operation"))
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+
+			if err := newDeleteTestProvider(t, f, singleNodeEnv("failed-create"), cacheFile).Create(); err == nil {
+				t.Fatalf("Create error = nil, want the %s failure", method)
+			}
+			props := cacheProps(t, cacheFile)
+			if props[regionProp] != "us-west-2" || props[accountProp] != testAccount {
+				t.Errorf("after the failed create the cache file records region %q, account %q; want us-west-2, %s",
+					props[regionProp], props[accountProp], testAccount)
+			}
+
+			if err := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile).Delete(); err != nil {
+				t.Fatalf("Delete after the failed create: %v", err)
+			}
+			assertLive(t, f, nil, "resources left after the failed create and the delete")
+			if !hasTerminatedCondition(readCache(t, cacheFile)) {
+				t.Errorf("the cache file does not record the environment as terminated")
+			}
+		})
+	}
+}
+
+// editCache rewrites a cache file with edit applied to the environment it
+// records.
+func editCache(t *testing.T, cacheFile string, edit func(env *v1alpha1.Environment)) {
 	t.Helper()
 	env := readCache(t, cacheFile)
-	env.Status.Properties = slices.DeleteFunc(env.Status.Properties, func(p v1alpha1.Properties) bool {
-		return slices.Contains(names, p.Name)
-	})
+	edit(&env)
 	if err := update(&env, cacheFile); err != nil {
 		t.Fatalf("write cache %s: %v", cacheFile, err)
 	}
 }
 
+// dropCacheProps removes status properties from a cache file, as a cache
+// file an earlier holodeck wrote lacks them.
+func dropCacheProps(t *testing.T, cacheFile string, names ...string) {
+	t.Helper()
+	editCache(t, cacheFile, func(env *v1alpha1.Environment) {
+		env.Status.Properties = slices.DeleteFunc(env.Status.Properties, func(p v1alpha1.Properties) bool {
+			return slices.Contains(names, p.Name)
+		})
+	})
+}
+
+// legacyRefusal is the error Delete returns when none of the resources a
+// cache file records exists in region of account and the cache file lacks
+// the region or the account the environment was created in. "<cache file>"
+// stands for the path of the cache file.
+func legacyRefusal(region, account string) string {
+	return "none of the resources the cache file records exist in region " + region + " of account " + account +
+		", and the cache file does not record the region and account the environment was created in: " +
+		"if it was created in another region or account, rerun with AWS_REGION set to its region and credentials of its account; " +
+		"if its resources were already deleted, remove the cache file <cache file>"
+}
+
 // TestDeleteActsOnlyInTheRecordedRegionAndAccount: Delete refuses, before
 // any request that changes a resource and without touching the cache file,
 // a provider that acts in another region than the cache file records or
-// whose credentials belong to another account. A cache file that records
-// neither, from an earlier holodeck, whose resources are all missing is
-// kept, with an error that names the region and account checked: they may
-// live in another region. Each environment is created in the fake for
-// us-west-2 and account testAccount; an empty fake stands for a region
-// where its resources do not exist.
+// whose credentials belong to another account, or whose account it cannot
+// learn. A cache file that lacks the region or the account, from an earlier
+// holodeck, whose resources are all missing is kept, with an error that
+// names the region and account checked: they may live in another region.
+// When Delete finds one of its resources, it records the region and account
+// first, so a retry still deletes there once all of them are gone. Each
+// environment is created in the fake for us-west-2 and account
+// testAccount; an empty fake stands for a region where its resources do not
+// exist.
 //
 // Mutations: drop the region check -> "AWS_REGION names another region"
 // RED; drop the account comparison -> "credentials of another account" and
-// "a retry after a refused delete" RED; report success for a cache file
-// without region and account whose resources are all missing -> its row
+// "a retry after a refused delete" RED; delete when the account lookup
+// fails -> "the account lookup fails" RED; report success for a cache file
+// that lacks the region or account and whose resources are all missing ->
+// the rows "every resource missing", "only the account", "only the region"
 // RED; apply that rule to every cache file -> "resources already deleted"
-// RED.
+// RED; leave instances or the load balancer out of what the cache file
+// records -> the "only an instance" or "only a load balancer" row RED;
+// skip the record of a found environment, or delete when it fails -> the
+// rows "resources found" and "a retry after a failed delete" RED.
 func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 	const name = "target-test"
+	dropTarget := func(t *testing.T, cacheFile string) { dropCacheProps(t, cacheFile, regionProp, accountProp) }
+	deleteFromCache := func(t *testing.T, f *awsfake.Fake, cacheFile string) error {
+		return newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile).Delete()
+	}
+	emptyFake := func(account string) *awsfake.Fake {
+		f := awsfake.New()
+		f.Store.SetAccount(account)
+		return f
+	}
+	const stsTimeout = "RequestError: send request failed: dial tcp: i/o timeout"
 	for _, tc := range []struct {
 		name string
-		// legacy removes the region and account from the cache file first.
-		legacy bool
+		// env returns the environment to create; nil means singleNodeEnv.
+		env func(name string) v1alpha1.Environment
+		// edit changes the cache file before the delete, as an earlier
+		// holodeck or a user left it.
+		edit func(t *testing.T, cacheFile string)
 		// run deletes the environment of cacheFile, created in f, and
 		// returns the fake the delete used and the error.
 		run func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error)
-		// wantErr is the error Delete must return; "" means nil.
+		// wantErr is the error Delete must return, with "<cache file>" for
+		// the path of the cache file; "" means nil.
 		wantErr string
 		// wantCalls, when not nil, lists every request the delete sends.
 		wantCalls []string
@@ -254,8 +393,7 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 			name: "AWS_REGION names another region",
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
 				t.Setenv("AWS_REGION", "eu-north-1")
-				other := awsfake.New()
-				other.Store.SetAccount(testAccount)
+				other := emptyFake(testAccount)
 				return other, newDeleteTestProvider(t, other, singleNodeEnv(name), cacheFile).Delete()
 			},
 			wantErr:   "error verifying the region and account of the cache file: the cache file records region us-west-2, this provider acts in region eu-north-1; no resources were deleted",
@@ -265,7 +403,7 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 			name: "AWS_REGION names another region, the provider built from the cache file",
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
 				t.Setenv("AWS_REGION", "eu-north-1")
-				return f, newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile).Delete()
+				return f, deleteFromCache(t, f, cacheFile)
 			},
 		},
 		{
@@ -278,6 +416,15 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 			wantCalls: []string{"GetCallerIdentity"},
 		},
 		{
+			name: "the account lookup fails",
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				f.Store.FailNext("GetCallerIdentity", errors.New(stsTimeout))
+				return f, newDeleteTestProvider(t, f, singleNodeEnv(name), cacheFile).Delete()
+			},
+			wantErr:   "error verifying the region and account of the cache file: get caller identity: " + stsTimeout,
+			wantCalls: []string{"GetCallerIdentity"},
+		},
+		{
 			name: "the recorded region and account",
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
 				return f, newDeleteTestProvider(t, f, singleNodeEnv(name), cacheFile).Delete()
@@ -286,27 +433,121 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 		{
 			name: "resources already deleted in the recorded region and account",
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
-				gone := awsfake.New()
-				gone.Store.SetAccount(testAccount)
+				gone := emptyFake(testAccount)
 				return gone, newDeleteTestProvider(t, gone, singleNodeEnv(name), cacheFile).Delete()
 			},
 		},
 		{
-			name:   "a cache file without region and account, every resource missing",
-			legacy: true,
+			name: "a cache file without region and account, every resource missing",
+			edit: dropTarget,
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
-				other := awsfake.New()
-				other.Store.SetAccount(otherAccount)
-				return other, newDeleteTestProvider(t, other, readCache(t, cacheFile), cacheFile).Delete()
+				other := emptyFake(otherAccount)
+				return other, deleteFromCache(t, other, cacheFile)
 			},
-			wantErr: "none of the resources the cache file records exist in region us-west-2 of account 444455556666, and the cache file records no region or account: rerun with AWS_REGION set to the region the environment was created in, and credentials of its account",
+			wantErr: legacyRefusal("us-west-2", otherAccount),
 		},
 		{
-			name:   "a cache file without region and account, resources found",
-			legacy: true,
+			name: "a cache file that records only the account, every resource missing",
+			edit: func(t *testing.T, cacheFile string) { dropCacheProps(t, cacheFile, regionProp) },
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
-				return f, newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile).Delete()
+				t.Setenv("AWS_REGION", "eu-north-1")
+				other := emptyFake(testAccount)
+				return other, deleteFromCache(t, other, cacheFile)
 			},
+			wantErr: legacyRefusal("eu-north-1", testAccount),
+		},
+		{
+			name: "a cache file that records only the region, every resource missing",
+			edit: func(t *testing.T, cacheFile string) { dropCacheProps(t, cacheFile, accountProp) },
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				other := emptyFake(otherAccount)
+				return other, deleteFromCache(t, other, cacheFile)
+			},
+			wantErr: legacyRefusal("us-west-2", otherAccount),
+		},
+		{
+			name: "a cache file that records only an instance, which is missing",
+			edit: func(t *testing.T, cacheFile string) {
+				editCache(t, cacheFile, func(env *v1alpha1.Environment) {
+					env.Status.Properties = slices.DeleteFunc(env.Status.Properties, func(p v1alpha1.Properties) bool {
+						return p.Name != InstanceID
+					})
+				})
+			},
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				other := emptyFake(otherAccount)
+				return other, deleteFromCache(t, other, cacheFile)
+			},
+			wantErr: legacyRefusal("us-west-2", otherAccount),
+		},
+		{
+			name: "a cache file that records only a load balancer, which is missing",
+			env:  haClusterEnv,
+			edit: func(t *testing.T, cacheFile string) {
+				editCache(t, cacheFile, func(env *v1alpha1.Environment) {
+					env.Status.Properties = nil
+					env.Status.Cluster.Nodes = nil
+				})
+			},
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				other := emptyFake(otherAccount)
+				return other, deleteFromCache(t, other, cacheFile)
+			},
+			wantErr: legacyRefusal("us-west-2", otherAccount),
+		},
+		{
+			name: "a cache file without region and account, resources found",
+			edit: dropTarget,
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				return f, deleteFromCache(t, f, cacheFile)
+			},
+		},
+		{
+			name: "a cache file without region and account, a retry after a failed delete",
+			edit: dropTarget,
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				vpc := cacheProps(t, cacheFile)[VpcID]
+				for range maxRetries {
+					f.Store.FailNext("DeleteVpc", errors.New("DependencyViolation: the vpc has dependencies and cannot be deleted"))
+				}
+				if err := deleteFromCache(t, f, cacheFile); err == nil {
+					t.Fatalf("first delete: error = nil, want the DeleteVpc failure")
+				}
+				// The VPC goes out of band: the retry finds none of the
+				// resources the cache file records.
+				if _, err := f.EC2.DeleteVpc(context.Background(), &ec2.DeleteVpcInput{VpcId: &vpc}); err != nil {
+					t.Fatalf("delete VPC %s out of band: %v", vpc, err)
+				}
+				return f, deleteFromCache(t, f, cacheFile)
+			},
+		},
+		{
+			name: "a cache file without region and account, resources found, the account lookup fails",
+			edit: dropTarget,
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				f.Store.FailNext("GetCallerIdentity", errors.New(stsTimeout))
+				return f, deleteFromCache(t, f, cacheFile)
+			},
+			wantErr: "error recording the region and account of the resources found: get caller identity: " + stsTimeout + "; no resources were deleted",
+		},
+		{
+			name: "a cache file without region and account, resources found, the cache file cannot be written",
+			edit: func(t *testing.T, cacheFile string) {
+				if os.Geteuid() == 0 {
+					t.Skip("root writes to a read-only directory")
+				}
+				dropTarget(t, cacheFile)
+				dir := filepath.Dir(cacheFile)
+				if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // G302: a test dir that takes no new file
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restores a test dir for t.TempDir removal
+			},
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				return f, deleteFromCache(t, f, cacheFile)
+			},
+			wantErr: "error recording the region and account of the resources found: record region us-west-2 and account " + testAccount +
+				" in the cache file: write env cache <cache file>: create temp file: permission denied; no resources were deleted",
 		},
 		{
 			name: "a retry after a refused delete",
@@ -322,11 +563,14 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AWS_REGION", "")
-			f := awsfake.New()
-			f.Store.SetAccount(testAccount)
-			cacheFile := createEnv(t, f, singleNodeEnv(name))
-			if tc.legacy {
-				dropCacheProps(t, cacheFile, regionProp, accountProp)
+			f := emptyFake(testAccount)
+			env := singleNodeEnv(name)
+			if tc.env != nil {
+				env = tc.env(name)
+			}
+			cacheFile := createEnv(t, f, env)
+			if tc.edit != nil {
+				tc.edit(t, cacheFile)
 			}
 			live := liveResources(f)
 			before, err := os.ReadFile(cacheFile) //nolint:gosec // a file in t.TempDir
@@ -345,10 +589,14 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 				if !hasTerminatedCondition(readCache(t, cacheFile)) {
 					t.Errorf("the cache file does not record the environment as terminated")
 				}
+				if props := cacheProps(t, cacheFile); props[regionProp] != "us-west-2" || props[accountProp] != testAccount {
+					t.Errorf("after the delete the cache file records region %q, account %q; want us-west-2, %s",
+						props[regionProp], props[accountProp], testAccount)
+				}
 				return
 			}
-			if err == nil || err.Error() != tc.wantErr {
-				t.Errorf("Delete error = %v\nwant %q", err, tc.wantErr)
+			if want := strings.ReplaceAll(tc.wantErr, "<cache file>", cacheFile); err == nil || err.Error() != want {
+				t.Errorf("Delete error = %v\nwant %q", err, want)
 			}
 			usedMark := 0
 			if used == f {
