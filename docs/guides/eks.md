@@ -345,9 +345,10 @@ name:
    workload's `type: LoadBalancer` Services created, with their target groups
    and listeners. An ELBv2 target group goes after its load balancer, and
    while AWS reports it in use its delete is retried every 10 seconds, 12
-   attempts in all. A target group that still cannot be deleted fails the
-   teardown with `delete target group <arn>: <cause>`; once its load balancer
-   is gone no later run finds it, so delete it by hand;
+   attempts in all. A failure on one load balancer or target group does not
+   stop the others: the teardown tries them all, then fails with the target
+   group errors listed after these steps. A request AWS denies ends the step
+   at the load balancer it was for;
 1. the node groups, then the cluster, each with a wait of up to 30 minutes;
 1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
    `available`, which PersistentVolumeClaims leave behind when you installed
@@ -399,6 +400,23 @@ resource that is still there after the teardown fails the leak check with
 `leak check failed: <kind> <id> still exists`. When `delete` fails, the cache
 file stays, so `list` still shows the environment and the next `delete` finds
 it.
+
+The load balancer step fails with one of these errors for each load balancer
+whose target groups it could not list and each target group it could not
+delete:
+
+- `describe target groups of load balancer <arn>: <cause>`: the target group
+  list failed, so the load balancer and its listeners stay, and the next
+  `delete` finds its target groups through them.
+- `delete target group <arn> after 12 attempts: <cause>`: still in use after
+  the last attempt.
+- `delete target group <arn>: wait to retry: <cause>`: the teardown was
+  cancelled during the wait before the next attempt.
+- `delete target group <arn>: <cause>`: any other error, such as
+  AccessDenied, which is not retried.
+
+Once its load balancer is gone, no later run finds a target group named in the
+last three, so delete it by hand.
 
 `holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears that
 cluster down with the same steps; see
