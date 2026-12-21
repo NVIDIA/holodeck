@@ -218,11 +218,12 @@ holodeck_log "INFO" "$COMPONENT" "Successfully installed containerd ${FINAL_VERS
 const containerdSourceRuntimeFuncs = `
 # holodeck_install_runc URL SHA256 PREVIOUS_SHA256 DEST WORK_DIR
 # Installs the runc binary at URL to DEST once its SHA-256 matches SHA256.
-# An existing DEST is kept when it matches SHA256 with root ownership and
-# mode 0755. It is replaced only when it matches SHA256 or one of the
-# space-separated PREVIOUS_SHA256 digests, the releases earlier holodeck
-# versions installed. Any other file stops the install, so a runtime holodeck
-# did not install is never overwritten.
+# An existing DEST is hashed as root. It is kept when it matches SHA256 with
+# root ownership and mode 0755. It is replaced only when it matches SHA256 or
+# one of the space-separated PREVIOUS_SHA256 digests, the releases earlier
+# holodeck versions installed. Any other file, or one whose digest cannot be
+# computed, stops the install, so a runtime holodeck did not install is never
+# overwritten.
 holodeck_install_runc() {
     local url="$1" want="$2" prev="$3" dest="$4" work="$5"
     local have staged
@@ -231,7 +232,11 @@ holodeck_install_runc() {
             "Remove ${dest}, then rerun the installer"
     fi
     if [[ -f "$dest" ]]; then
-        have=$(sha256sum "$dest" | awk '{print $1}')
+        if ! have=$(sudo sha256sum "$dest") || [[ ! "${have%% *}" =~ ^[0-9a-f]{64}$ ]]; then
+            holodeck_error 5 "$COMPONENT" "Cannot compute the sha256 of ${dest}" \
+                "Check that root can read ${dest}, or move it aside, then rerun"
+        fi
+        have="${have%% *}"
         if [[ "$have" == "$want" ]] && \
            [[ "$(stat -c '%u:%g:%a' "$dest")" == "$(sudo id -u):$(sudo id -g):755" ]]; then
             holodeck_log "INFO" "$COMPONENT" "runc at ${dest} matches sha256 ${want}"
@@ -283,7 +288,7 @@ holodeck_install_pinned_runc() {
     esac
     # Each stable runc release from 1.2.3 before 1.6.1: version, amd64
     # sha256, arm64 sha256.
-    previous=$(awk -v column="$column" '{ printf "%s ", $column }' <<'RUNC_RELEASES'
+    previous=$(awk -v column="$column" '{ printf "%s%s", sep, $column; sep = " " }' <<'RUNC_RELEASES'
 1.2.3 e6e8c8049b1910fce58fa68c057aaa5f42cee2a73834df5e59e5da7612d2739d 4ef19ab21ce1ae5a01e1d3fa5b005e45cdf59f5d3ab32541c9e262cb2b2d3451
 1.2.4 e83565aa78ec8f52a4d2b4eb6c4ca262b74c5f6770c1f43670c3029c20175502 285f6c4c3de1d78d9f536a0299ae931219527b2ebd9ad89df5a1072896b7e82a
 1.2.5 fbd851fce6a8e0d67a9d184ea544c2abf67c9fd29b80fcc1adf67dfe9eb036a1 bfc6575f4c601740539553b639ad6f635c23f76695ed484171bd864df6a23f76
