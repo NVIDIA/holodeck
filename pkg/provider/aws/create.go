@@ -166,16 +166,13 @@ func (p *Provider) Create() error {
 		return fmt.Errorf("error creating security group: %w", err)
 	}
 	cleanupStack = append(cleanupStack, func() error {
-		// deleteSecurityGroups writes the cache file from cleanupCache, so
-		// it carries the region and account recordTarget recorded: without
-		// them Delete takes the cache file for one an earlier holodeck
-		// wrote.
-		cleanupCache := &AWS{
-			SecurityGroupid: cache.SecurityGroupid,
-			Region:          cache.Region,
-			AccountID:       cache.AccountID,
-		}
-		return p.deleteSecurityGroups(cleanupCache)
+		// deleteSecurityGroups writes the cache file from the cache it is
+		// given, and the later rollback steps do not write it, so it gets
+		// every ID and the region and account recordTarget recorded: Delete
+		// then removes what the rollback leaves, such as a route table AWS
+		// refuses to delete before its subnet, or an instance.
+		cleanupCache := *cache
+		return p.deleteSecurityGroups(&cleanupCache)
 	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Security Group created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
