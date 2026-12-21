@@ -25,7 +25,6 @@ import (
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
-	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -223,7 +222,7 @@ func (p *Provider) isHAEnabled() bool {
 
 // getCallerIPRanges returns IP ranges for the caller's public IP (for SSH/API access)
 func (p *Provider) getCallerIPRanges() ([]types.IpRange, error) {
-	ip, err := utils.GetIPAddress()
+	ip, err := p.callerIP()
 	if err != nil {
 		return nil, fmt.Errorf("error getting IP address: %w", err)
 	}

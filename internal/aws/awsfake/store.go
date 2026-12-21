@@ -15,9 +15,9 @@
  */
 
 // Package awsfake provides a stateful, in-memory fake of the AWS EC2, ELBv2,
-// SSM, EKS, IAM, Service Quotas and Classic ELB clients used by the holodeck
+// SSM, EKS, IAM, Service Quotas, Classic ELB and STS clients used by the holodeck
 // aws and eks providers and the cleaner. It implements the
-// internal/aws.{EC2Client,ELBv2Client,SSMClient,EKSClient,IAMClient,
+// internal/aws.{EC2Client,ELBv2Client,SSMClient,EKSClient,IAMClient,STSClient,
 // ServiceQuotasClient,ELBClient} interfaces so it can be injected through the
 // callers' client options, letting the real provisioning/teardown code run
 // credential-free against an observable resource store.
@@ -52,6 +52,7 @@ type Fake struct {
 	IAM           *FakeIAM
 	ServiceQuotas *FakeServiceQuotas
 	ELB           *FakeELB
+	STS           *FakeSTS
 }
 
 // New returns a Fake with permissive, seeded defaults: a small image catalog
@@ -68,6 +69,7 @@ func New() *Fake {
 		IAM:           &FakeIAM{store: s},
 		ServiceQuotas: &FakeServiceQuotas{store: s},
 		ELB:           &FakeELB{store: s},
+		STS:           &FakeSTS{store: s},
 	}
 }
 
@@ -144,6 +146,9 @@ type Store struct {
 
 	// now stamps Cluster.CreatedAt, Nodegroup.CreatedAt and Role.CreateDate.
 	now func() time.Time
+
+	// account is the account ID STS GetCallerIdentity reports (SetAccount).
+	account string
 
 	// Scripted EKS transitions. eksCreatePolls and eksDeletePolls apply to
 	// every later create and delete; clusterPolls and nodegroupPolls hold, per
@@ -222,6 +227,7 @@ func newStore() *Store {
 		instanceTypeGPUs:     map[string]gpuSeed{},
 		serviceQuotas:        map[string]float64{},
 		now:                  time.Now,
+		account:              fakeAccount,
 		eksCreatePolls:       1,
 		eksDeletePolls:       1,
 		clusterPolls:         map[string]int{},

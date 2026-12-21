@@ -19,7 +19,9 @@ runs:
   using: docker
   image: Dockerfile
   entrypoint: 'holodeck'
-  post-entrypoint: 'holodeck'
+  # The program name selects the phase: the post phase deletes only what
+  # the main phase of this job recorded.
+  post-entrypoint: 'holodeck-post'
 
 inputs:
   action:
