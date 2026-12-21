@@ -394,7 +394,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			cfg:  &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
 			want: "yes",
 			proxy: func(kh string) string {
-				return "ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + kh +
+				return "ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + kh +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
 			},
 		},
@@ -405,7 +405,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: "accept-new",
 			proxy: func(kh string) string {
-				return "ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+				return "ssh -o IdentityFile=/keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
 			},
 		},
@@ -415,7 +415,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			want:    "no",
 			devNull: true,
 			proxy: func(string) string {
-				return "ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" +
+				return "ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
 			},
 		},
@@ -426,7 +426,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: "accept-new",
 			proxy: func(kh string) string {
-				return `ssh -i '/keys/jump key;touch pwned' -p 2200 -l 'o'\''brien' -o StrictHostKeyChecking=accept-new` +
+				return `ssh -o 'IdentityFile="/keys/jump key;touch pwned"' -p 2200 -l 'o'\''brien' -o StrictHostKeyChecking=accept-new` +
 					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 2001:db8::9"
 			},
 		},
@@ -448,7 +448,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			want:       "yes",
 			knownHosts: `"/home/tester/My 50%% Cache/holodeck/known_hosts"`,
 			proxy: func(string) string {
-				return `ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
+				return `ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
 					` -o 'UserKnownHostsFile="/home/tester/My 50%%%% Cache/holodeck/known_hosts"'` +
 					` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`
 			},
@@ -460,8 +460,58 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: "accept-new",
 			proxy: func(kh string) string {
-				return "ssh -i /keys/id_test -p 2200 -l 'ops%%1' -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+				return "ssh -o IdentityFile=/keys/id_test -p 2200 -l 'ops%%1' -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 'fe80::1%%eth0'"
+			},
+		},
+		{
+			// The bastion hop expands %-tokens in an identity file, and -i
+			// would drop a path with doubled percent signs.
+			name: "a percent sign in the bastion key survives both expansions",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: "/keys/My 50% Key",
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -o 'IdentityFile="/keys/My 50%%%% Key"' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "a bastion key ssh cannot read back is refused",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: `/keys/a"b`,
+			}},
+			wantErr: `cannot pass the bastion key path "/keys/a\"b" to ssh: it contains "\""`,
+		},
+		{
+			// Inside double quotes a final backslash would escape the
+			// closing quote.
+			name: "a bastion key ending in a backslash is refused",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: `/keys/my key\`,
+			}},
+			wantErr: `cannot pass the bastion key path "/keys/my key\\" to ssh: it ends in "\\"`,
+		},
+		{
+			// OpenSSH keeps a backslash that does not start one of its
+			// escapes, quoted or not, so the path goes unchanged.
+			name:       "a backslash ssh keeps reaches ssh unchanged",
+			cacheHome:  `/home/tester/a\b`,
+			cfg:        &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"},
+			want:       "yes",
+			knownHosts: `/home/tester/a\b/holodeck/known_hosts`,
+		},
+		{
+			name:       "the bastion hop gets a backslash path unchanged",
+			cacheHome:  `/home/tester/a\b`,
+			cfg:        &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:       "yes",
+			knownHosts: `/home/tester/a\b/holodeck/known_hosts`,
+			proxy: func(string) string {
+				return `ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
+					` -o 'UserKnownHostsFile=/home/tester/a\b/holodeck/known_hosts'` +
+					` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`
 			},
 		},
 		{
@@ -477,9 +527,27 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\"b/holodeck/known_hosts" to ssh: it contains "\""`,
 		},
 		{
-			name:      "a backslash in the cache path is refused",
-			cacheHome: `/home/tester/a\b`,
-			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\b/holodeck/known_hosts" to ssh: it contains "\\"`,
+			// OpenSSH 8.7 and later read \\, \', \" and "\ " as escapes; older
+			// releases read them literally, so no escaping is read the same
+			// by both.
+			name:      "an escaped backslash in the cache path is refused",
+			cacheHome: `/home/tester/a\\b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\\\b/holodeck/known_hosts" to ssh: it contains "\\\\"`,
+		},
+		{
+			name:      "an escaped double quote in the cache path is refused",
+			cacheHome: `/home/tester/a\"b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\\"b/holodeck/known_hosts" to ssh: it contains "\""`,
+		},
+		{
+			name:      "an escaped single quote in the cache path is refused",
+			cacheHome: `/home/tester/a\'b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\'b/holodeck/known_hosts" to ssh: it contains "\\'"`,
+		},
+		{
+			name:      "an escaped space in the cache path is refused",
+			cacheHome: `/home/tester/a\ b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\ b/holodeck/known_hosts" to ssh: it contains "\\ "`,
 		},
 		{
 			// OpenSSH expands ${NAME} from the environment and has no escape

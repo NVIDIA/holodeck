@@ -100,7 +100,7 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: "/keys/id_jump",
 			}},
 			want: func(kh string) string {
-				return single(kh, "yes", "ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes"+
+				return single(kh, "yes", "ssh -o IdentityFile=/keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes"+
 					" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
 			},
 		},
@@ -145,10 +145,36 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: func(string) string {
 				return single(`"/home/tester/My 50%% Cache/holodeck/known_hosts"`, "yes",
-					`ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes`+
+					`ssh -o IdentityFile=/keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes`+
 						` -o 'UserKnownHostsFile="/home/tester/My 50%%%% Cache/holodeck/known_hosts"'`+
 						` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`)
 			},
+		},
+		{
+			// The bastion hop expands %-tokens in an identity file too.
+			name: "a percent sign in the bastion key survives both expansions",
+			cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: "/keys/My 50% Key",
+			}},
+			want: func(kh string) string {
+				return single(kh, "yes", `ssh -o 'IdentityFile="/keys/My 50%%%% Key"' -p 2222 -l jump -o StrictHostKeyChecking=yes`+
+					" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
+			},
+		},
+		{
+			// ssh_config keeps a backslash that does not start one of its
+			// escapes.
+			name:      "a backslash ssh keeps is printed unchanged",
+			cacheHome: `/home/tester/a\b`,
+			cfg:       &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"},
+			want: func(string) string {
+				return single(`/home/tester/a\b/holodeck/known_hosts`, "yes", "")
+			},
+		},
+		{
+			name:      "a backslash escape in the cache path is refused",
+			cacheHome: `/home/tester/a\\b`,
+			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\\\\b/holodeck/known_hosts" to ssh: it contains "\\\\"`,
 		},
 		{
 			name:      "a cache path ssh cannot read back is refused",
