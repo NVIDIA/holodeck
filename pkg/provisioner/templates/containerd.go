@@ -218,27 +218,29 @@ holodeck_log "INFO" "$COMPONENT" "Successfully installed containerd ${FINAL_VERS
 const containerdSourceRuntimeFuncs = `
 # holodeck_install_runc URL SHA256 PREVIOUS_SHA256 DEST WORK_DIR
 # Installs the runc binary at URL to DEST once its SHA-256 matches SHA256.
-# An existing DEST is hashed as root. It is kept when it matches SHA256 with
-# root ownership and mode 0755. It is replaced only when it matches SHA256 or
-# one of the space-separated PREVIOUS_SHA256 digests, the releases earlier
+# DEST is examined as root, since the calling user may not be able to search
+# its directory. An existing DEST is kept when it matches SHA256 with root
+# ownership and mode 0755. It is replaced only when it matches SHA256 or one
+# of the space-separated PREVIOUS_SHA256 digests, the releases earlier
 # holodeck versions installed. Any other file, or one whose digest cannot be
 # computed, stops the install, so a runtime holodeck did not install is never
-# overwritten.
+# overwritten. A missing directory for DEST is created with mode 0755; an
+# existing one keeps its mode.
 holodeck_install_runc() {
     local url="$1" want="$2" prev="$3" dest="$4" work="$5"
-    local have staged
-    if [[ -L "$dest" ]] || { [[ -e "$dest" ]] && [[ ! -f "$dest" ]]; }; then
+    local have staged dir
+    if sudo test -L "$dest" || { sudo test -e "$dest" && ! sudo test -f "$dest"; }; then
         holodeck_error 5 "$COMPONENT" "${dest} exists and is not a regular file" \
             "Remove ${dest}, then rerun the installer"
     fi
-    if [[ -f "$dest" ]]; then
+    if sudo test -f "$dest"; then
         if ! have=$(sudo sha256sum "$dest") || [[ ! "${have%% *}" =~ ^[0-9a-f]{64}$ ]]; then
             holodeck_error 5 "$COMPONENT" "Cannot compute the sha256 of ${dest}" \
                 "Check that root can read ${dest}, or move it aside, then rerun"
         fi
         have="${have%% *}"
         if [[ "$have" == "$want" ]] && \
-           [[ "$(stat -c '%u:%g:%a' "$dest")" == "$(sudo id -u):$(sudo id -g):755" ]]; then
+           [[ "$(sudo stat -c '%u:%g:%a' "$dest")" == "$(sudo id -u):$(sudo id -g):755" ]]; then
             holodeck_log "INFO" "$COMPONENT" "runc at ${dest} matches sha256 ${want}"
             return 0
         fi
@@ -257,7 +259,10 @@ holodeck_install_runc() {
     if [[ "$have" != "$want" ]]; then
         holodeck_error 5 "$COMPONENT" "runc download ${url} has sha256 ${have}, expected ${want}"
     fi
-    sudo install -d -m 0755 "$(dirname "$dest")"
+    dir=$(dirname "$dest")
+    if ! sudo test -d "$dir"; then
+        sudo install -d -m 0755 "$dir"
+    fi
     sudo install -m 0755 "$staged" "${dest}.holodeck-new"
     sudo mv -f "${dest}.holodeck-new" "$dest"
     holodeck_log "INFO" "$COMPONENT" "Installed runc at ${dest} (sha256 ${want})"
