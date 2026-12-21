@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -166,6 +167,9 @@ holodeck_install_pinned_runc
 				assert.Equal(t, a.wantURL, call[0])
 				assert.Equal(t, a.wantSHA256, call[1])
 				assert.ElementsMatch(t, a.wantPrevious, strings.Fields(call[2]), "earlier release digests")
+				// An extra space would let an empty digest match the list.
+				assert.Equal(t, strings.Join(strings.Fields(call[2]), " "), call[2],
+					"digests separated by single spaces, with none leading or trailing")
 				assert.Equal(t, "/usr/local/sbin/runc", call[3])
 				assert.True(t, strings.HasPrefix(lines[1], dir+"/"), "work directory %s is under TMPDIR", lines[1])
 				_, err = os.Stat(lines[1]) //nolint:gosec // G703: the path is checked to be under t.TempDir above
@@ -340,6 +344,146 @@ SHORT_COMMIT=1c4457e0
 	}
 }
 
+// The git and latest templates remove their clone and build tree with an
+// EXIT trap set before the runc step. The step must leave that trap in place,
+// whether it succeeds or fails.
+func TestContainerdSourceTemplates_PinnedRuncKeepsBuildDirTrap(t *testing.T) {
+	const trap = "trap 'rm -rf \"$WORK_DIR\"' EXIT\n"
+	installs := []struct {
+		name     string
+		install  string
+		wantCode int
+	}{
+		{name: "installed", install: `[[ -d "$5" ]]`},
+		{name: "failed", install: `holodeck_error 5 "$COMPONENT" "runc download has the wrong sha256"`, wantCode: 5},
+	}
+	for _, source := range []v1alpha1.RuntimeSource{v1alpha1.RuntimeSourceGit, v1alpha1.RuntimeSourceLatest} {
+		out := renderContainerdSource(t, source)
+		require.Contains(t, out, trap, source)
+		require.Less(t, strings.Index(out, trap), strings.Index(out, "\nholodeck_install_pinned_runc\n"),
+			"%s sets the trap before the runc step", source)
+		fn := extractShellFunc(t, out, "holodeck_install_pinned_runc")
+
+		for _, in := range installs {
+			t.Run(string(source)+"/"+in.name, func(t *testing.T) {
+				dir := t.TempDir()
+				tmp := filepath.Join(dir, "tmp")
+				require.NoError(t, os.Mkdir(tmp, 0o750))
+				work := filepath.Join(dir, "work")
+				require.NoError(t, os.MkdirAll(filepath.Join(work, "src"), 0o750))
+
+				res := runShell(t, dir, []string{"TMPDIR=" + tmp, "BUILD_DIR=" + work}, fn+`
+uname() { [[ "$1" == -m ]] && echo x86_64; }
+holodeck_install_runc() { `+in.install+`; }
+COMPONENT=containerd
+WORK_DIR="$BUILD_DIR"
+`+trap+`holodeck_install_pinned_runc
+`)
+				assert.Equal(t, in.wantCode, res.Code, res.Output)
+				_, err := os.Stat(work)
+				assert.True(t, os.IsNotExist(err), "the build directory must be removed at exit: %v", err)
+				left, err := os.ReadDir(tmp)
+				require.NoError(t, err)
+				assert.Empty(t, left, "the runc work directory must be removed")
+			})
+		}
+	}
+}
+
+// rootReadsDest stands in for sudo on a host where only root can read DEST:
+// sha256sum run through it reads DEST, while the test user cannot.
+const rootReadsDest = `sudo() {
+    if [[ "$1" == sha256sum ]]; then
+        local rc=0
+        chmod u+r "$DEST"
+        "$@" || rc=$?
+        chmod u-r "$DEST"
+        return "$rc"
+    fi
+    "$@"
+}
+`
+
+// sudoMisreportsHash stands in for sudo on a host where sha256sum succeeds
+// but prints something other than a SHA-256 digest.
+const sudoMisreportsHash = `sudo() {
+    if [[ "$1" == sha256sum ]]; then
+        printf 'e6e8c804  %s\n' "$DEST"
+        return 0
+    fi
+    "$@"
+}
+`
+
+// An existing runc whose digest the provisioning user cannot compute must
+// stop the pinned install unchanged. The test runs the template's own
+// release list and install function, with the URL, digest and destination
+// moved to fixtures.
+func TestContainerdSourceTemplates_PinnedRuncKeepsUnreadableRunc(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	const releaseURL = "https://github.com/opencontainers/runc/releases/download/v${version}"
+	release := []byte("#!/bin/sh\necho runc 1.6.1 fixture\n")
+	foreign := []byte("#!/bin/sh\necho operator runc\n")
+	cases := []struct {
+		name     string
+		sudo     string
+		wantLine string
+	}{
+		{
+			name:     "only root can read it",
+			sudo:     rootReadsDest,
+			wantLine: "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes",
+		},
+		{
+			name:     "nobody can read it",
+			wantLine: "[ERROR] [containerd] Cannot compute the sha256 of DEST",
+		},
+	}
+	for _, source := range []v1alpha1.RuntimeSource{v1alpha1.RuntimeSourceGit, v1alpha1.RuntimeSourceLatest} {
+		out := renderContainerdSource(t, source)
+		pinned := extractShellFunc(t, out, "holodeck_install_pinned_runc")
+		install := extractShellFunc(t, out, "holodeck_install_runc")
+		for _, s := range []string{releaseURL, runc161AMD64SHA256, "/usr/local/sbin/runc"} {
+			require.Contains(t, pinned, s, "%s: the fixture replaces it", source)
+		}
+
+		for _, tc := range cases {
+			t.Run(string(source)+"/"+tc.name, func(t *testing.T) {
+				fx := newRuncFixture(t, release)
+				dir := t.TempDir()
+				tmp := filepath.Join(dir, "tmp")
+				require.NoError(t, os.Mkdir(tmp, 0o750))
+				dest := filepath.Join(dir, "runc")
+				require.NoError(t, os.WriteFile(dest, foreign, 0o311)) //nolint:gosec // G306: an executable fixture its owner cannot read
+				require.NoError(t, os.Chmod(dest, 0o311))              //nolint:gosec // G302: an executable fixture its owner cannot read
+
+				fn := strings.ReplaceAll(pinned, releaseURL, strings.TrimSuffix(fx.url, "/runc.amd64"))
+				fn = strings.ReplaceAll(fn, runc161AMD64SHA256, fixtureSHA256(release))
+				fn = strings.ReplaceAll(fn, "/usr/local/sbin/runc", dest)
+				res := runShell(t, dir, []string{fx.caEnv, "TMPDIR=" + tmp, "DEST=" + dest}, install+fn+tc.sudo+`
+uname() { [[ "$1" == -m ]] && echo x86_64; }
+COMPONENT=containerd
+holodeck_install_pinned_runc
+`)
+				assert.Equal(t, 5, res.Code, res.Output)
+				assert.Regexp(t, "(?m)^"+regexp.QuoteMeta(strings.ReplaceAll(tc.wantLine, "DEST", dest))+"$", res.Output)
+				assert.NotContains(t, res.Output, "Replacing runc")
+				assert.Zero(t, fx.requests.Load(), "requests to the fixture server")
+
+				info, err := os.Lstat(dest)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o311), info.Mode().Perm(), "dest mode")
+				require.NoError(t, os.Chmod(dest, 0o600))
+				got, err := os.ReadFile(dest) //nolint:gosec // G304: dest is in t.TempDir
+				require.NoError(t, err)
+				assert.Equal(t, foreign, got, "dest must not be replaced")
+			})
+		}
+	}
+}
+
 func TestContainerdSourceTemplates_PinServicePathAndRuncHandler(t *testing.T) {
 	for _, source := range []v1alpha1.RuntimeSource{v1alpha1.RuntimeSourceGit, v1alpha1.RuntimeSourceLatest} {
 		t.Run(string(source), func(t *testing.T) {
@@ -414,6 +558,8 @@ func TestHolodeckInstallRunc(t *testing.T) {
 		served       []byte
 		path         string
 		existing     setup
+		sudo         string // replaces the sudo stub
+		unreadable   bool   // the test user cannot read dest
 		wantCode     int
 		wantOutput   string
 		wantDest     []byte // nil: dest must not exist
@@ -494,6 +640,53 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			wantRequests: 0,
 		},
 		{
+			name:       "binary nobody can read stops the install unchanged",
+			served:     release,
+			existing:   writeDest(foreign, 0o311),
+			unreadable: true,
+			wantCode:   5,
+			wantOutput: "[ERROR] [containerd] Cannot compute the sha256 of DEST\n" +
+				"[HINT] [containerd] Check that root can read DEST, or move it aside, then rerun\n",
+			wantDest:     foreign,
+			wantMode:     0o311,
+			wantRequests: 0,
+		},
+		{
+			name:       "unknown binary only root can read stops the install unchanged",
+			served:     release,
+			existing:   writeDest(foreign, 0o311),
+			sudo:       rootReadsDest,
+			unreadable: true,
+			wantCode:   5,
+			wantOutput: "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes\n" +
+				"[HINT] [containerd] Holodeck replaces only the runc release binaries that earlier holodeck versions installed; move DEST aside, then rerun\n",
+			wantDest:     foreign,
+			wantMode:     0o311,
+			wantRequests: 0,
+		},
+		{
+			name:     "hash output that is not a sha256 digest stops the install unchanged",
+			served:   release,
+			existing: writeDest(previous, 0o755),
+			sudo:     sudoMisreportsHash,
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] Cannot compute the sha256 of DEST\n" +
+				"[HINT] [containerd] Check that root can read DEST, or move it aside, then rerun\n",
+			wantDest:     previous,
+			wantMode:     0o755,
+			wantRequests: 0,
+		},
+		{
+			name:         "earlier release only root can read is replaced",
+			served:       release,
+			existing:     writeDest(previous, 0o311),
+			sudo:         rootReadsDest,
+			unreadable:   true,
+			wantDest:     release,
+			wantMode:     0o755,
+			wantRequests: 1,
+		},
+		{
 			name:   "symbolic link at dest stops the install",
 			served: release,
 			existing: func(t *testing.T, dest string) {
@@ -509,6 +702,9 @@ func TestHolodeckInstallRunc(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.unreadable && os.Geteuid() == 0 {
+				t.Skip("root reads any file")
+			}
 			fx := newRuncFixture(t, tc.served)
 			url := fx.url
 			if tc.path != "" {
@@ -522,7 +718,7 @@ func TestHolodeckInstallRunc(t *testing.T) {
 			}
 
 			// holodeck_error prints its remediation as a HINT line here.
-			res := runShell(t, work, []string{fx.caEnv}, fn+
+			res := runShell(t, work, []string{fx.caEnv, "DEST=" + dest}, fn+tc.sudo+
 				`holodeck_error() { holodeck_log "ERROR" "$2" "$3"; if [[ -n "${4:-}" ]]; then holodeck_log "HINT" "$2" "$4"; fi; exit "$1"; }`+"\n"+
 				"COMPONENT=containerd\n"+
 				"holodeck_install_runc '"+url+"' '"+want+"' '"+prev+"' '"+dest+"' '"+work+"'\n")
@@ -540,12 +736,13 @@ func TestHolodeckInstallRunc(t *testing.T) {
 					assert.True(t, os.IsNotExist(err), "dest must not exist: %v", err)
 				}
 			} else {
-				got, err := os.ReadFile(dest) //nolint:gosec // G304: dest is in t.TempDir
-				require.NoError(t, err)
-				assert.Equal(t, tc.wantDest, got)
 				info, err := os.Lstat(dest)
 				require.NoError(t, err)
 				assert.Equal(t, tc.wantMode, info.Mode().Perm())
+				require.NoError(t, os.Chmod(dest, info.Mode().Perm()|0o400))
+				got, err := os.ReadFile(dest) //nolint:gosec // G304: dest is in t.TempDir
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantDest, got)
 			}
 			entries, err := os.ReadDir(binDir)
 			require.NoError(t, err)
