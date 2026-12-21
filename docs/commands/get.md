@@ -91,7 +91,9 @@ The host-key options make OpenSSH check host keys as holodeck does under
 
 holodeck's known_hosts is `holodeck/known_hosts` in the user cache directory
 (`~/.cache` on Linux, `~/Library/Caches` on macOS), the file that holodeck's
-own connections read and record. `ProxyCommand` appears only when
+own connections read and record. A path with a space or another special
+character is printed in double quotes, and each `%` doubled, so that ssh reads
+it back as one file. `ProxyCommand` appears only when
 `sshConfig.bastion` is set: it reaches the host through the bastion with the
 bastion's user, key and port, and checks the bastion's host key with the same
 options.
@@ -120,6 +122,10 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
 - `invalid sshConfig: ...`: `get ssh-config` refuses an invalid
     `sshConfig`, such as an unknown `knownHostsPolicy`, before it prints
     anything.
+- `cannot pass holodeck's known_hosts path "..." to ssh: it contains ...`:
+    the user cache directory holds `"`, `\`, `${` or a control character,
+    which ssh would not read back as the same path. An interactive
+    `holodeck ssh` fails the same way.
 
 ## Related Commands
 

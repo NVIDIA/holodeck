@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
@@ -36,6 +38,7 @@ type SystemSSHOptions struct {
 	StrictHostKeyChecking string
 	// UserKnownHostsFile is holodeck's known_hosts file, or /dev/null under
 	// off, so that the system client neither reads nor records keys there.
+	// It is written as one OpenSSH option argument (see sshConfigArg).
 	UserKnownHostsFile string
 	// ProxyCommand reaches the target through the bastion the sshConfig
 	// names, checking the bastion's host key with the same options. It is
@@ -60,7 +63,12 @@ func NewSystemSSHOptions(keyPath, userName string, cfg *v1alpha1.SSHConfig) (Sys
 		if err != nil {
 			return SystemSSHOptions{}, fmt.Errorf("cannot locate holodeck's known_hosts: %w", err)
 		}
-		opts.UserKnownHostsFile = filepath.Join(cacheDir, "holodeck", "known_hosts")
+		path := filepath.Join(cacheDir, "holodeck", "known_hosts")
+		arg, err := sshConfigArg(path)
+		if err != nil {
+			return SystemSSHOptions{}, fmt.Errorf("cannot pass holodeck's known_hosts path %q to ssh: %w", path, err)
+		}
+		opts.UserKnownHostsFile = arg
 	}
 	if cfg != nil && cfg.Bastion != nil {
 		opts.ProxyCommand = bastionProxyCommand(keyPath, userName, cfg.Bastion, opts)
@@ -83,12 +91,37 @@ func strictHostKeyChecking(policy sshutil.HostKeyPolicy) string {
 	}
 }
 
+// sshConfigArg returns path as one argument of an OpenSSH option that names a
+// file, such as UserKnownHostsFile, in a form OpenSSH reads back as path.
+// OpenSSH splits such a value on whitespace, so a path with any character
+// shellQuote would quote goes in double quotes, and it expands %-tokens, so
+// each % is doubled. It also expands ${NAME}, which has no escape, and inside
+// quotes it rewrites backslash escapes, so a path with "${", a backslash, a
+// double quote or a control character is an error.
+func sshConfigArg(path string) (string, error) {
+	if i := strings.IndexFunc(path, unicode.IsControl); i >= 0 {
+		r, _ := utf8.DecodeRuneInString(path[i:])
+		return "", fmt.Errorf("it contains %q", string(r))
+	}
+	for _, bad := range []string{`"`, `\`, "${"} {
+		if strings.Contains(path, bad) {
+			return "", fmt.Errorf("it contains %q", bad)
+		}
+	}
+	arg := strings.ReplaceAll(path, "%", "%%")
+	if strings.IndexFunc(path, func(r rune) bool { return !shellSafe(r) }) >= 0 {
+		arg = `"` + arg + `"`
+	}
+	return arg, nil
+}
+
 // bastionProxyCommand returns a ProxyCommand that opens a stdio channel to the
 // target through bastion, as OpenSSH's own ProxyJump does with -W, while the
 // bastion hop applies the host-key options of opts. Unlike ProxyJump, it
-// carries the bastion's own key and the holodeck known_hosts file. OpenSSH runs
-// the command with the user's shell, so every value from the sshConfig is
-// quoted.
+// carries the bastion's own key and the holodeck known_hosts file. OpenSSH
+// expands %-tokens in the command and then runs it with the user's shell, so
+// every value from the sshConfig is quoted and has its percent signs doubled;
+// only the -W argument keeps its tokens.
 func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConfig, opts SystemSSHOptions) string {
 	user := bastion.Username
 	if user == "" {
@@ -102,16 +135,17 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 	if h, p, err := net.SplitHostPort(bastion.Host); err == nil {
 		host, port = h, p
 	}
+	arg := func(s string) string { return strings.ReplaceAll(shellQuote(s), "%", "%%") }
 	return strings.Join([]string{
 		"ssh",
-		"-i", shellQuote(key),
-		"-p", shellQuote(port),
-		"-l", shellQuote(user),
-		"-o", shellQuote("StrictHostKeyChecking=" + opts.StrictHostKeyChecking),
-		"-o", shellQuote("UserKnownHostsFile=" + opts.UserKnownHostsFile),
+		"-i", arg(key),
+		"-p", arg(port),
+		"-l", arg(user),
+		"-o", arg("StrictHostKeyChecking=" + opts.StrictHostKeyChecking),
+		"-o", arg("UserKnownHostsFile=" + opts.UserKnownHostsFile),
 		"-o", "LogLevel=ERROR",
 		"-W", "'[%h]:%p'",
-		"--", shellQuote(host),
+		"--", arg(host),
 	}, " ")
 }
 
