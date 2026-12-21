@@ -740,6 +740,90 @@ func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
 	}
 }
 
+// TestCreateCluster_KeepsTheRegionAndAccountThroughTheRollback: every cache
+// file write of a failed HA create, of its rollback and of the delete that
+// follows records the region and account the create recorded first, whether
+// the rollback deletes everything or a denied delete stops it. Without them
+// a delete would take the cache file for one an earlier holodeck wrote.
+// Mutation: drop the region from the record the rollback writes -> RED.
+func TestCreateCluster_KeepsTheRegionAndAccountThroughTheRollback(t *testing.T) {
+	tests := []struct {
+		name string
+		// deny fails once in the rollback, "" for none.
+		deny, denyErr string
+	}{
+		{name: "the rollback deletes everything"},
+		{
+			name: "a denied load balancer delete stops the rollback",
+			deny: "DeleteLoadBalancer", denyErr: "AccessDenied: elasticloadbalancing:DeleteLoadBalancer is not allowed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AWS_REGION", "")
+			f := awsfake.New()
+			f.Store.SetAccount(testAccount)
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			controls := rollbackControls(t, f)
+			injected := errors.New("injected: CreateTargetGroup refused")
+			f.Store.FailNext("CreateTargetGroup", injected)
+			if tt.deny != "" {
+				f.Store.FailNext(tt.deny, errors.New(tt.denyErr))
+			}
+			// watch makes p record the region and account of each cache
+			// file write in writes.
+			var writes []string
+			watch := func(p *Provider) {
+				write := p.writeCache
+				if write == nil {
+					write = update
+				}
+				p.writeCache = func(env *v1alpha1.Environment, path string) error {
+					writes = append(writes, propertyValue(&env.Status, RegionName)+"/"+propertyValue(&env.Status, AccountID))
+					return write(env, path)
+				}
+			}
+			want := "us-west-2/" + testAccount
+
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+			p, _ := newWatchedProvider(t, f, haClusterEnv(rollbackEnvName), cacheFile)
+			watch(p)
+			if err := p.Create(); !errors.Is(err, injected) {
+				t.Fatalf("Create error = %v, want it to wrap %q", err, injected)
+			}
+			if len(writes) < 2 {
+				t.Fatalf("the failed create wrote the cache file %d times, want its records and the rollback's", len(writes))
+			}
+			for i, got := range writes {
+				if got != want {
+					t.Errorf("create write %d of %d records region/account %q, want %q", i+1, len(writes), got, want)
+				}
+			}
+
+			writes = nil
+			d := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile)
+			watch(d)
+			if err := d.Delete(); err != nil {
+				t.Fatalf("Delete after the failed create: %v", err)
+			}
+			if len(writes) == 0 {
+				t.Fatalf("the delete never wrote the cache file")
+			}
+			for i, got := range writes {
+				if got != want {
+					t.Errorf("delete write %d of %d records region/account %q, want %q", i+1, len(writes), got, want)
+				}
+			}
+			assertLive(t, f, controls, "after the delete")
+			env := readCache(t, cacheFile)
+			if !meta.IsStatusConditionTrue(env.Status.Conditions, v1alpha1.ConditionTerminated) {
+				t.Errorf("conditions after the delete = %+v, want Terminated", env.Status.Conditions)
+			}
+		})
+	}
+}
+
 // TestCreateCluster_RollbackLeavesWhatItDidNotCreate: resources another
 // party adds to the environment's VPC while the create runs, a security
 // group with the environment's Name tag and a target group with its target
