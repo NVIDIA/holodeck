@@ -1187,6 +1187,44 @@ func TestDelete_FinishesAnEarlierClusterPastAFailedLoadBalancerStep(t *testing.T
 	}
 }
 
+// TestDelete_StopsWhenItCannotRecordTheRegionAndAccountItFound: Delete
+// records the region and account of a cache file an earlier holodeck wrote,
+// once it found its HA cluster, through the provider's cache file writer
+// like every other write. When that write fails, it stops before any request
+// that changes a resource and leaves the cache file as it was.
+// Mutation: write the record past the provider's writer -> the record
+// succeeds and the delete goes on -> RED.
+func TestDelete_StopsWhenItCannotRecordTheRegionAndAccountItFound(t *testing.T) {
+	t.Setenv("AWS_REGION", "")
+	f := awsfake.New()
+	f.Store.SetAccount(testAccount)
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	cacheFile := createEnv(t, f, haClusterEnv("delete-unrecorded-target"))
+	dropRecord(t, cacheFile, RegionName, AccountID)
+	before := liveResources(f)
+
+	p := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile)
+	injected := errors.New("injected: read-only file system")
+	p.writeCache = func(*v1alpha1.Environment, string) error { return injected }
+	mark := f.Store.CallCount()
+	err := p.Delete()
+	want := "error recording the region and account of the resources found: record region us-west-2 and account " +
+		testAccount + " in the cache file: " + injected.Error() + "; no resources were deleted"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Delete error:\n got: %v\nwant: %s", err, want)
+	}
+	if !errors.Is(err, injected) {
+		t.Errorf("Delete error %v does not wrap %q", err, injected)
+	}
+	assertRequests(t, requestsSince(f, mark), nil)
+	assertLive(t, f, before, "after the refused delete")
+	env := readCache(t, cacheFile)
+	if region, account := propertyValue(&env.Status, RegionName), propertyValue(&env.Status, AccountID); region != "" || account != "" {
+		t.Errorf("the cache file records region %q and account %q, want neither", region, account)
+	}
+}
+
 // TestDelete_StopsWhenItCannotRecordTheTargetGroupItFound: Delete records the
 // target group it found through the load balancer of a cache file an
 // earlier holodeck wrote before any request that changes a resource. When
