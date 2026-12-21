@@ -48,11 +48,12 @@ import (
 // or another file system, the file is written in place instead, provided
 // it is a regular file with one link.
 //
-// In /dev and /proc, and under them, nothing is created or renamed: path
-// must lead to an existing regular file, which is written in place. Their
-// entries are made by root or the kernel, so a link there is followed:
-// /dev/stdout and /dev/fd/1 lead to the file standard output is
-// redirected to.
+// In /dev itself, in /dev/fd and in the descriptor directory of a process
+// or thread in /proc, nothing is created or renamed: path must lead to an
+// existing regular file, which is written in place. Their entries are made
+// by root or the kernel, so a link there is followed: /dev/stdout and
+// /dev/fd/1 lead to the file standard output is redirected to. Other
+// directories under /dev, such as /dev/shm, are written as any other.
 func WriteKubeconfigFile(path string, data []byte) error {
 	d, err := openKubeconfigDir(path)
 	if err != nil {
@@ -87,8 +88,9 @@ type kubeconfigDir struct {
 	// dir is the directory's path with its symbolic links resolved.
 	dir  string
 	name string
-	// device: dir is /dev or /proc or under one, where the kubeconfig is
-	// read and written only through an existing name.
+	// device: dir is a descriptor directory, as descriptorDir tells,
+	// where the kubeconfig is read and written only through an existing
+	// name.
 	device bool
 	hooks  kubeconfigHooks
 }
@@ -145,19 +147,46 @@ func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, 
 	}
 	return &kubeconfigDir{
 		root: root, path: path, dir: resolved, name: name,
-		device: inDeviceTree(resolved), hooks: hooks,
+		device: descriptorDir(resolved), hooks: hooks,
 	}, nil
 }
 
-// inDeviceTree reports whether dir, a path with no symbolic link, is /dev
-// or /proc or under one.
-func inDeviceTree(dir string) bool {
-	for _, top := range []string{"/dev", "/proc"} {
-		if dir == top || strings.HasPrefix(dir, top+"/") {
-			return true
-		}
+// descriptorDir reports whether dir, an absolute path with no symbolic
+// link, is /dev, /dev/fd, or the descriptor directory of a process or a
+// thread in /proc, /proc/<pid>/fd or /proc/<pid>/task/<tid>/fd, which
+// /dev/fd, /proc/self/fd and /proc/thread-self/fd lead to on Linux. Root
+// or the kernel makes their entries, and a name there such as stdout or 1
+// leads to a file the process holds open. Directories under /dev that
+// users write to, such as /dev/shm and /dev/mqueue, are not among them.
+func descriptorDir(dir string) bool {
+	if dir == "/dev" || dir == "/dev/fd" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(dir, "/proc/")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(rest, "/")
+	switch len(parts) {
+	case 2:
+		return isDecimal(parts[0]) && parts[1] == "fd"
+	case 4:
+		return isDecimal(parts[0]) && parts[1] == "task" && isDecimal(parts[2]) && parts[3] == "fd"
 	}
 	return false
+}
+
+// isDecimal reports whether s is a non-empty string of decimal digits.
+func isDecimal(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // close releases the directory handle.
@@ -168,7 +197,8 @@ func (d *kubeconfigDir) close() {
 // read returns the content of the kubeconfig after checking that it is a
 // regular file with one link, and reads the file it checked: a symbolic
 // link, a second hard link, or a file swapped in after the check, is not
-// read. In /dev or /proc it reads the regular file the name leads to.
+// read. In a descriptor directory it reads the regular file the name
+// leads to.
 func (d *kubeconfigDir) read() ([]byte, error) {
 	open := d.openChecked
 	if d.device {
@@ -275,8 +305,8 @@ func (d *kubeconfigDir) checkOutput() error {
 // and renames it to the kubeconfig's name. The new file is removed on any
 // failure, which leaves the kubeconfig as it was. When the rename fails
 // because the kubeconfig is a mount point or on another file system,
-// replace writes the kubeconfig in place instead. In /dev or /proc it only
-// writes, in place, the regular file the name leads to.
+// replace writes the kubeconfig in place instead. In a descriptor
+// directory it only writes, in place, the regular file the name leads to.
 func (d *kubeconfigDir) replace(data []byte) error {
 	if err := d.checkOutput(); err != nil {
 		return err
@@ -329,7 +359,7 @@ func (d *kubeconfigDir) overwrite(data []byte) error {
 }
 
 // writeThrough writes data in place to the regular file the kubeconfig's
-// name leads to, for a kubeconfig in /dev or /proc.
+// name leads to, for a kubeconfig in a descriptor directory.
 func (d *kubeconfigDir) writeThrough(data []byte) error {
 	f, err := d.openThrough(os.O_WRONLY)
 	if err != nil {

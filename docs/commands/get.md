@@ -84,9 +84,11 @@ Every provider writes the kubeconfig the same way:
     link to one, fails with `<path> exists and is not a regular file`: so do
     a shell's `>(...)` and `/dev/stdout` when standard output is a terminal
     or a pipe.
-- In `/dev` and `/proc` nothing is created or renamed: the path must lead
-    to an existing regular file, which is written in place, mode `0600`.
-    So `-o /dev/stdout > kc.yaml` writes the kubeconfig into `kc.yaml`.
+- In `/dev` itself, in `/dev/fd` and in `/proc/<pid>/fd`, nothing is
+    created or renamed: the path must lead to an existing regular file,
+    which is written in place, mode `0600`. So `-o /dev/stdout > kc.yaml`
+    writes the kubeconfig into `kc.yaml`. Other directories under `/dev`,
+    such as `/dev/shm`, are written as any other.
 - A file that the rename cannot replace because it is a mount point, as a
     file bind-mounted into a container is (a Docker `-v file:file` or a
     Kubernetes `subPath`), is written in place instead, provided it is a
