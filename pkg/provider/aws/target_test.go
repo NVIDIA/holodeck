@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
@@ -269,28 +270,56 @@ func TestCreateRecordsTheProfileRegion(t *testing.T) {
 }
 
 // TestDeleteAfterAFailedCreate: a create that fails after it recorded the
-// region and account keeps both in the cache file through its rollback, so
-// holodeck delete then succeeds, and removes the cache file, instead of
-// taking it for a cache file from an earlier holodeck.
+// region and account keeps both in the cache file through its rollback,
+// with every resource the rollback left, so holodeck delete then removes
+// them, and the cache file, instead of taking it for a cache file from an
+// earlier holodeck or reporting success over a live resource. With strict
+// dependencies the fake refuses to delete a route table that a subnet
+// uses, as AWS does: the rollback, which deletes the route table before
+// the subnet, leaves it. A failure after RunInstances leaves the instance.
 //
-// Mutation: write the cache file from the rollback without the region and
-// account -> the RunInstances row RED.
+// Mutations: write the cache file from the rollback without the region and
+// account -> the RunInstances rows RED; write it from the security group
+// ID alone -> the strict-dependency rows RED.
 func TestDeleteAfterAFailedCreate(t *testing.T) {
-	for _, method := range []string{"CreateVpc", "CreateSubnet", "CreateInternetGateway", "CreateRouteTable", "CreateSecurityGroup", "RunInstances"} {
-		t.Run(method+" fails", func(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		strict bool
+	}{
+		{method: "CreateVpc"},
+		{method: "CreateSubnet"},
+		{method: "CreateInternetGateway"},
+		{method: "CreateRouteTable"},
+		{method: "CreateSecurityGroup"},
+		{method: "RunInstances"},
+		{method: "RunInstances", strict: true},
+		{method: "CreateTags", strict: true},
+		{method: "ModifyNetworkInterfaceAttribute", strict: true},
+	} {
+		name := tc.method + " fails"
+		if tc.strict {
+			name += ", strict dependencies"
+		}
+		t.Run(name, func(t *testing.T) {
 			t.Setenv("AWS_REGION", "")
 			f := awsfake.New()
 			f.Store.SetAccount(testAccount)
-			f.Store.FailNext(method, errors.New("UnauthorizedOperation: you are not authorized to perform this operation"))
+			if tc.strict {
+				f.Store.StrictDependencies()
+			}
+			f.Store.FailNext(tc.method, errors.New("UnauthorizedOperation: you are not authorized to perform this operation"))
 			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
 
 			if err := newDeleteTestProvider(t, f, singleNodeEnv("failed-create"), cacheFile).Create(); err == nil {
-				t.Fatalf("Create error = nil, want the %s failure", method)
+				t.Fatalf("Create error = nil, want the %s failure", tc.method)
 			}
 			props := cacheProps(t, cacheFile)
 			if props[regionProp] != "us-west-2" || props[accountProp] != testAccount {
 				t.Errorf("after the failed create the cache file records region %q, account %q; want us-west-2, %s",
 					props[regionProp], props[accountProp], testAccount)
+			}
+			if unrecorded := unrecordedResources(f, props); len(unrecorded) > 0 {
+				t.Errorf("after the failed create the cache file does not record %q, which the rollback left", unrecorded)
 			}
 
 			if err := newDeleteTestProvider(t, f, readCache(t, cacheFile), cacheFile).Delete(); err != nil {
@@ -302,6 +331,36 @@ func TestDeleteAfterAFailedCreate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// unrecordedResources lists the live resources in the fake, as
+// liveResources names them, that no cache property in props records. A
+// network interface counts as recorded when the instance that lists it is:
+// terminating the instance removes it.
+func unrecordedResources(f *awsfake.Fake, props map[string]string) []string {
+	recorded := map[string]bool{}
+	for _, v := range props {
+		if v != "" {
+			recorded[v] = true
+		}
+	}
+	instanceOf := map[string]string{}
+	for id, inst := range f.Store.Instances {
+		for _, ni := range inst.NetworkInterfaces {
+			instanceOf[aws.ToString(ni.NetworkInterfaceId)] = id
+		}
+	}
+	var out []string
+	for _, r := range liveResources(f) {
+		id := strings.Fields(r)[1]
+		if inst, ok := instanceOf[id]; ok {
+			id = inst
+		}
+		if !recorded[id] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // editCache rewrites a cache file with edit applied to the environment it
@@ -360,7 +419,10 @@ func legacyRefusal(region, account string) string {
 // RED; leave instances or the load balancer out of what the cache file
 // records -> the "only an instance" or "only a load balancer" row RED;
 // skip the record of a found environment, or delete when it fails -> the
-// rows "resources found" and "a retry after a failed delete" RED.
+// rows "resources found" and "a retry after a failed delete" RED; skip it
+// when the cache file records the region or the account -> the rows "only
+// the account, resources found" and "only the region, resources found"
+// RED.
 func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 	const name = "target-test"
 	dropTarget := func(t *testing.T, cacheFile string) { dropCacheProps(t, cacheFile, regionProp, accountProp) }
@@ -498,6 +560,20 @@ func TestDeleteActsOnlyInTheRecordedRegionAndAccount(t *testing.T) {
 		{
 			name: "a cache file without region and account, resources found",
 			edit: dropTarget,
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				return f, deleteFromCache(t, f, cacheFile)
+			},
+		},
+		{
+			name: "a cache file that records only the account, resources found",
+			edit: func(t *testing.T, cacheFile string) { dropCacheProps(t, cacheFile, regionProp) },
+			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
+				return f, deleteFromCache(t, f, cacheFile)
+			},
+		},
+		{
+			name: "a cache file that records only the region, resources found",
+			edit: func(t *testing.T, cacheFile string) { dropCacheProps(t, cacheFile, accountProp) },
 			run: func(t *testing.T, f *awsfake.Fake, cacheFile string) (*awsfake.Fake, error) {
 				return f, deleteFromCache(t, f, cacheFile)
 			},
