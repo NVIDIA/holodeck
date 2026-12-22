@@ -438,6 +438,29 @@ const rootSearchesBase = `sudo() {
 }
 `
 
+// sudoAllows stands in for sudo under a sudoers policy that lists only the
+// commands in SUDO_ALLOW. Any other command is refused with status 1, the
+// status a false test also returns.
+const sudoAllows = `sudo() {
+    if [[ " $SUDO_ALLOW " != *" $1 "* ]]; then
+        echo "sudo: a terminal is required to read the password" >&2
+        return 1
+    fi
+    "$@"
+}
+`
+
+// sudoProbeFails stands in for sudo on a host where a sh command whose last
+// argument is PROBE prints its output but exits with an error.
+const sudoProbeFails = `sudo() {
+    if [[ "$1" == sh && "${!#}" == "$PROBE" ]]; then
+        "$@"
+        return 1
+    fi
+    "$@"
+}
+`
+
 // errorWithHint replaces the holodeck_error stub so that the remediation
 // prints as a HINT line.
 const errorWithHint = `holodeck_error() { holodeck_log "ERROR" "$2" "$3"; if [[ -n "${4:-}" ]]; then holodeck_log "HINT" "$2" "$4"; fi; exit "$1"; }
@@ -953,6 +976,140 @@ func TestHolodeckInstallRuncDirectoryAccess(t *testing.T) {
 			sbinInfo, err := os.Stat(sbin)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantSbinMode, sbinInfo.Mode().Perm(), "mode of the directory that holds dest")
+		})
+	}
+}
+
+// sudo exits 1 when it refuses a command, as a false test does. A check of
+// DEST or of its directory sbin that sudo does not complete must stop the
+// install, leaving DEST and sbin as they were.
+func TestHolodeckInstallRuncSudoFailure(t *testing.T) {
+	fn := extractShellFunc(t, renderContainerdSource(t, v1alpha1.RuntimeSourceGit), "holodeck_install_runc")
+
+	release := []byte("#!/bin/sh\necho runc 1.6.1 fixture\n")
+	previous := []byte("#!/bin/sh\necho runc 1.2.3 fixture\n")
+	foreign := []byte("#!/bin/sh\necho operator runc\n")
+	want := fixtureSHA256(release)
+	cannotExamine := func(path string) string {
+		return "[ERROR] [containerd] Cannot examine " + path + " as root\n" +
+			"[HINT] [containerd] Check that the provisioning user can run sh with sudo, then rerun\n"
+	}
+
+	tests := []struct {
+		name         string
+		sudo         string // the sudo stub
+		env          string // its setting, with SBIN and DEST expanded
+		sbinFile     bool   // sbin is a regular file, not a directory
+		existing     []byte // content of DEST before the run; nil: no DEST
+		wantCode     int
+		wantOutput   string
+		wantRequests int32
+	}{
+		{
+			name:     "policy without test stops an unknown binary",
+			sudo:     sudoAllows,
+			env:      "SUDO_ALLOW=sh install mv sha256sum stat id",
+			existing: foreign,
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] Unexpected runc at DEST (sha256 " + fixtureSHA256(foreign) + "): not a runc release holodeck recognizes\n" +
+				"[HINT] [containerd] Holodeck replaces only the runc release binaries that earlier holodeck versions installed; move DEST aside, then rerun\n",
+		},
+		{
+			name:       "policy that lists only install and mv stops an unknown binary",
+			sudo:       sudoAllows,
+			env:        "SUDO_ALLOW=install mv",
+			existing:   foreign,
+			wantCode:   5,
+			wantOutput: cannotExamine("DEST"),
+		},
+		{
+			name:       "policy that lists only install and mv stops a fresh install",
+			sudo:       sudoAllows,
+			env:        "SUDO_ALLOW=install mv",
+			wantCode:   5,
+			wantOutput: cannotExamine("DEST"),
+		},
+		{
+			name:       "check of DEST that prints a result but fails stops the install",
+			sudo:       sudoProbeFails,
+			env:        "PROBE=DEST",
+			existing:   previous,
+			wantCode:   5,
+			wantOutput: cannotExamine("DEST"),
+		},
+		{
+			name:         "check of sbin that prints a result but fails stops the install",
+			sudo:         sudoProbeFails,
+			env:          "PROBE=SBIN",
+			wantCode:     5,
+			wantOutput:   cannotExamine("SBIN"),
+			wantRequests: 1,
+		},
+		{
+			name:     "sbin that is a regular file stops the install",
+			sbinFile: true,
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] SBIN exists and is not a directory\n" +
+				"[HINT] [containerd] Move SBIN aside, then rerun the installer\n",
+			wantRequests: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newRuncFixture(t, release)
+			work := t.TempDir()
+			sbin := filepath.Join(t.TempDir(), "sbin")
+			dest := filepath.Join(sbin, "runc")
+			expand := func(s string) string {
+				return strings.ReplaceAll(strings.ReplaceAll(s, "DEST", dest), "SBIN", sbin)
+			}
+			if tc.sbinFile {
+				require.NoError(t, os.WriteFile(sbin, foreign, 0o600))
+			} else {
+				require.NoError(t, os.Mkdir(sbin, 0o750))
+				require.NoError(t, os.Chmod(sbin, 0o750))
+			}
+			if tc.existing != nil {
+				require.NoError(t, os.WriteFile(dest, tc.existing, 0o755)) //nolint:gosec // G306: an executable fixture
+				require.NoError(t, os.Chmod(dest, 0o755))                  //nolint:gosec // G302: an executable fixture
+			}
+
+			res := runShell(t, work, []string{fx.caEnv, expand(tc.env)}, fn+tc.sudo+errorWithHint+
+				"COMPONENT=containerd\n"+
+				"holodeck_install_runc '"+fx.url+"' '"+want+"' '"+fixtureSHA256(previous)+"' '"+dest+"' '"+work+"'\n")
+
+			assert.Equal(t, tc.wantCode, res.Code, res.Output)
+			assert.Contains(t, res.Output, expand(tc.wantOutput))
+			assert.Equal(t, tc.wantRequests, fx.requests.Load(), "requests to the fixture server")
+
+			if tc.sbinFile {
+				got, err := os.ReadFile(sbin) //nolint:gosec // G304: sbin is in t.TempDir
+				require.NoError(t, err)
+				assert.Equal(t, foreign, got, "sbin content")
+				return
+			}
+			info, err := os.Stat(sbin)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o750), info.Mode().Perm(), "mode of the directory that holds dest")
+			var names []string
+			entries, err := os.ReadDir(sbin)
+			require.NoError(t, err)
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			if tc.existing == nil {
+				assert.Empty(t, names, "files in sbin")
+				return
+			}
+			assert.Equal(t, []string{"runc"}, names, "files in sbin")
+			info, err = os.Lstat(dest)
+			require.NoError(t, err)
+			assert.True(t, info.Mode().IsRegular(), "dest type %v", info.Mode().Type())
+			assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "dest mode")
+			got, err := os.ReadFile(dest) //nolint:gosec // G304: dest is in t.TempDir
+			require.NoError(t, err)
+			assert.Equal(t, tc.existing, got, "dest content")
 		})
 	}
 }
