@@ -902,7 +902,10 @@ const (
 // listener may have freed them. A failed load balancer delete is logged.
 // Once its load balancer is gone nothing finds a target group again, so a
 // failed list or target group delete is returned, joined with the others,
-// after every load balancer was tried.
+// after every load balancer was tried. A write AWS denies or the scope
+// refuses (stopsCleanup) ends the step at its load balancer instead; once
+// its listeners are deleted, the step first tries all of its target
+// groups, which no later list would find.
 func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 	// Describe all load balancers and filter by VPC
 	describeInput := &elasticloadbalancingv2.DescribeLoadBalancersInput{}
@@ -1018,17 +1021,15 @@ func (c *Cleaner) lbTargetGroups(ctx context.Context, lbArn string) ([]string, e
 }
 
 // deleteTargetGroups deletes the target groups tgArns. It tries each one,
-// up to the first failure that stops the cleanup (stopsCleanup), and
-// returns the failures joined.
+// even past a failure that stops the cleanup (stopsCleanup): no later run
+// finds a group of a deleted load balancer, so one it did not try would be
+// left unnamed. It returns the failures joined; the caller stops on them.
 func (c *Cleaner) deleteTargetGroups(ctx context.Context, tgArns []string) error {
 	var errs []error
 	for _, arn := range tgArns {
 		if err := c.deleteTargetGroup(ctx, arn); err != nil {
 			c.log.Warning("Failed to delete target group %s: %v", arn, err)
 			errs = append(errs, err)
-			if stopsCleanup(err) {
-				break
-			}
 		}
 	}
 	return errors.Join(errs...)

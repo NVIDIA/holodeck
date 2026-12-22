@@ -413,7 +413,8 @@ could not delete:
 - `delete target group <arn>: wait to retry: <cause>`: the teardown was
   cancelled during the wait before the next attempt.
 - `delete target group <arn>: <cause>`: any other error, such as
-  AccessDenied, which is not retried.
+  AccessDenied, which is not retried. After AccessDenied the step still tries
+  the other target groups of that load balancer, then stops.
 
 After any of the last three, no later run finds the target group unless a
 listener still forwards to it, and the leak check does not look for target
