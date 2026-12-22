@@ -216,6 +216,67 @@ type unnamedMethodDoc struct {
 	} `json:"wrapped"`
 }
 
+// lenientP is a named pointer type. It has no methods of its own.
+type lenientP *lenient
+
+// errWantNumber is the error strictNum returns for a JSON string.
+var errWantNumber = errors.New("strictNum: want a number")
+
+// strictNum keeps the text of any JSON value but a string.
+type strictNum string
+
+func (s *strictNum) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		return fmt.Errorf("%w, got %s", errWantNumber, data)
+	}
+	*s = strictNum(data)
+	return nil
+}
+
+type strictNumP *strictNum
+
+// namedPointerDoc reaches types with UnmarshalJSON through named pointer
+// types.
+type namedPointerDoc struct {
+	P lenientP   `json:"p"`
+	N strictNumP `json:"num"`
+}
+
+// caseStrictDoc has a pointer field with the case:strict tag option.
+type caseStrictDoc struct {
+	Name *string `json:"name,case:strict"`
+}
+
+// caseIgnoreDoc has a pointer field with the case:ignore tag option.
+type caseIgnoreDoc struct {
+	Name *string `json:"name,case:ignore"`
+}
+
+// formatOptionDoc has a field with the format tag option.
+type formatOptionDoc struct {
+	Data []byte `json:"data,format:hex"`
+}
+
+// RecEmbed embeds a pointer to its own type.
+type RecEmbed struct {
+	*RecEmbed
+
+	Name string `json:"name"`
+}
+
+// MutA and MutB embed pointers to each other.
+type MutA struct {
+	*MutB
+
+	Name string `json:"name"`
+}
+
+type MutB struct {
+	*MutA
+
+	Count int `json:"count"`
+}
+
 // decodeFunc is the signature shared by the jyaml and reference decoders.
 type decodeFunc[T any] func(data []byte) (T, error)
 
@@ -298,8 +359,18 @@ func parityMismatch[T any](data []byte, strict bool) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("want value %#v, error %q %v\ngot  value %#v, error %q %v",
-		want.value, want.err, want.errType, got.value, got.err, got.errType)
+	return fmt.Sprintf("want value %s, error %q %v\ngot  value %s, error %q %v",
+		describe(want.value), want.err, want.errType, describe(got.value), got.err, got.errType)
+}
+
+// describe formats v with %#v, followed by its JSON encoding, which shows
+// the values behind pointers.
+func describe(v any) string {
+	s := fmt.Sprintf("%#v", v)
+	if b, err := json.Marshal(v); err == nil {
+		s += " " + string(b)
+	}
+	return s
 }
 
 // parityTarget names a decode target type for the parity checks.
@@ -326,6 +397,14 @@ var parityTargets = []parityTarget{
 	{"foldDepthDoc", parityMismatch[foldDepthDoc]},
 	{"unnamedMethodDoc", parityMismatch[unnamedMethodDoc]},
 	{"lenient", parityMismatch[lenient]},
+	{"lenientP", parityMismatch[lenientP]},
+	{"[]lenientP", parityMismatch[[]lenientP]},
+	{"namedPointerDoc", parityMismatch[namedPointerDoc]},
+	{"caseStrictDoc", parityMismatch[caseStrictDoc]},
+	{"caseIgnoreDoc", parityMismatch[caseIgnoreDoc]},
+	{"formatOptionDoc", parityMismatch[formatOptionDoc]},
+	{"RecEmbed", parityMismatch[RecEmbed]},
+	{"MutA", parityMismatch[MutA]},
 	{"map", parityMismatch[map[string]any]},
 	{"any", parityMismatch[any]},
 	{"string", parityMismatch[string]},
@@ -446,6 +525,12 @@ var parityInputs = []struct {
 	{"mapping into a promoted field", "value: {label: 5}\n"},
 	{"case-folded key at two depths", "Meta: {label: 5}\n"},
 	{"mapping into an unnamed struct with UnmarshalJSON", "wrapped: {name: 5}\n"},
+	{"top-level float", "3.141592653589793\n"},
+	{"top-level sequence of scalars", "[3.141592653589793, yes]\n"},
+	{"number into a named pointer", "p: 3.141592653589793\n"},
+	{"number into a named pointer to a type that rejects strings", "num: 5\n"},
+	{"number into a field with UnmarshalJSONFrom", "v: 3.141592653589793\n"},
+	{"hex string into a field with a format option", "data: 68ff\n"},
 	{"environment with numeric strings", "apiVersion: holodeck.nvidia.com/v1alpha1\nkind: Environment\nmetadata:\n  name: 12\nspec:\n  provider: aws\n  nvidiaDriver:\n    install: true\n    branch: 560\n  kubernetes:\n    install: yes\n    version: 1.30\n"},
 	{"environment with unknown field", "apiVersion: holodeck.nvidia.com/v1alpha1\nkind: Environment\nspec:\n  provider: aws\n  bogus: true\n"},
 	{"environment with wrong type", "kind: Environment\nspec:\n  instance:\n    rootVolumeSizeGB: lots\n"},
@@ -584,6 +669,45 @@ func TestUnmarshalFieldResolution(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, map[string]any{"label": "5"}, got.Value)
 	})
+	t.Run("number into a named pointer", func(t *testing.T) {
+		got, err := jyaml.Unmarshal[namedPointerDoc]("p: 3.141592653589793\n")
+		require.NoError(t, err)
+		require.NotNil(t, got.P)
+		assert.Equal(t, lenient("3.1415927"), *got.P)
+	})
+	t.Run("top-level named pointer", func(t *testing.T) {
+		got, err := jyaml.Unmarshal[lenientP]("3.141592653589793\n")
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, lenient("3.1415927"), *got)
+	})
+	t.Run("sequence of named pointers", func(t *testing.T) {
+		got, err := jyaml.Unmarshal[[]lenientP]("[3.141592653589793, yes]\n")
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		require.NotNil(t, got[0])
+		require.NotNil(t, got[1])
+		assert.Equal(t, []lenient{"3.1415927", "true"}, []lenient{*got[0], *got[1]})
+	})
+	for _, tc := range []struct {
+		name string
+		got  func(string) (string, error)
+	}{
+		{"RecEmbed", func(y string) (string, error) {
+			v, err := jyaml.Unmarshal[RecEmbed](y)
+			return v.Name, err
+		}},
+		{"MutA", func(y string) (string, error) {
+			v, err := jyaml.Unmarshal[MutA](y)
+			return v.Name, err
+		}},
+	} {
+		t.Run("number into a string field of recursively embedding "+tc.name, func(t *testing.T) {
+			got, err := tc.got("name: 5\n")
+			require.NoError(t, err)
+			assert.Equal(t, "5", got)
+		})
+	}
 
 	numberIntoString := []struct {
 		name string
