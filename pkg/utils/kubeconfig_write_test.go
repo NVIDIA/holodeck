@@ -829,13 +829,23 @@ func TestKubeconfigDirRefusesAFIFOSwappedBeforeTheOpen(t *testing.T) {
 			if tc.link {
 				fifo = filepath.Join(base, "fifo")
 			}
-			hooks := kubeconfigHooks{beforeOpenDir: func() {
-				require.NoError(t, os.Rename(ws.dir, filepath.Join(base, "parked")))
-				require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-				if tc.link {
-					require.NoError(t, os.Symlink(fifo, ws.dir))
+			swap := func() error {
+				if err := os.Rename(ws.dir, filepath.Join(base, "parked")); err != nil {
+					return err
 				}
-			}}
+				if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+					return fmt.Errorf("mkfifo %s: %w", fifo, err)
+				}
+				if tc.link {
+					return os.Symlink(fifo, ws.dir)
+				}
+				return nil
+			}
+			// The hook runs on the goroutine below, where a failed require
+			// would not stop the test: it records its error for the test
+			// goroutine to check once the open returns.
+			var swapErr error
+			hooks := kubeconfigHooks{beforeOpenDir: func() { swapErr = swap() }}
 
 			done := make(chan error, 1)
 			go func() {
@@ -852,9 +862,12 @@ func TestKubeconfigDirRefusesAFIFOSwappedBeforeTheOpen(t *testing.T) {
 				if f, openErr := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); openErr == nil { //nolint:gosec // G304: a path under t.TempDir()
 					_ = f.Close()
 				}
-				t.Fatalf("the open of the directory waited on the FIFO, then returned %v", <-done)
+				err = <-done
+				require.NoError(t, swapErr)
+				t.Fatalf("the open of the directory waited on the FIFO, then returned %v", err)
 			}
 
+			require.NoError(t, swapErr)
 			require.EqualError(t, err, resolved+" changed while it was opened")
 		})
 	}
@@ -1018,22 +1031,33 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
 	tests := []struct {
 		name string
-		swap func(t *testing.T, dest string, other checkout)
+		// swap runs on the goroutine that reads, where a failed require
+		// would not stop the test, so it returns its error instead.
+		swap func(dest string, other checkout) error
 	}{
-		{name: "a hard link to another checkout's kubeconfig", swap: func(t *testing.T, dest string, other checkout) {
-			require.NoError(t, os.Remove(dest))
-			require.NoError(t, os.Link(other.kubeconfig(), dest))
+		{name: "a hard link to another checkout's kubeconfig", swap: func(dest string, other checkout) error {
+			if err := os.Remove(dest); err != nil {
+				return err
+			}
+			return os.Link(other.kubeconfig(), dest)
 		}},
-		{name: "a symbolic link to another file in the directory", swap: func(t *testing.T, dest string, _ checkout) {
-			require.NoError(t, os.Remove(dest))
-			require.NoError(t, os.Symlink(".env.local", dest))
+		{name: "a symbolic link to another file in the directory", swap: func(dest string, _ checkout) error {
+			if err := os.Remove(dest); err != nil {
+				return err
+			}
+			return os.Symlink(".env.local", dest)
 		}},
-		{name: "a FIFO", swap: func(t *testing.T, dest string, _ checkout) {
-			require.NoError(t, os.Remove(dest))
-			require.NoError(t, syscall.Mkfifo(dest, 0o600))
+		{name: "a FIFO", swap: func(dest string, _ checkout) error {
+			if err := os.Remove(dest); err != nil {
+				return err
+			}
+			if err := syscall.Mkfifo(dest, 0o600); err != nil {
+				return fmt.Errorf("mkfifo %s: %w", dest, err)
+			}
+			return nil
 		}},
-		{name: "the kubeconfig given a second link", swap: func(t *testing.T, dest string, other checkout) {
-			require.NoError(t, os.Link(dest, filepath.Join(filepath.Dir(other.dir), "second-link")))
+		{name: "the kubeconfig given a second link", swap: func(dest string, other checkout) error {
+			return os.Link(dest, filepath.Join(filepath.Dir(other.dir), "second-link"))
 		}},
 	}
 	for _, tc := range tests {
@@ -1041,7 +1065,8 @@ func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
 			base := t.TempDir()
 			ws := newCheckout(t, filepath.Join(base, "ws"), servedKubeconfig)
 			other := newCheckout(t, filepath.Join(base, "other"), otherKubeconfig)
-			hooks := kubeconfigHooks{beforeOpenFile: func() { tc.swap(t, ws.kubeconfig(), other) }}
+			var swapErr error
+			hooks := kubeconfigHooks{beforeOpenFile: func() { swapErr = tc.swap(ws.kubeconfig(), other) }}
 			d, err := openKubeconfigDirWith(ws.kubeconfig(), hooks)
 			require.NoError(t, err)
 			defer d.close()
@@ -1064,9 +1089,11 @@ func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
 					_ = f.Close()
 				}
 				<-done
+				require.NoError(t, swapErr)
 				t.Fatal("read waited on the FIFO")
 			}
 
+			require.NoError(t, swapErr)
 			require.EqualError(t, got.err, ws.kubeconfig()+" changed while it was opened")
 			require.Nil(t, got.data)
 		})
