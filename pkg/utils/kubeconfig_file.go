@@ -253,11 +253,18 @@ func (d *kubeconfigDir) openChecked(flag int) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	if !os.SameFile(checked, opened) {
+	if !openedIsChecked(checked, opened) {
 		_ = f.Close()
 		return nil, fmt.Errorf("%s changed while it was opened", d.path)
 	}
 	return f, nil
+}
+
+// openedIsChecked reports whether opened, the file an open of the
+// kubeconfig returned, is checked, the file that passed the checks before
+// the open.
+func openedIsChecked(checked, opened fs.FileInfo) bool {
+	return os.SameFile(checked, opened)
 }
 
 // openThrough opens the file the kubeconfig's name leads to, following
