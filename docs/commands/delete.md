@@ -56,9 +56,11 @@ account:
 error verifying the region and account of the cache file: the cache file records account 111122223333 in region us-west-2, the credentials belong to account 444455556666; no resources were deleted
 ```
 
-A failed `create` keeps both in the cache file. For a single-node environment
-it also keeps the ID of every resource its rollback could not remove, so
-`delete` removes them, then the cache file.
+A failed `create` keeps both in the cache file, with every resource its
+rollback could not remove, so `delete` removes them, then the cache file. For
+a cluster these include the instances, the load balancer and its target group;
+the cache file does not record a listener, and `delete` finds it through its
+load balancer.
 
 A cache file from an earlier Holodeck records neither, so `delete` acts in
 `AWS_REGION`, else in the region of the spec. When it finds one of the
