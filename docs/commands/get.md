@@ -101,7 +101,11 @@ bastion's host key with the same options. It passes the bastion's key with
 itself. Otherwise it passes the key as `IdentityFile`, written like the
 known_hosts path, and doubles each `%` in it once more, since ssh expands
 `ProxyCommand` before it runs it. An interactive `holodeck ssh` passes the
-environment's key to ssh by the same rule.
+environment's key to ssh by the same rule and builds the same `ProxyCommand`.
+A bastion value with a special character is in single quotes there. A run of
+backslashes at the end of such a value, or before a single quote in it, goes
+after the quotes with each backslash written as `\\`: OpenSSH 8.7 and later
+read `\'` as an escape even inside single quotes when they check the command.
 
 For a multinode cluster it prints one `Host holodeck-<instance-id>-<node>`
 entry per node, or only the one that `--node` names. The user is `ubuntu`
@@ -138,9 +142,12 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
     key holds one of the same characters, or ends in a backslash and would
     be printed in double quotes. `get ssh-config` refuses such a key for its
     `IdentityFile` line. An interactive `holodeck ssh` refuses it only when
-    the path holds `%` or `${`, since it passes any other key with `-i`.
+    the path holds `%` or `${`, since it passes any other key with `-i`, on
+    the bastion hop too.
 - `cannot pass the bastion key path "..." to ssh: ...`: the key the bastion
-    hop uses holds `%` or `${`, and is refused for the same reasons.
+    hop uses holds `${`, or holds `%` and breaks the key path rule above.
+    A bastion key with neither `%` nor `${` goes to `-i`, whatever
+    backslashes it holds.
 
 ## Related Commands
 

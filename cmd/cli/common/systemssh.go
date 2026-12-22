@@ -220,13 +220,22 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 
 // shellQuote returns s as one POSIX shell word: unchanged when every character
 // is safe, else in single quotes, where an embedded single quote closes the
-// quoted run, appears escaped and reopens it.
+// quoted run, appears escaped and reopens it. The backslashes that would end
+// a quoted run, before an embedded single quote or at the end of s, go after
+// it with each one escaped: OpenSSH 8.7 and later check the quotes of a
+// ProxyCommand with a splitter that reads \' as an escape even inside single
+// quotes, while the shell reads \\ outside them as one backslash.
 func shellQuote(s string) string {
 	unsafe := func(r rune) bool { return !shellSafe(r) }
 	if s != "" && strings.IndexFunc(s, unsafe) < 0 {
 		return s
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	runs := strings.Split(s, "'")
+	for i, run := range runs {
+		body := strings.TrimRight(run, `\`)
+		runs[i] = "'" + body + "'" + strings.Repeat(`\\`, len(run)-len(body))
+	}
+	return strings.Join(runs, `\'`)
 }
 
 // shellSafe reports whether r stands for itself in a POSIX shell word.
