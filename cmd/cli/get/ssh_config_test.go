@@ -52,12 +52,14 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 // environment's sshConfig, so the system ssh client that reads them checks
 // host keys as holodeck does.
 func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
-	single := func(kh, strict, proxy string) string {
+	// block is the Host block for the single node, with the IdentityFile
+	// argument identity.
+	block := func(identity, kh, strict, proxy string) string {
 		out := "# Holodeck instance: 0a1b2c3d\n" +
 			"Host holodeck-0a1b2c3d\n" +
 			"    HostName 198.51.100.7\n" +
 			"    User tester\n" +
-			"    IdentityFile /keys/id_test\n" +
+			"    IdentityFile " + identity + "\n" +
 			"    StrictHostKeyChecking " + strict + "\n" +
 			"    UserKnownHostsFile " + kh + "\n"
 		if proxy != "" {
@@ -65,6 +67,7 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 		}
 		return out + "\n"
 	}
+	single := func(kh, strict, proxy string) string { return block("/keys/id_test", kh, strict, proxy) }
 	cases := []struct {
 		name    string
 		cfg     *v1alpha1.SSHConfig
@@ -74,6 +77,8 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 		wantErr string
 		// cacheHome replaces the default XDG_CACHE_HOME, /home/tester/.cache.
 		cacheHome string
+		// keyPath replaces the target key, /keys/id_test.
+		keyPath string
 	}{
 		{
 			name: "without sshConfig",
@@ -100,7 +105,7 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: "/keys/id_jump",
 			}},
 			want: func(kh string) string {
-				return single(kh, "yes", "ssh -o IdentityFile=/keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes"+
+				return single(kh, "yes", "ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes"+
 					" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
 			},
 		},
@@ -145,7 +150,7 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: func(string) string {
 				return single(`"/home/tester/My 50%% Cache/holodeck/known_hosts"`, "yes",
-					`ssh -o IdentityFile=/keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes`+
+					`ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=yes`+
 						` -o 'UserKnownHostsFile="/home/tester/My 50%%%% Cache/holodeck/known_hosts"'`+
 						` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`)
 			},
@@ -180,6 +185,83 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 			name:      "a cache path ssh cannot read back is refused",
 			cacheHome: `/home/tester/a"b`,
 			wantErr:   `cannot pass holodeck's known_hosts path "/home/tester/a\"b/holodeck/known_hosts" to ssh: it contains "\""`,
+		},
+		{
+			// ssh_config expands %-tokens in IdentityFile and splits it on
+			// whitespace.
+			name:    "a percent sign in the key survives ssh's expansion",
+			keyPath: "/keys/My 50% Key",
+			want: func(kh string) string {
+				return block(`"/keys/My 50%% Key"`, kh, "accept-new", "")
+			},
+		},
+		{
+			name:    "the bastion hop gets the target key escaped for both expansions",
+			keyPath: "/keys/My 50% Key",
+			cfg:     &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9:2222"}},
+			want: func(kh string) string {
+				return block(`"/keys/My 50%% Key"`, kh, "yes",
+					`ssh -o 'IdentityFile="/keys/My 50%%%% Key"' -p 2222 -l tester -o StrictHostKeyChecking=yes`+
+						" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
+			},
+		},
+		{
+			name:    "a key path with a space is one quoted argument",
+			keyPath: "/keys/my key",
+			want: func(kh string) string {
+				return block(`"/keys/my key"`, kh, "accept-new", "")
+			},
+		},
+		{
+			// OpenSSH before 8.7 splits an ssh_config argument on "=" unless
+			// it is quoted.
+			name:    "an equals sign in the key is quoted",
+			keyPath: "/keys/a=b",
+			want: func(kh string) string {
+				return block(`"/keys/a=b"`, kh, "accept-new", "")
+			},
+		},
+		{
+			name:      "an equals sign in the cache path is quoted",
+			cacheHome: "/home/tester/a=b",
+			want: func(string) string {
+				return single(`"/home/tester/a=b/holodeck/known_hosts"`, "accept-new", "")
+			},
+		},
+		{
+			// Outside quotes ssh_config keeps a final backslash.
+			name:    "a final backslash in a key that needs no quotes is printed unchanged",
+			keyPath: `/keys/id\`,
+			want: func(kh string) string {
+				return block(`/keys/id\`, kh, "accept-new", "")
+			},
+		},
+		{
+			name:    "a key path ssh cannot read back is refused",
+			keyPath: `/keys/ops "prod".pem`,
+			wantErr: `cannot pass the key path "/keys/ops \"prod\".pem" to ssh: it contains "\""`,
+		},
+		{
+			name:    "cluster nodes get the escaped key",
+			cluster: true,
+			keyPath: "/keys/My 50% Key",
+			want: func(kh string) string {
+				return "# Holodeck cluster: 0a1b2c3d\n" +
+					"Host holodeck-0a1b2c3d-cp-0\n" +
+					"    HostName 198.51.100.10\n" +
+					"    User tester\n" +
+					`    IdentityFile "/keys/My 50%% Key"` + "\n" +
+					"    StrictHostKeyChecking accept-new\n" +
+					"    UserKnownHostsFile " + kh + "\n" +
+					"\n" +
+					"Host holodeck-0a1b2c3d-worker-0\n" +
+					"    HostName 198.51.100.11\n" +
+					"    User tester\n" +
+					`    IdentityFile "/keys/My 50%% Key"` + "\n" +
+					"    StrictHostKeyChecking accept-new\n" +
+					"    UserKnownHostsFile " + kh + "\n" +
+					"\n"
+			},
 		},
 		{
 			name:      "cluster nodes get the escaped cache path",
@@ -224,6 +306,9 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 			env.Spec.HostUrl = "198.51.100.7"
 			env.Spec.Username = "tester"
 			env.Spec.PrivateKey = "/keys/id_test"
+			if tc.keyPath != "" {
+				env.Spec.PrivateKey = tc.keyPath
+			}
 			env.Spec.SSHConfig = tc.cfg
 			if tc.cluster {
 				env.Spec.Cluster = &v1alpha1.ClusterSpec{}

@@ -383,6 +383,11 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 		// knownHosts, when set, is the UserKnownHostsFile value ssh must
 		// receive instead of the plain path.
 		knownHosts string
+		// keyPath replaces the target key, /keys/id_test.
+		keyPath string
+		// identity, when set, is the arguments that must pass the target key
+		// to ssh instead of -i and the key path.
+		identity []string
 	}{
 		{name: "without sshConfig", cfg: nil, want: "accept-new"},
 		{name: "accept-new", cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "accept-new"}, want: "accept-new"},
@@ -394,7 +399,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			cfg:  &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
 			want: "yes",
 			proxy: func(kh string) string {
-				return "ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + kh +
+				return "ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + kh +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
 			},
 		},
@@ -405,7 +410,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: "accept-new",
 			proxy: func(kh string) string {
-				return "ssh -o IdentityFile=/keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+				return "ssh -i /keys/id_jump -p 2222 -l jump -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
 			},
 		},
@@ -415,7 +420,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			want:    "no",
 			devNull: true,
 			proxy: func(string) string {
-				return "ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" +
+				return "ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
 			},
 		},
@@ -426,7 +431,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: "accept-new",
 			proxy: func(kh string) string {
-				return `ssh -o 'IdentityFile="/keys/jump key;touch pwned"' -p 2200 -l 'o'\''brien' -o StrictHostKeyChecking=accept-new` +
+				return `ssh -i '/keys/jump key;touch pwned' -p 2200 -l 'o'\''brien' -o StrictHostKeyChecking=accept-new` +
 					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 2001:db8::9"
 			},
 		},
@@ -448,7 +453,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			want:       "yes",
 			knownHosts: `"/home/tester/My 50%% Cache/holodeck/known_hosts"`,
 			proxy: func(string) string {
-				return `ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
+				return `ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
 					` -o 'UserKnownHostsFile="/home/tester/My 50%%%% Cache/holodeck/known_hosts"'` +
 					` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`
 			},
@@ -460,7 +465,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			}},
 			want: "accept-new",
 			proxy: func(kh string) string {
-				return "ssh -o IdentityFile=/keys/id_test -p 2200 -l 'ops%%1' -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+				return "ssh -i /keys/id_test -p 2200 -l 'ops%%1' -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
 					" -o LogLevel=ERROR -W '[%h]:%p' -- 'fe80::1%%eth0'"
 			},
 		},
@@ -478,20 +483,122 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			},
 		},
 		{
-			name: "a bastion key ssh cannot read back is refused",
+			// ssh expands a key path without a %-token or ${NAME} to itself,
+			// and -i takes it as it is.
+			name: "a bastion key without a percent sign goes to -i as it is",
 			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
-				Host: "203.0.113.9", PrivateKey: `/keys/a"b`,
+				Host: "203.0.113.9", PrivateKey: `/keys/ops "prod".pem`,
 			}},
-			wantErr: `cannot pass the bastion key path "/keys/a\"b" to ssh: it contains "\""`,
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/ops "prod".pem' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "a bastion key with a percent sign ssh cannot read back is refused",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: `/keys/50% "prod".pem`,
+			}},
+			wantErr: `cannot pass the bastion key path "/keys/50% \"prod\".pem" to ssh: it contains "\""`,
 		},
 		{
 			// Inside double quotes a final backslash would escape the
 			// closing quote.
-			name: "a bastion key ending in a backslash is refused",
+			name: "a bastion key with a percent sign and a final backslash in quotes is refused",
 			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
-				Host: "203.0.113.9", PrivateKey: `/keys/my key\`,
+				Host: "203.0.113.9", PrivateKey: `/keys/my 50% key\`,
 			}},
-			wantErr: `cannot pass the bastion key path "/keys/my key\\" to ssh: it ends in "\\"`,
+			wantErr: `cannot pass the bastion key path "/keys/my 50% key\\" to ssh: it ends in "\\"`,
+		},
+		{
+			// OpenSSH before 8.7 splits an option value on "=" unless it
+			// is quoted; -i takes it as it is.
+			name: "an equals sign in the bastion key goes to -i",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: "/keys/a=b",
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return "ssh -i /keys/a=b -p 22 -l tester -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=" + kh +
+					" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			// ssh expands %-tokens in every identity file, -i included.
+			name:     "a percent sign in the key survives ssh's expansion",
+			keyPath:  "/keys/My 50% Key",
+			want:     "accept-new",
+			identity: []string{"-o", `IdentityFile="/keys/My 50%% Key"`},
+		},
+		{
+			name:     "the bastion hop gets the target key escaped for both expansions",
+			keyPath:  "/keys/My 50% Key",
+			cfg:      &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:     "yes",
+			identity: []string{"-o", `IdentityFile="/keys/My 50%% Key"`},
+			proxy: func(kh string) string {
+				return `ssh -o 'IdentityFile="/keys/My 50%%%% Key"' -p 22 -l tester -o StrictHostKeyChecking=yes` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name:    "a key without a percent sign goes to -i on both hops as it is",
+			keyPath: `/keys/ops "prod".pem`,
+			cfg:     &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:    "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/ops "prod".pem' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name:     "an equals sign in a key with a percent sign is quoted on both hops",
+			keyPath:  "/keys/a=50%",
+			cfg:      &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:     "accept-new",
+			identity: []string{"-o", `IdentityFile="/keys/a=50%%"`},
+			proxy: func(kh string) string {
+				return `ssh -o 'IdentityFile="/keys/a=50%%%%"' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			// A key with a percent sign is quoted, and inside quotes a final
+			// backslash would escape the closing quote.
+			name:    "a key with a percent sign and a final backslash is refused",
+			keyPath: `/keys/id%1\`,
+			wantErr: `cannot pass the key path "/keys/id%1\\" to ssh: it ends in "\\"`,
+		},
+		{
+			name:    "a key with a percent sign ssh cannot read back is refused",
+			keyPath: `/keys/50% "prod".pem`,
+			wantErr: `cannot pass the key path "/keys/50% \"prod\".pem" to ssh: it contains "\""`,
+		},
+		{
+			// ssh expands ${NAME} in every identity file, -i included.
+			name:    "an environment reference in the key is refused",
+			keyPath: "/keys/${X}",
+			wantErr: `cannot pass the key path "/keys/${X}" to ssh: it contains "${"`,
+		},
+		{
+			name:       "an equals sign in the cache path is quoted",
+			cacheHome:  "/home/tester/a=b",
+			cfg:        &v1alpha1.SSHConfig{KnownHostsPolicy: "strict"},
+			want:       "yes",
+			knownHosts: `"/home/tester/a=b/holodeck/known_hosts"`,
+		},
+		{
+			name:       "the bastion hop gets a cache path with an equals sign quoted",
+			cacheHome:  "/home/tester/a=b",
+			cfg:        &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:       "yes",
+			knownHosts: `"/home/tester/a=b/holodeck/known_hosts"`,
+			proxy: func(string) string {
+				return `ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
+					` -o 'UserKnownHostsFile="/home/tester/a=b/holodeck/known_hosts"'` +
+					` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`
+			},
 		},
 		{
 			// OpenSSH keeps a backslash that does not start one of its
@@ -509,7 +616,7 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			want:       "yes",
 			knownHosts: `/home/tester/a\b/holodeck/known_hosts`,
 			proxy: func(string) string {
-				return `ssh -o IdentityFile=/keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
+				return `ssh -i /keys/id_test -p 22 -l tester -o StrictHostKeyChecking=yes` +
 					` -o 'UserKnownHostsFile=/home/tester/a\b/holodeck/known_hosts'` +
 					` -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9`
 			},
@@ -581,7 +688,11 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "ssh"), []byte(stub), 0o700)) //nolint:gosec // executable test stub
 			t.Setenv("PATH", bin)
 			t.Setenv("SSH_STUB_ARGS", argsFile)
-			m := command{log: logger.NewLogger(), cachePath: writeInstance(t, "198.51.100.7", "/keys/id_test", tc.cfg)}
+			keyPath := "/keys/id_test"
+			if tc.keyPath != "" {
+				keyPath = tc.keyPath
+			}
+			m := command{log: logger.NewLogger(), cachePath: writeInstance(t, "198.51.100.7", keyPath, tc.cfg)}
 
 			err = m.run(testInstanceID, nil)
 
@@ -601,11 +712,14 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			if tc.devNull {
 				knownHostsFile = "/dev/null"
 			}
-			want := []string{
-				"-i", "/keys/id_test",
-				"-o", "StrictHostKeyChecking=" + tc.want,
-				"-o", "UserKnownHostsFile=" + knownHostsFile,
+			want := []string{"-i", keyPath}
+			if tc.identity != nil {
+				want = append([]string(nil), tc.identity...)
 			}
+			want = append(want,
+				"-o", "StrictHostKeyChecking="+tc.want,
+				"-o", "UserKnownHostsFile="+knownHostsFile,
+			)
 			if tc.proxy != nil {
 				want = append(want, "-o", "ProxyCommand="+tc.proxy(knownHostsPath))
 			}
