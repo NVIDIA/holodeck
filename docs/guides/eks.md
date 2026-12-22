@@ -401,9 +401,9 @@ resource that is still there after the teardown fails the leak check with
 file stays, so `list` still shows the environment and the next `delete` finds
 it.
 
-The load balancer step fails with one of these errors for each load balancer
-whose target groups it could not list and each target group it could not
-delete:
+The load balancer step fails with one of these errors, one per line, for each
+load balancer whose target groups it could not list and each target group it
+could not delete:
 
 - `describe target groups of load balancer <arn>: <cause>`: the target group
   list failed, so the load balancer and its listeners stay, and the next
@@ -415,8 +415,9 @@ delete:
 - `delete target group <arn>: <cause>`: any other error, such as
   AccessDenied, which is not retried.
 
-Once its load balancer is gone, no later run finds a target group named in the
-last three, so delete it by hand.
+After any of the last three, no later run finds the target group unless a
+listener still forwards to it, and the leak check does not look for target
+groups, so delete the group by hand.
 
 `holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears that
 cluster down with the same steps; see
