@@ -224,6 +224,7 @@ func fakeOptions(f *awsfake.Fake) []AppOption {
 			pkgcleanup.WithEKSClient(f.EKS),
 			pkgcleanup.WithIAMClient(f.IAM),
 			pkgcleanup.WithELBClient(f.ELB),
+			pkgcleanup.WithSTSClient(f.STS),
 			pkgcleanup.WithSleep(func(ctx context.Context, _ time.Duration) error { return ctx.Err() }),
 			pkgcleanup.WithEKSWaiterDelay(time.Millisecond),
 		),

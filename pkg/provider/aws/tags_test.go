@@ -42,6 +42,7 @@ func TestNewConvertsStandardTags(t *testing.T) {
 	t.Setenv("GITHUB_RUN_NUMBER", "12")
 	t.Setenv("GITHUB_JOB", "j")
 	t.Setenv("GITHUB_RUN_ATTEMPT", "2")
+	t.Setenv("GITHUB_WORKFLOW_REF", "o/r/.github/workflows/e2e.yaml@refs/heads/main")
 
 	f := awsfake.New()
 	env := v1alpha1.Environment{}
@@ -67,5 +68,6 @@ func TestNewConvertsStandardTags(t *testing.T) {
 		tag("GitHubRunNumber", "12"),
 		tag("GitHubJob", "j"),
 		tag("GitHubRunAttempt", "2"),
+		tag("GitHubWorkflow", ".github/workflows/e2e.yaml"),
 	}, p.Tags)
 }

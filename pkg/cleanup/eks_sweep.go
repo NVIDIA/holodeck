@@ -49,40 +49,56 @@ const (
 type eksCluster struct {
 	status     v1alpha1.EKSStatus
 	extraRoles []string
+	// arn and tags are the cluster's, and nodegroups the node groups
+	// discovery described: what the ownership check of a VPC reads.
+	arn        string
+	tags       map[string]string
+	nodegroups []eksNodegroup
 }
 
-// TeardownEKSClustersInVPC tears down every EKS cluster in vpcID and reports
-// whether there was one. Each cluster goes through TeardownEKSCluster, which
-// lists its node groups itself, on a status built by discovery: the cluster,
-// its VPC and subnets, and its roles from the cluster's roleArn and the
-// nodeRole of each node group ListNodegroups returns, kept only when the ARN
-// path is /holodeck/. Then the VPC goes through the EKS VPC teardown, and
-// VerifyEKSTeardown checks each cluster's status. With no cluster in the
-// VPC, nothing is deleted. It stops at the first error.
+// eksNodegroup is a node group discovery described.
+type eksNodegroup struct {
+	name, arn string
+	tags      map[string]string
+}
+
+// findEKSClustersInVPC lists the clusters of the cleaner's region and
+// returns those in vpcID, each with the status discovery builds: the
+// cluster, its VPC and subnets, and its roles from the cluster's roleArn and
+// the nodeRole of each node group ListNodegroups returns, kept only when the
+// ARN path is /holodeck/.
 //
 // A caller whose eks:ListClusters is denied cannot see EKS: holodeck is open
 // source and each user runs it with their own AWS identity, which may hold
 // only the EC2 and ELB permissions of the cleanup before EKS support. It
-// gets a warning and reports no cluster, so DeleteVPCResources cleans the
-// VPC as that code did. That cannot delete a cluster it does not see:
-// deleting the subnets of a VPC that still holds a live EKS cluster fails
-// with DependencyViolation, so it is no worse than the code before EKS
-// support. Any other ListClusters error is returned. So is an AccessDenied
-// from describing a listed cluster or its node groups: the cluster is
-// visible, and its VPC must not be deleted blindly.
-func (c *Cleaner) TeardownEKSClustersInVPC(ctx context.Context, vpcID string) (bool, error) {
+// gets a warning and no cluster, so DeleteVPCResources cleans the VPC as
+// that code did. That cannot delete a cluster it does not see: deleting the
+// subnets of a VPC that still holds a live EKS cluster fails with
+// DependencyViolation, so it is no worse than the code before EKS support.
+// Any other ListClusters error is returned. So is an AccessDenied from
+// describing a listed cluster or its node groups: the cluster is visible,
+// and its VPC must not be deleted blindly.
+func (c *Cleaner) findEKSClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
 	names, err := c.eksClusterNames(ctx)
 	if isAccessDenied(err) {
 		c.log.Warning("VPC %s: eks:ListClusters is denied, so it is cleaned without looking for EKS clusters: %v", vpcID, err)
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	clusters, err := c.discoverEKSClusters(ctx, names, vpcID)
-	if err != nil {
-		return false, err
-	}
+	return c.discoverEKSClusters(ctx, names, vpcID)
+}
+
+// teardownEKSClusters tears down clusters, found in vpcID by
+// findEKSClustersInVPC, and reports whether there was one. Each cluster
+// goes through TeardownEKSCluster, which lists its node groups itself, on
+// the status discovery built. Then the VPC goes through the EKS VPC
+// teardown, and VerifyEKSTeardown checks each cluster's status. With no
+// cluster, nothing is deleted. It stops at the first error. A VPC cleanup
+// calls it only with what its scope verified, through clients that refuse
+// any other write.
+func (c *Cleaner) teardownEKSClusters(ctx context.Context, vpcID string, clusters []eksCluster) (bool, error) {
 	if len(clusters) == 0 {
 		return false, nil
 	}
@@ -192,6 +208,7 @@ func (c *Cleaner) discoverEKSCluster(ctx context.Context, name, vpcID string) (e
 		return eksCluster{}, false, err
 	}
 	var nodeRoles []string
+	var described []eksNodegroup
 	for _, ng := range nodegroups {
 		out, err := c.eks.DescribeNodegroup(ctx, &eks.DescribeNodegroupInput{
 			ClusterName: aws.String(name), NodegroupName: aws.String(ng),
@@ -207,12 +224,15 @@ func (c *Cleaner) discoverEKSCluster(ctx context.Context, name, vpcID string) (e
 		if out.Nodegroup == nil {
 			continue
 		}
+		described = append(described, eksNodegroup{
+			name: ng, arn: aws.ToString(out.Nodegroup.NodegroupArn), tags: out.Nodegroup.Tags,
+		})
 		role, ok := holodeckRoleName(aws.ToString(out.Nodegroup.NodeRole))
 		if ok && role != s.ClusterRoleName && !slices.Contains(nodeRoles, role) {
 			nodeRoles = append(nodeRoles, role)
 		}
 	}
-	cl := eksCluster{status: s}
+	cl := eksCluster{status: s, arn: aws.ToString(cluster.Arn), tags: cluster.Tags, nodegroups: described}
 	if len(nodeRoles) > 0 {
 		cl.status.NodeRoleName = nodeRoles[0]
 		cl.extraRoles = nodeRoles[1:]

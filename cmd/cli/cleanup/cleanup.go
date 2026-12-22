@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -40,6 +41,7 @@ const defaultCleanupTimeout = 75 * time.Minute
 type command struct {
 	log         *logger.FunLogger
 	region      string
+	account     string
 	forceDelete bool
 	timeout     time.Duration
 	// cleanerOpts are passed to the cleaner; tests inject fake clients.
@@ -64,7 +66,12 @@ func (m *command) build() *cli.Command {
 		Description: `Clean up AWS VPC resources by VPC ID.
 
 This command will:
-- Check GitHub job status (if GITHUB_TOKEN is set and tags are present)
+- Verify that the VPC and each resource in it belong to holodeck, to the
+  account of the credentials (--account pins it) and to the region, and
+  keep the VPC otherwise
+- Without --force, verify through the GitHub API (token from GITHUB_TOKEN,
+  API at GITHUB_API_URL, default https://api.github.com) that the GitHub
+  Actions run named by the VPC's tags finished, and keep the VPC otherwise
 - Delete all resources in the VPC including:
   * EC2 instances
   * Network interfaces in state available
@@ -84,6 +91,9 @@ Examples:
   # Force cleanup without job status check
   holodeck cleanup --force vpc-12345678
 
+  # Refuse unless the credentials are for account 123456789012
+  holodeck cleanup --account 123456789012 vpc-12345678
+
   # Clean up in a specific region
   holodeck cleanup --region us-west-2 vpc-12345678
 
@@ -99,8 +109,13 @@ Examples:
 			&cli.BoolFlag{
 				Name:        "force",
 				Aliases:     []string{"f"},
-				Usage:       "Force cleanup without checking job status",
+				Usage:       "Force cleanup without checking job status (ownership is still verified)",
 				Destination: &m.forceDelete,
+			},
+			&cli.StringFlag{
+				Name:        "account",
+				Usage:       "AWS account ID the credentials must belong to",
+				Destination: &m.account,
 			},
 			&cli.DurationFlag{
 				Name:        "timeout",
@@ -146,7 +161,11 @@ func (m *command) run(cmd *cli.Command) error {
 	defer stop()
 
 	// Create the cleaner
-	cleaner, err := pkgcleanup.New(m.log, region, m.cleanerOpts...)
+	opts := append(slices.Clone(m.cleanerOpts),
+		pkgcleanup.WithGitHubToken(os.Getenv("GITHUB_TOKEN")),
+		pkgcleanup.WithGitHubAPI(os.Getenv("GITHUB_API_URL"), nil),
+		pkgcleanup.WithAccount(m.account))
+	cleaner, err := pkgcleanup.New(m.log, region, opts...)
 	if err != nil {
 		return fmt.Errorf("failed to create cleaner: %w", err)
 	}

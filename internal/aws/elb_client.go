@@ -33,6 +33,9 @@ type ELBClient interface {
 		optFns ...func(*elasticloadbalancing.Options)) (*elasticloadbalancing.DescribeLoadBalancersOutput, error)
 	DeleteLoadBalancer(ctx context.Context, params *elasticloadbalancing.DeleteLoadBalancerInput,
 		optFns ...func(*elasticloadbalancing.Options)) (*elasticloadbalancing.DeleteLoadBalancerOutput, error)
+	// DescribeTags reads the tags that tell whose a load balancer is.
+	DescribeTags(ctx context.Context, params *elasticloadbalancing.DescribeTagsInput,
+		optFns ...func(*elasticloadbalancing.Options)) (*elasticloadbalancing.DescribeTagsOutput, error)
 }
 
 // Ensure *elasticloadbalancing.Client implements ELBClient at compile time.

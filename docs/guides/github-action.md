@@ -37,7 +37,9 @@ The action has two operating modes, controlled by the `action` input:
 | `vsphere_password` | No | — | vSphere/vCenter password. |
 | `vpc_ids` | No | — | Space-separated VPC IDs to clean up. Required when `action` is `cleanup`. |
 | `aws_region` | No | — | AWS region for VPC cleanup operations. |
-| `force_cleanup` | No | `false` | When `true`, skip GitHub job status checks and force-delete VPC resources. |
+| `force_cleanup` | No | `false` | When `true`, skip the GitHub run check. Ownership, account and region are still verified. |
+| `github_token` | No | `${{ github.token }}` | Token the cleanup mode reads each VPC's GitHub Actions run with. It needs `actions: read` on the repository that ran it. |
+| `aws_account_id` | No | | AWS account ID the credentials must belong to in cleanup mode. When they belong to another account, every VPC is kept. |
 
 ## Basic Usage: Provision, Test, Auto-Cleanup
 
@@ -264,6 +266,9 @@ on:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read # github_token reads the run of each VPC
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -279,9 +284,22 @@ jobs:
           force_cleanup: ${{ github.event.inputs.force || 'false' }}
 ```
 
-When `force_cleanup` is `false` (the default), Holodeck checks the GitHub
-job status associated with each VPC before deleting it. Set `force_cleanup`
-to `true` to skip that check and delete resources unconditionally.
+Before it deletes anything in a VPC, the cleanup verifies that the VPC and
+every resource in it belong to Holodeck, to the account of the credentials
+(and to `aws_account_id` when set) and to `aws_region`, and keeps the VPC
+otherwise. When `force_cleanup` is `false` (the default), it also reads, with
+`github_token`, the GitHub Actions run that the VPC's tags name, and deletes
+only when that run and every job of its tagged and latest attempts completed.
+The default `github_token` needs `permissions: actions: read` on the job, as
+in the example above. Without it the API answers 403 or 404, the error names
+the missing permission, every VPC is kept and the step fails. A spent API
+rate limit and a deleted run keep the VPC too. The error names a rate limit
+when GitHub marks it as one, by status, header or error message, and names
+both causes of a 404. A missing tag and any answer it cannot verify keep the
+VPC as well. On GitHub Enterprise Server the cleanup asks the instance's API,
+which `GITHUB_API_URL` names. Set `force_cleanup` to `true` to skip the run
+check. See
+[cleanup](../commands/cleanup.md#ownership) for each check.
 
 For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
 (load balancers, node groups, the cluster, its owned volumes and its
@@ -298,8 +316,9 @@ action then only sweeps those roles.
 
 Cleanup mode needs the EC2 and ELB permissions it needed before EKS support,
 and also `ec2:DeleteNetworkInterface` for the network interfaces in state
-`available`. When that one is denied, it warns and goes on with the remaining
-steps. The EKS and IAM read actions below are optional: without them it warns
+`available` and `elasticloadbalancing:DescribeTags`. When a delete is denied,
+the cleanup of that VPC stops with the error; a later run resumes it. The EKS
+and IAM read actions below are optional: without them it warns
 and cleans as before; with them it also tears down the EKS clusters in each
 VPC and sweeps the orphaned roles.
 

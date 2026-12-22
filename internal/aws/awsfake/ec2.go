@@ -104,6 +104,9 @@ func (f *FakeEC2) DescribeVpcs(ctx context.Context, params *ec2.DescribeVpcsInpu
 			out = append(out, *v)
 		}
 	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
+	}
 	return &ec2.DescribeVpcsOutput{Vpcs: out}, nil
 }
 
@@ -179,6 +182,9 @@ func (f *FakeEC2) DescribeSubnets(ctx context.Context, params *ec2.DescribeSubne
 		for _, sn := range f.store.Subnets {
 			out = append(out, *sn)
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeSubnetsOutput{Subnets: out}, nil
 }
@@ -278,6 +284,9 @@ func (f *FakeEC2) DescribeInternetGateways(ctx context.Context, params *ec2.Desc
 				out = append(out, *igw)
 			}
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeInternetGatewaysOutput{InternetGateways: out}, nil
 }
@@ -397,6 +406,9 @@ func (f *FakeEC2) DescribeRouteTables(ctx context.Context, params *ec2.DescribeR
 			}
 		}
 	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
+	}
 	return &ec2.DescribeRouteTablesOutput{RouteTables: out}, nil
 }
 
@@ -489,6 +501,9 @@ func (f *FakeEC2) DescribeSecurityGroups(ctx context.Context, params *ec2.Descri
 			out = append(out, *sg)
 		}
 	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
+	}
 	return &ec2.DescribeSecurityGroupsOutput{SecurityGroups: out}, nil
 }
 
@@ -511,6 +526,9 @@ func (f *FakeEC2) RevokeSecurityGroupEgress(ctx context.Context, params *ec2.Rev
 	f.store.record("RevokeSecurityGroupEgress", params)
 	if err := f.store.failure("RevokeSecurityGroupEgress"); err != nil {
 		return nil, err
+	}
+	if sg, ok := f.store.SecurityGroups[aws.ToString(params.GroupId)]; ok {
+		sg.IpPermissionsEgress = nil
 	}
 	return &ec2.RevokeSecurityGroupEgressOutput{Return: aws.Bool(true)}, nil
 }
@@ -622,14 +640,24 @@ func (f *FakeEC2) DescribeInstances(ctx context.Context, params *ec2.DescribeIns
 			insts = append(insts, *inst)
 		}
 	} else {
+		// Honour only the "vpc-id" and "instance-state-name" filters.
+		vpcIDs := filterValues(params.Filters, "vpc-id")
+		states := filterValues(params.Filters, "instance-state-name")
 		for _, inst := range f.store.Instances {
+			if len(vpcIDs) > 0 && !slices.Contains(vpcIDs, aws.ToString(inst.VpcId)) {
+				continue
+			}
+			if len(states) > 0 && (inst.State == nil || !slices.Contains(states, string(inst.State.Name))) {
+				continue
+			}
 			insts = append(insts, *inst)
 		}
 	}
-	// Group into a single reservation (matches the provider's single-page reads).
+	// Group into a single reservation (matches the provider's single-page
+	// reads) of the store's account.
 	return &ec2.DescribeInstancesOutput{
 		Reservations: []ec2types.Reservation{
-			{ReservationId: aws.String("r-fake"), Instances: insts},
+			{ReservationId: aws.String("r-fake"), OwnerId: aws.String(f.store.account), Instances: insts},
 		},
 	}, nil
 }
@@ -823,17 +851,28 @@ func (f *FakeEC2) DescribeNetworkInterfaces(ctx context.Context, params *ec2.Des
 			}
 		}
 	case len(params.Filters) > 0:
+		// Honour only the "vpc-id" and "group-id" filters.
 		vpcID := filterValue(params.Filters, "vpc-id")
+		groupID := filterValue(params.Filters, "group-id")
 		for id, ni := range f.store.NetworkInterfaces {
-			if vpcID == "" || aws.ToString(ni.VpcId) == vpcID {
-				out = append(out, *ni)
-				f.advanceENIDrain(id)
+			if vpcID != "" && aws.ToString(ni.VpcId) != vpcID {
+				continue
 			}
+			if groupID != "" && !slices.ContainsFunc(ni.Groups, func(g ec2types.GroupIdentifier) bool {
+				return aws.ToString(g.GroupId) == groupID
+			}) {
+				continue
+			}
+			out = append(out, *ni)
+			f.advanceENIDrain(id)
 		}
 	default:
 		for _, ni := range f.store.NetworkInterfaces {
 			out = append(out, *ni)
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeNetworkInterfacesOutput{NetworkInterfaces: out}, nil
 }
@@ -883,15 +922,28 @@ func (f *FakeEC2) DeleteNetworkInterface(ctx context.Context, params *ec2.Delete
 
 // SeedNetworkInterface adds a network interface in vpcID with the given
 // status, e.g. an "available" interface the VPC CNI leaked, and returns its id.
+// As in EC2, the interface is in a subnet: the VPC's subnet with the lowest
+// ID, or none when the VPC has no subnet.
 func (s *Store) SeedNetworkInterface(vpcID string, status ec2types.NetworkInterfaceStatus) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var subnets []string
+	for id, sn := range s.Subnets {
+		if aws.ToString(sn.VpcId) == vpcID {
+			subnets = append(subnets, id)
+		}
+	}
+	slices.Sort(subnets)
 	id := s.nextID("eni")
-	s.NetworkInterfaces[id] = &ec2types.NetworkInterface{
+	eni := &ec2types.NetworkInterface{
 		NetworkInterfaceId: aws.String(id),
 		VpcId:              aws.String(vpcID),
 		Status:             status,
 	}
+	if len(subnets) > 0 {
+		eni.SubnetId = aws.String(subnets[0])
+	}
+	s.NetworkInterfaces[id] = eni
 	return id
 }
 

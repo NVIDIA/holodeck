@@ -16,11 +16,14 @@
 # Usage: select-stale-vpcs.sh <min-age-hours>
 #
 # Prints, space-separated on stdout, the IDs of the VPCs in $AWS_REGION
-# tagged Project=holodeck, Environment=cicd that hold no EKS cluster created
-# and no non-terminated instance launched less than <min-age-hours> ago. A
-# VPC with neither is a leak and is selected. Skipped VPCs are logged on
-# stderr. The EKS clusters are listed only when there is a VPC to check; a
-# cluster deleted between list-clusters and describe-cluster is skipped.
+# tagged Project=holodeck, Environment=cicd, a non-empty GitHubRepository and
+# a non-empty GitHubRunId that hold no EKS cluster created and no
+# non-terminated instance launched less than <min-age-hours> ago. A VPC with
+# neither is a leak and is selected. A VPC without the two GitHub tags was not
+# created by a GitHub Actions run and is never selected. Skipped VPCs are
+# logged on stderr. The EKS clusters are listed only when there is a VPC to
+# check; a cluster deleted between list-clusters and describe-cluster is
+# skipped.
 # When list-clusters fails with AccessDeniedException, one warning is
 # printed on stderr and the VPCs are selected by their instances alone.
 #
@@ -86,6 +89,7 @@ fi
 
 if ! vpc_ids=$(aws ec2 describe-vpcs --region "$AWS_REGION" \
 	--filters "Name=tag:Project,Values=holodeck" "Name=tag:Environment,Values=cicd" \
+	"Name=tag:GitHubRepository,Values=?*" "Name=tag:GitHubRunId,Values=?*" \
 	--query "Vpcs[].VpcId" --output text); then
 	die 3 "aws ec2 describe-vpcs failed in $AWS_REGION"
 fi

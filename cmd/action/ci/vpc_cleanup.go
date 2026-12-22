@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/NVIDIA/holodeck/internal/logger"
@@ -35,11 +36,13 @@ func RunCleanup(log *logger.FunLogger) error {
 }
 
 // runCleanup is RunCleanup on the runner: its cleaner gets the runner's
-// cleaner options. It cleans up each VPC in INPUT_VPC_IDS (which may be
-// empty), then deletes the IAM roles of eks clusters that are gone
-// (SweepOrphanEKSRoles with OrphanRoleFloor), also when a VPC failed. A
-// sweep whose iam:ListRoles is denied is skipped with a warning and does not
-// fail the run.
+// cleaner options and STS client, the GitHub token of INPUT_GITHUB_TOKEN
+// (else GITHUB_TOKEN), the GitHub API of GITHUB_API_URL and the account of
+// INPUT_AWS_ACCOUNT_ID. It cleans up
+// each VPC in INPUT_VPC_IDS (which may be empty), then deletes the IAM roles
+// of eks clusters that are gone (SweepOrphanEKSRoles with OrphanRoleFloor),
+// also when a VPC failed. A sweep whose iam:ListRoles is denied is skipped
+// with a warning and does not fail the run.
 func (r *runner) runCleanup() error {
 	r.log.Info("Running VPC Cleanup action")
 
@@ -71,8 +74,21 @@ func (r *runner) runCleanup() error {
 	// Check force cleanup flag
 	forceCleanup := os.Getenv("INPUT_FORCE_CLEANUP") == "true"
 
+	token := os.Getenv("INPUT_GITHUB_TOKEN")
+	if token == "" {
+		token = os.Getenv("GITHUB_TOKEN")
+	}
+	opts := slices.Clone(r.cleanerOpts)
+	if r.sts != nil {
+		opts = append(opts, cleanuppkg.WithSTSClient(r.sts))
+	}
+	opts = append(opts,
+		cleanuppkg.WithGitHubToken(token),
+		cleanuppkg.WithGitHubAPI(os.Getenv("GITHUB_API_URL"), nil),
+		cleanuppkg.WithAccount(os.Getenv("INPUT_AWS_ACCOUNT_ID")))
+
 	// Create the cleaner
-	cleaner, err := cleanuppkg.New(r.log, region, r.cleanerOpts...)
+	cleaner, err := cleanuppkg.New(r.log, region, opts...)
 	if err != nil {
 		return fmt.Errorf("failed to create cleaner: %w", err)
 	}

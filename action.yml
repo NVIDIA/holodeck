@@ -35,9 +35,16 @@ inputs:
     description: 'AWS region for cleanup operations'
     required: false
   force_cleanup:
-    description: 'Force cleanup without checking GitHub job status'
+    description: 'Force cleanup without checking GitHub job status; ownership, account and region are still verified'
     required: false
     default: 'false'
+  github_token:
+    description: 'Token to read the GitHub Actions run of each VPC with (cleanup mode). Grant the job permissions: actions: read; without it every VPC is kept and the step fails'
+    required: false
+    default: ${{ github.token }}
+  aws_account_id:
+    description: 'AWS account ID the credentials must belong to (cleanup mode)'
+    required: false
   aws_access_key_id:
     description: 'AWS Access Key ID'
     required: false

@@ -110,6 +110,11 @@ type Store struct {
 	Listeners         map[string]*elbv2types.Listener
 	RegisteredTargets map[string][]elbv2types.TargetDescription
 
+	// Tags of the ELBv2 load balancers and target groups, keyed by ARN, and
+	// of the Classic load balancers, keyed by name: DescribeTags reads them.
+	ELBv2Tags               map[string][]elbv2types.Tag
+	ClassicLoadBalancerTags map[string][]elbtypes.Tag
+
 	// SSM parameters.
 	Parameters map[string]string
 
@@ -234,6 +239,8 @@ func newStore() *Store {
 		nodegroupPolls:       map[string]int{},
 		clusterEndpoints:     map[string]clusterEndpoint{},
 	}
+	s.ELBv2Tags = map[string][]elbv2types.Tag{}
+	s.ClassicLoadBalancerTags = map[string][]elbtypes.Tag{}
 	s.seed()
 	return s
 }
@@ -388,6 +395,16 @@ func (s *Store) SeedDrainingENI(vpcID string, blockingPolls int) string {
 	}
 	s.eniDraining[id] = blockingPolls
 	return id
+}
+
+// ownerOf returns owner, or the store's account when owner is nil: the fake
+// reports its account as the owner of an EC2 resource that does not set
+// one. Callers must hold mu.
+func (s *Store) ownerOf(owner *string) *string {
+	if owner != nil {
+		return owner
+	}
+	return aws.String(s.account)
 }
 
 // failure pops and returns the next injected error for method (FIFO), or nil.

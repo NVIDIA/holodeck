@@ -29,6 +29,7 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	ekstypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -67,6 +68,7 @@ func fakeClients(f *awsfake.Fake) []cleanup.CleanerOption {
 		cleanup.WithEKSClient(f.EKS),
 		cleanup.WithIAMClient(f.IAM),
 		cleanup.WithELBClient(f.ELB),
+		cleanup.WithSTSClient(f.STS),
 	}
 }
 
@@ -124,12 +126,16 @@ type workload struct {
 func seedWorkload(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus) workload {
 	t.Helper()
 	ctx := t.Context()
+	// The tags are those the AWS Load Balancer Controller and the
+	// Kubernetes cloud provider give what they make for the cluster.
 	tg, err := f.ELBv2.CreateTargetGroup(ctx, &elasticloadbalancingv2.CreateTargetGroupInput{
 		Name: aws.String(s.ClusterName + "-tg"), VpcId: aws.String(s.VpcID),
+		Tags: []elbv2types.Tag{{Key: aws.String("elbv2.k8s.aws/cluster"), Value: aws.String(s.ClusterName)}},
 	})
 	require.NoError(t, err)
 	lb, err := f.ELBv2.CreateLoadBalancer(ctx, &elasticloadbalancingv2.CreateLoadBalancerInput{
 		Name: aws.String(s.ClusterName + "-nlb"), Subnets: s.SubnetIDs, Type: elbv2types.LoadBalancerTypeEnumNetwork,
+		Tags: []elbv2types.Tag{{Key: aws.String("kubernetes.io/cluster/" + s.ClusterName), Value: aws.String("owned")}},
 	})
 	require.NoError(t, err)
 	arn := aws.ToString(lb.LoadBalancers[0].LoadBalancerArn)
@@ -143,7 +149,8 @@ func seedWorkload(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus) workload 
 	})
 	require.NoError(t, err)
 	classic := s.ClusterName + "-classic"
-	f.Store.SeedClassicLoadBalancer(s.VpcID, classic)
+	f.Store.SeedClassicLoadBalancer(s.VpcID, classic,
+		elbtypes.Tag{Key: aws.String("kubernetes.io/cluster/" + s.ClusterName), Value: aws.String("owned")})
 	return workload{nlbARN: arn, classicName: classic, volumeID: seedClusterVolume(f, s.ClusterName, "owned")}
 }
 
