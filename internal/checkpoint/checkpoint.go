@@ -197,6 +197,10 @@ type Store struct {
 	base string
 	// uid is the owner every checkpoint directory and file must have.
 	uid int
+	// beforeOpen, when set, runs after the checkpoint directory or file
+	// name passed its checks and before it is opened. Tests use it to
+	// change what was checked.
+	beforeOpen func(name string)
 }
 
 // NewStore returns a store under base, an absolute directory the runner
@@ -289,9 +293,10 @@ func (s Store) openCheckpoint(store *os.Root, handle string) (*Checkpoint, error
 		return nil, err
 	}
 	return &Checkpoint{
-		dir:  filepath.Join(s.base, StoreDir, handle),
-		root: root,
-		uid:  s.uid,
+		dir:        filepath.Join(s.base, StoreDir, handle),
+		root:       root,
+		uid:        s.uid,
+		beforeOpen: s.beforeOpen,
 	}, nil
 }
 
@@ -306,6 +311,9 @@ func (s Store) openDir(parent *os.Root, name string) (*os.Root, error) {
 	if err := checkOwned("checkpoint directory "+name, info, s.uid, true); err != nil {
 		return nil, err
 	}
+	if s.beforeOpen != nil {
+		s.beforeOpen(name)
+	}
 	root, err := parent.OpenRoot(name)
 	if err != nil {
 		return nil, fmt.Errorf("open checkpoint directory %s: %w", name, err)
@@ -315,11 +323,18 @@ func (s Store) openDir(parent *os.Root, name string) (*os.Root, error) {
 		_ = root.Close()
 		return nil, fmt.Errorf("checkpoint directory %s: %w", name, err)
 	}
-	if !os.SameFile(info, opened) {
+	if !openedIsChecked(info, opened, s.uid, true) {
 		_ = root.Close()
 		return nil, fmt.Errorf("checkpoint directory %s changed while it was opened", name)
 	}
 	return root, nil
+}
+
+// openedIsChecked reports whether opened, the file or directory an open
+// returned, is checked, the one that passed checkOwned with uid and dir
+// before the open.
+func openedIsChecked(checked, opened fs.FileInfo, uid int, dir bool) bool {
+	return os.SameFile(checked, opened)
 }
 
 // checkBase returns an error unless base is an absolute, clean path whose
@@ -354,6 +369,8 @@ type Checkpoint struct {
 	root *os.Root
 	uid  int
 	rec  record
+	// beforeOpen is the store's beforeOpen.
+	beforeOpen func(name string)
 }
 
 // Binding returns the binding the checkpoint records.
@@ -420,6 +437,9 @@ func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.beforeOpen != nil {
+		c.beforeOpen(name)
+	}
 	f, err := c.root.Open(name)
 	if err != nil {
 		return nil, fmt.Errorf("open checkpoint file %s: %w", name, err)
@@ -429,7 +449,7 @@ func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint file %s: %w", name, err)
 	}
-	if !os.SameFile(checked, opened) {
+	if !openedIsChecked(checked, opened, c.uid, false) {
 		return nil, fmt.Errorf("checkpoint file %s changed while it was opened", name)
 	}
 	data, err := io.ReadAll(f)
