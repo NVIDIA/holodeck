@@ -53,49 +53,33 @@ const (
 	clusterTagPrefix = "kubernetes.io/cluster/"
 )
 
-// TeardownEKS deletes an eks environment: what its workloads left in its VPC,
-// its node groups, cluster, owned volumes and IAM roles (TeardownEKSCluster),
-// then its VPC, and finally runs VerifyEKSTeardown. Every destructive call
-// targets a resource that the VPC filter, the
-// kubernetes.io/cluster/<cluster>=owned tag or an ID recorded in s selects.
-// Each step describes before it deletes and treats NotFound as done, so a
-// second run is a no-op and a re-run after a failure continues where the
-// first one stopped. It stops at the first error.
+// TeardownEKS deletes the eks environment named owner that s records. It
+// first checks, with read-only calls, that every resource s records is the
+// environment's and that the environment's VPC and cluster hold nothing s
+// does not record (checkEKSOwnership). Any disagreement stops it before the
+// first delete with an *OwnershipError that lists them all. Then it deletes
+// what its workloads left in its VPC, its node groups, cluster, owned
+// volumes and IAM roles (TeardownEKSCluster), then its VPC, and finally runs
+// VerifyEKSTeardown. Every destructive call targets a resource that the
+// checked VPC, the kubernetes.io/cluster/<cluster>=owned tag or an ID
+// recorded in s selects. Each step describes before it deletes and treats
+// NotFound as done, so a second run is a no-op and a re-run after a failure
+// continues where the first one stopped. It stops at the first error.
 //
-// When s records a VPC but no cluster, the clusters in that VPC are torn
-// down first, found as a VPC cleanup finds them, and each is
-// leak-checked with the rest: CreateCluster can make a cluster while its
-// caller sees an error, or the caller can be killed during the call, and the
-// name is then never recorded. A cluster in the environment's own VPC is the
-// environment's. A failed discovery deletes nothing and reads
-// "find eks clusters in vpc <vpc>: <cause>". An eks:ListClusters
-// AccessDenied fails it too, unlike in a VPC cleanup: the caller
-// created an eks environment, so it must be able to see EKS, and a cluster
-// that this discovery missed would keep billing.
-func (c *Cleaner) TeardownEKS(ctx context.Context, s *v1alpha1.EKSStatus) error {
-	var unrecorded []eksCluster
-	if s.VpcID != "" && s.ClusterName == "" {
-		found, err := c.eksClustersInVPC(ctx, s.VpcID)
-		if err != nil {
-			return fmt.Errorf("find eks clusters in vpc %s: %w", s.VpcID, err)
-		}
-		unrecorded = found
-	}
-	for i := range unrecorded {
-		if err := c.teardownDiscoveredEKSCluster(ctx, &unrecorded[i]); err != nil {
-			return err
-		}
+// owner is the environment name, which the eks provider sets as the Name
+// tag of everything it creates. The provider records the cluster and node
+// group names before it creates them, so a create call that made a resource
+// although it returned an error, or a process killed during one, leaves
+// nothing the status does not name.
+func (c *Cleaner) TeardownEKS(ctx context.Context, s *v1alpha1.EKSStatus, owner string) error {
+	if err := c.checkEKSOwnership(ctx, s, owner); err != nil {
+		return err
 	}
 	if err := c.TeardownEKSCluster(ctx, s); err != nil {
 		return err
 	}
 	if err := c.teardownEKSVPC(ctx, s); err != nil {
 		return err
-	}
-	for i := range unrecorded {
-		if err := c.VerifyEKSTeardown(ctx, &unrecorded[i].status); err != nil {
-			return err
-		}
 	}
 	return c.VerifyEKSTeardown(ctx, s)
 }

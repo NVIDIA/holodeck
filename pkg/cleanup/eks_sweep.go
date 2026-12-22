@@ -35,12 +35,15 @@ import (
 // may delete it as an orphan: older than any create still in progress.
 const OrphanRoleFloor = 6 * time.Hour
 
-// The IAM path and role tags the eks provider sets (pkg/provider/eks
-// RolePath, TagCluster and TagRegion; that package imports this one).
+// The IAM path, role name suffixes and role tags the eks provider sets
+// (pkg/provider/eks RolePath, ClusterRoleName, NodeRoleName, TagCluster and
+// TagRegion; that package imports this one).
 const (
-	eksRolePath       = "/holodeck/"
-	eksRoleTagCluster = "holodeck.nvidia.com/cluster"
-	eksRoleTagRegion  = "holodeck.nvidia.com/region"
+	eksRolePath          = "/holodeck/"
+	eksClusterRoleSuffix = "-eks-cluster"
+	eksNodeRoleSuffix    = "-eks-node"
+	eksRoleTagCluster    = "holodeck.nvidia.com/cluster"
+	eksRoleTagRegion     = "holodeck.nvidia.com/region"
 )
 
 // eksCluster is what discovery found of one cluster in a VPC: a status for
@@ -132,17 +135,6 @@ func (c *Cleaner) teardownDiscoveredEKSCluster(ctx context.Context, cl *eksClust
 		}
 	}
 	return nil
-}
-
-// eksClustersInVPC lists the clusters in the cleaner's region and returns
-// those in vpcID (eksClusterNames, then discoverEKSClusters). Every error,
-// an AccessDenied included, is returned.
-func (c *Cleaner) eksClustersInVPC(ctx context.Context, vpcID string) ([]eksCluster, error) {
-	names, err := c.eksClusterNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.discoverEKSClusters(ctx, names, vpcID)
 }
 
 // eksClusterNames returns the names of the clusters in the cleaner's region.

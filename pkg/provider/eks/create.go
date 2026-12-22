@@ -26,7 +26,8 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/provider/envcache"
 )
 
-// Create provisions the environment in spec.eks.region: it resolves the
+// Create provisions the environment in spec.eks.region. It refuses an
+// environment without metadata.name before any call. Then it resolves the
 // node groups' AMI types (read-only, so a rejection comes before anything is
 // created), then creates the network, the IAM roles, the cluster and the
 // node groups, waiting for each to be ACTIVE. When a node group has an
@@ -36,6 +37,11 @@ import (
 // Available. The cache records every ID as soon as its create call returns
 // (checkpoint); on a failure everything it records is torn down (runSteps).
 func (p *Provider) Create() error {
+	// Every resource carries the environment name as its Name tag, and the
+	// teardown checks ownership by it, refusing an empty one.
+	if p.env.Name == "" {
+		return fmt.Errorf("create eks environment %s: the environment has no metadata.name", p.clusterName)
+	}
 	ctx := context.Background()
 	if err := p.ensureClients(ctx); err != nil {
 		return fmt.Errorf("create eks environment %s: %w", p.clusterName, err)
