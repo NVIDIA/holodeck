@@ -157,7 +157,8 @@ func removeWorkspaceFile(ws, name string) error {
 
 // environmentRegion is the region env's resources live in: for eks the
 // status.eks.region the provider recorded, else spec.eks.region; for aws the
-// region the provider acts in (aws.Region, which AWS_REGION overrides).
+// region the provider acts in (aws.Region: the region env's status
+// records, else AWS_REGION, else the spec's).
 func environmentRegion(env *v1alpha1.Environment) string {
 	if env.Spec.Provider == v1alpha1.ProviderEKS {
 		if env.Status.EKS != nil && env.Status.EKS.Region != "" {
