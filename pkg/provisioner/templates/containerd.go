@@ -219,21 +219,31 @@ const containerdSourceRuntimeFuncs = `
 # holodeck_install_runc URL SHA256 PREVIOUS_SHA256 DEST WORK_DIR
 # Installs the runc binary at URL to DEST once its SHA-256 matches SHA256.
 # DEST is examined as root, since the calling user may not be able to search
-# its directory. An existing DEST is kept when it matches SHA256 with root
-# ownership and mode 0755. It is replaced only when it matches SHA256 or one
-# of the space-separated PREVIOUS_SHA256 digests, the releases earlier
-# holodeck versions installed. Any other file, or one whose digest cannot be
-# computed, stops the install, so a runtime holodeck did not install is never
-# overwritten. A missing directory for DEST is created with mode 0755; an
-# existing one keeps its mode.
+# its directory. sudo exits 1 when it refuses a command, as a false test
+# does, so each check prints what it found; a check that fails or prints
+# nothing known stops the install. An existing DEST is kept when it matches
+# SHA256 with root ownership and mode 0755. It is replaced only when it
+# matches SHA256 or one of the space-separated PREVIOUS_SHA256 digests, the
+# releases earlier holodeck versions installed. Any other file, or one whose
+# digest cannot be computed, stops the install, so a runtime holodeck did not
+# install is never overwritten. A missing directory for DEST is created with
+# mode 0755; an existing one keeps its mode.
 holodeck_install_runc() {
     local url="$1" want="$2" prev="$3" dest="$4" work="$5"
-    local have staged dir
-    if sudo test -L "$dest" || { sudo test -e "$dest" && ! sudo test -f "$dest"; }; then
-        holodeck_error 5 "$COMPONENT" "${dest} exists and is not a regular file" \
-            "Remove ${dest}, then rerun the installer"
-    fi
-    if sudo test -f "$dest"; then
+    local kind have staged dir
+    kind=$(sudo sh -c 'if [ -L "$1" ]; then echo link; elif [ -f "$1" ]; then echo file; elif [ -e "$1" ]; then echo other; else echo none; fi' sh "$dest") || kind=""
+    case "$kind" in
+        none|file) ;;
+        link|other)
+            holodeck_error 5 "$COMPONENT" "${dest} exists and is not a regular file" \
+                "Remove ${dest}, then rerun the installer"
+            ;;
+        *)
+            holodeck_error 5 "$COMPONENT" "Cannot examine ${dest} as root" \
+                "Check that the provisioning user can run sh with sudo, then rerun"
+            ;;
+    esac
+    if [[ "$kind" == file ]]; then
         if ! have=$(sudo sha256sum "$dest") || [[ ! "${have%% *}" =~ ^[0-9a-f]{64}$ ]]; then
             holodeck_error 5 "$COMPONENT" "Cannot compute the sha256 of ${dest}" \
                 "Check that root can read ${dest}, or move it aside, then rerun"
@@ -260,9 +270,19 @@ holodeck_install_runc() {
         holodeck_error 5 "$COMPONENT" "runc download ${url} has sha256 ${have}, expected ${want}"
     fi
     dir=$(dirname "$dest")
-    if ! sudo test -d "$dir"; then
-        sudo install -d -m 0755 "$dir"
-    fi
+    kind=$(sudo sh -c 'if [ -d "$1" ]; then echo dir; elif [ -e "$1" ] || [ -L "$1" ]; then echo other; else echo none; fi' sh "$dir") || kind=""
+    case "$kind" in
+        dir) ;;
+        none) sudo install -d -m 0755 "$dir" ;;
+        other)
+            holodeck_error 5 "$COMPONENT" "${dir} exists and is not a directory" \
+                "Move ${dir} aside, then rerun the installer"
+            ;;
+        *)
+            holodeck_error 5 "$COMPONENT" "Cannot examine ${dir} as root" \
+                "Check that the provisioning user can run sh with sudo, then rerun"
+            ;;
+    esac
     sudo install -m 0755 "$staged" "${dest}.holodeck-new"
     sudo mv -f "${dest}.holodeck-new" "$dest"
     holodeck_log "INFO" "$COMPONENT" "Installed runc at ${dest} (sha256 ${want})"
