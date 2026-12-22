@@ -833,16 +833,22 @@ users:
 // whose mode cannot be changed as the caller does not own it, is not
 // written in place, and any other rename failure is returned; either way
 // the directory is as it was.
+// A second link made after the check is caught when the file is opened.
 // Mutations: return every rename error -> the EBUSY and EXDEV rows RED;
 // write in place without the link check -> the hard-link row rewrites the
 // other checkout -> RED; write in place without truncating -> the file
 // keeps the tail of the stale kubeconfig -> RED; truncate before changing
-// the mode -> the not-owned row empties the kubeconfig -> RED.
+// the mode -> the not-owned row empties the kubeconfig -> RED; compare only
+// the device and inode of the file opened -> the row with a second link
+// made after the check writes the kubeconfig through it -> RED.
 func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 	tests := []struct {
 		name   string
 		errno  syscall.Errno
 		before func(t *testing.T, dest string, other checkout)
+		// afterCheck runs after the kubeconfig is checked, before it is
+		// opened to be written in place.
+		afterCheck func(t *testing.T, dest string, other checkout)
 		// notOwned: changing the mode of the existing kubeconfig fails, as
 		// it does for a file of another user that the caller may write.
 		notOwned bool
@@ -859,6 +865,14 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 				require.NoError(t, os.Link(other.kubeconfig(), dest))
 			},
 			wantErr: func(dest string) string { return dest + " has 2 links" },
+		},
+		{
+			name:  "a mount point given a second link after the check",
+			errno: syscall.EBUSY,
+			afterCheck: func(t *testing.T, dest string, other checkout) {
+				require.NoError(t, os.Link(dest, filepath.Join(filepath.Dir(other.dir), "second-link")))
+			},
+			wantErr: func(dest string) string { return dest + " changed while it was opened" },
 		},
 		{
 			name:     "a mount point of another user",
@@ -891,6 +905,9 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 				tmp = oldname
 				return rename(oldname, newname)
 			}}
+			if tc.afterCheck != nil {
+				hooks.beforeOpenFile = func() { tc.afterCheck(t, ws.kubeconfig(), other) }
+			}
 			if tc.notOwned {
 				hooks.chmod = func(f *os.File, mode fs.FileMode) error {
 					info, err := f.Stat()
@@ -934,11 +951,13 @@ func TestKubeconfigReplaceWritesInPlaceWhenTheRenameCannot(t *testing.T) {
 // TestKubeconfigReadRefusesAFileSwappedAfterTheCheck: when the kubeconfig
 // passes its checks and is then replaced, before it is opened, by a hard
 // link to another checkout's kubeconfig, a symbolic link to another file in
-// the same directory, or a FIFO, read fails without waiting and returns
-// nothing.
+// the same directory, or a FIFO, or is given a second link, read fails
+// without waiting and returns nothing.
 // Mutations: drop the comparison of the file opened with the file checked
 // -> the link rows read the other file and the FIFO row reads nothing ->
-// RED; open without O_NONBLOCK -> the FIFO row waits for a writer -> RED.
+// RED; open without O_NONBLOCK -> the FIFO row waits for a writer -> RED;
+// compare only the device and inode of the file opened -> the second-link
+// row reads the kubeconfig -> RED.
 func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
 	tests := []struct {
 		name string
@@ -955,6 +974,9 @@ func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
 		{name: "a FIFO", swap: func(t *testing.T, dest string, _ checkout) {
 			require.NoError(t, os.Remove(dest))
 			require.NoError(t, syscall.Mkfifo(dest, 0o600))
+		}},
+		{name: "the kubeconfig given a second link", swap: func(t *testing.T, dest string, other checkout) {
+			require.NoError(t, os.Link(dest, filepath.Join(filepath.Dir(other.dir), "second-link")))
 		}},
 	}
 	for _, tc := range tests {
@@ -990,6 +1012,45 @@ func TestKubeconfigReadRefusesAFileSwappedAfterTheCheck(t *testing.T) {
 
 			require.EqualError(t, got.err, ws.kubeconfig()+" changed while it was opened")
 			require.Nil(t, got.data)
+		})
+	}
+}
+
+// TestOpenedIsCheckedHoldsTheOpenedFileToTheChecks: the file opened is the
+// kubeconfig checked only if it has the checked file's device and inode and
+// is still a regular file with one link. A file system may give the
+// checked file's inode number, once the file is removed, to a FIFO made in
+// its place, so each row passes the same file as checked and as opened, as
+// such a reuse does, and only the regular file with one link passes.
+// Mutations: drop the type check -> the FIFO row RED; drop the link check
+// -> the second-link row RED; drop the device and inode comparison -> the
+// row of another file RED.
+func TestOpenedIsCheckedHoldsTheOpenedFileToTheChecks(t *testing.T) {
+	dir := t.TempDir()
+	writeFileMode(t, filepath.Join(dir, "kubeconfig"), servedKubeconfig, 0o600)
+	writeFileMode(t, filepath.Join(dir, "other"), otherKubeconfig, 0o600)
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600))
+	writeFileMode(t, filepath.Join(dir, "linked"), servedKubeconfig, 0o600)
+	require.NoError(t, os.Link(filepath.Join(dir, "linked"), filepath.Join(dir, "second-link")))
+
+	tests := []struct {
+		name            string
+		checked, opened string
+		want            bool
+	}{
+		{name: "the regular file with one link checked", checked: "kubeconfig", opened: "kubeconfig", want: true},
+		{name: "a FIFO with the checked file's device and inode", checked: "fifo", opened: "fifo", want: false},
+		{name: "a file with a second link, with the checked file's device and inode", checked: "linked", opened: "linked", want: false},
+		{name: "another regular file with one link", checked: "kubeconfig", opened: "other", want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			checked, err := os.Lstat(filepath.Join(dir, tc.checked))
+			require.NoError(t, err)
+			opened, err := os.Lstat(filepath.Join(dir, tc.opened))
+			require.NoError(t, err)
+
+			require.Equal(t, tc.want, openedIsChecked(checked, opened))
 		})
 	}
 }
