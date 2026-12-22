@@ -146,8 +146,9 @@ func needsTargetedConversion(t reflect.Type) bool {
 	}
 	// yaml.Unmarshal decodes into an interface that holds a pointer to the
 	// result. For a null document it sets that interface to nil, where
-	// json.Unmarshal calls UnmarshalJSON with null. Otherwise it converts
-	// with the pointer to the result in view.
+	// json.Unmarshal calls UnmarshalJSON with null. conversionDiffers
+	// covers UnmarshalJSONFrom. Otherwise yaml.Unmarshal converts with the
+	// pointer to the result in view.
 	needs := reflect.PointerTo(t).Implements(jsonUnmarshalerType) ||
 		conversionDiffers(reflect.PointerTo(t), true, map[visit]bool{})
 	targetedTypes.Store(t, needs)
@@ -167,7 +168,8 @@ type visit struct {
 func conversionDiffers(t reflect.Type, addressable bool, seen map[visit]bool) bool {
 	if t == jsonNumberType {
 		// json.Number accepts the JSON string the conversion makes of a
-		// number, which has float32 precision.
+		// number, which has float32 precision. This holds without json/v2
+		// too, where json.Number has no UnmarshalJSONFrom.
 		return true
 	}
 	v := visit{t, addressable}
@@ -181,9 +183,16 @@ func conversionDiffers(t reflect.Type, addressable bool, seen map[visit]bool) bo
 			// Both pass the unconverted value to UnmarshalJSON.
 			return false
 		}
-		// The conversion allocates the value the pointer points to, so
-		// that value has an address.
-		return conversionDiffers(t.Elem(), true, seen)
+		// The conversion allocates the value the pointer points to and
+		// looks for its pointer methods through t. A named pointer type
+		// has no methods, so behind one it finds none.
+		return conversionDiffers(t.Elem(), t.Name() == "", seen)
+	}
+	if hasUnmarshalJSONFrom(reflect.PointerTo(t)) {
+		// json.Unmarshal calls UnmarshalJSONFrom, also for a null document.
+		// The conversion does not look for it, so it converts what the
+		// method receives.
+		return true
 	}
 	if reflect.PointerTo(t).Implements(jsonUnmarshalerType) {
 		// json.Unmarshal finds UnmarshalJSON on any value it decodes into.
@@ -333,8 +342,18 @@ func acceptsObject(t reflect.Type) bool {
 	case reflect.Struct, reflect.Map, reflect.Interface:
 		return true
 	default:
-		return reflect.PointerTo(t).Implements(jsonUnmarshalerType)
+		pt := reflect.PointerTo(t)
+		return pt.Implements(jsonUnmarshalerType) || hasUnmarshalJSONFrom(pt)
 	}
+}
+
+// hasUnmarshalJSONFrom reports whether type t has a method named
+// UnmarshalJSONFrom. With json/v2 behind encoding/json, json.Unmarshal
+// calls it ahead of UnmarshalJSON. Checking the name rather than the
+// json/v2 interface keeps this file free of go1.27 API.
+func hasUnmarshalJSONFrom(t reflect.Type) bool {
+	_, ok := t.MethodByName("UnmarshalJSONFrom")
+	return ok
 }
 
 func UnmarshalStrict[T any](object any) (T, error) {
