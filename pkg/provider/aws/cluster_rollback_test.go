@@ -688,6 +688,19 @@ func TestCreateCluster_KeepsTheRecordWhenTheRollbackFails(t *testing.T) {
 			retry: []string{"vpc"},
 		},
 		{
+			// A denied terminate stops the rollback before the security
+			// groups and the network the instances use; the delete
+			// terminates the instances from the cache file.
+			name:  "instance terminate denied",
+			fault: "ModifyNetworkInterfaceAttribute", deny: "TerminateInstances", denials: maxRetries,
+			denyErr: "UnauthorizedOperation: ec2:TerminateInstances is not allowed",
+			failed:  []string{"listener", "targets", "target-group", "load-balancer", "instances"},
+			extra: func(w *createWatch) []string {
+				return slices.Repeat([]string{"TerminateInstances " + strings.Join(w.ids("control-plane", "worker"), ",")}, maxRetries-1)
+			},
+			retry: with(haGroups, "instances"),
+		},
+		{
 			name:  "describe denied during the ownership check",
 			fault: "CreateTargetGroup", deny: "DescribeVpcs", denials: 1,
 			denyErr: "UnauthorizedOperation: ec2:DescribeVpcs is not allowed",
