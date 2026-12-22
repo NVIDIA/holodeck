@@ -34,6 +34,9 @@ import (
 // client checks host keys and reaches the target as holodeck's own client does
 // for an environment's sshConfig.
 type SystemSSHOptions struct {
+	// IdentityArgs are the command-line arguments that pass the target's key
+	// to ssh (see identityArgs).
+	IdentityArgs []string
 	// StrictHostKeyChecking is the OpenSSH value for the knownHostsPolicy.
 	StrictHostKeyChecking string
 	// UserKnownHostsFile is holodeck's known_hosts file, or /dev/null under
@@ -48,13 +51,19 @@ type SystemSSHOptions struct {
 
 // NewSystemSSHOptions returns the system ssh options for cfg, which may be
 // nil. keyPath and userName are the target's credentials; the bastion hop
-// falls back to them, as create does. An invalid cfg is an error.
+// falls back to them, as create does. An invalid cfg, or a key path ssh
+// cannot read back, is an error.
 func NewSystemSSHOptions(keyPath, userName string, cfg *v1alpha1.SSHConfig) (SystemSSHOptions, error) {
 	if err := cfg.Validate(); err != nil {
 		return SystemSSHOptions{}, fmt.Errorf("invalid sshConfig: %w", err)
 	}
+	identity, err := identityArgs(keyPath, func(s string) string { return s })
+	if err != nil {
+		return SystemSSHOptions{}, fmt.Errorf("cannot pass the key path %q to ssh: %w", keyPath, err)
+	}
 	policy := provisioner.HostKeyPolicy(cfg)
 	opts := SystemSSHOptions{
+		IdentityArgs:          identity,
 		StrictHostKeyChecking: strictHostKeyChecking(policy),
 		UserKnownHostsFile:    os.DevNull,
 	}
@@ -95,19 +104,50 @@ func strictHostKeyChecking(policy sshutil.HostKeyPolicy) string {
 	}
 }
 
+// SSHConfigIdentityFile returns keyPath as the argument of an ssh_config
+// IdentityFile line, written as sshConfigArg does. A key path sshConfigArg
+// refuses is an error.
+func SSHConfigIdentityFile(keyPath string) (string, error) {
+	arg, err := sshConfigArg(keyPath)
+	if err != nil {
+		return "", fmt.Errorf("cannot pass the key path %q to ssh: %w", keyPath, err)
+	}
+	return arg, nil
+}
+
+// identityArgs returns the ssh command-line arguments that name key as an
+// identity file, each passed through quote. ssh expands %-tokens and ${NAME}
+// in every identity file path, -i included, after -i has checked the path as
+// given. A path with neither expands to itself, so it goes to -i, which takes
+// it as it is on every OpenSSH release. Any other path is an IdentityFile
+// option written as sshConfigArg does, and a path sshConfigArg refuses is an
+// error.
+func identityArgs(key string, quote func(string) string) ([]string, error) {
+	if !strings.Contains(key, "%") && !strings.Contains(key, "${") {
+		return []string{"-i", quote(key)}, nil
+	}
+	arg, err := sshConfigArg(key)
+	if err != nil {
+		return nil, err
+	}
+	return []string{"-o", quote("IdentityFile=" + arg)}, nil
+}
+
 // sshConfigArg returns path as one argument of an OpenSSH option that names a
 // file, such as UserKnownHostsFile or IdentityFile, in a form OpenSSH reads
-// back as path. OpenSSH splits such a value on whitespace and quotes, so a
-// path with a character shellQuote would quote, other than a backslash, goes
-// in double quotes, and it expands %-tokens, so each % is doubled.
+// back as path. OpenSSH splits such a value on whitespace and quotes, and
+// releases before 8.7 split it on "=" too, so a path with "=" or with a
+// character shellQuote would quote, other than a backslash, goes in double
+// quotes. OpenSSH expands %-tokens in it, so each % is doubled.
 //
 // Some paths have no such form, and are an error. OpenSSH expands ${NAME},
 // which has no escape. OpenSSH 8.7 and later read a backslash before another
 // backslash, a quote or a space as an escape, and older releases read it
 // literally, so a backslash followed by one of those characters, or by the
 // closing quote, would name a different file on one of them. Any other
-// backslash is read literally by both, and stays as it is. A double quote
-// would need such an escape, and a control character would end the option.
+// backslash, a final one outside quotes included, is read literally by both,
+// and stays as it is. A double quote would need such an escape, and a
+// control character would end the option.
 func sshConfigArg(path string) (string, error) {
 	if i := strings.IndexFunc(path, unicode.IsControl); i >= 0 {
 		r, _ := utf8.DecodeRuneInString(path[i:])
@@ -118,17 +158,20 @@ func sshConfigArg(path string) (string, error) {
 			return "", fmt.Errorf("it contains %q", bad)
 		}
 	}
+	quoted := strings.IndexFunc(path, func(r rune) bool { return r == '=' || (!shellSafe(r) && r != '\\') }) >= 0
 	for i := 0; i < len(path); i++ {
 		switch {
 		case path[i] != '\\':
 		case i == len(path)-1:
-			return "", fmt.Errorf("it ends in %q", `\`)
+			if quoted {
+				return "", fmt.Errorf("it ends in %q", `\`)
+			}
 		case strings.IndexByte(`\' `, path[i+1]) >= 0:
 			return "", fmt.Errorf("it contains %q", path[i:i+2])
 		}
 	}
 	arg := strings.ReplaceAll(path, "%", "%%")
-	if strings.IndexFunc(path, func(r rune) bool { return !shellSafe(r) && r != '\\' }) >= 0 {
+	if quoted {
 		arg = `"` + arg + `"`
 	}
 	return arg, nil
@@ -141,9 +184,9 @@ func sshConfigArg(path string) (string, error) {
 // expands %-tokens in the command and then runs it with the user's shell, so
 // every value from the sshConfig is quoted and has its percent signs doubled;
 // only the -W argument keeps its tokens. The bastion hop expands %-tokens in
-// its identity file again, and -i checks the unexpanded path first, so the
-// key is an IdentityFile option written as sshConfigArg does, like the
-// known_hosts file. A key path sshConfigArg refuses is an error.
+// its identity file again, so the key goes as identityArgs writes it, like
+// the known_hosts file when it is an IdentityFile option. A key path
+// identityArgs refuses is an error.
 func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConfig, opts SystemSSHOptions) (string, error) {
 	user := bastion.Username
 	if user == "" {
@@ -153,7 +196,8 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 	if key == "" {
 		key = keyPath
 	}
-	identity, err := sshConfigArg(key)
+	arg := func(s string) string { return strings.ReplaceAll(shellQuote(s), "%", "%%") }
+	identity, err := identityArgs(key, arg)
 	if err != nil {
 		return "", fmt.Errorf("cannot pass the bastion key path %q to ssh: %w", key, err)
 	}
@@ -161,18 +205,17 @@ func bastionProxyCommand(keyPath, userName string, bastion *v1alpha1.BastionConf
 	if h, p, err := net.SplitHostPort(bastion.Host); err == nil {
 		host, port = h, p
 	}
-	arg := func(s string) string { return strings.ReplaceAll(shellQuote(s), "%", "%%") }
-	return strings.Join([]string{
-		"ssh",
-		"-o", arg("IdentityFile=" + identity),
+	args := append([]string{"ssh"}, identity...)
+	args = append(args,
 		"-p", arg(port),
 		"-l", arg(user),
-		"-o", arg("StrictHostKeyChecking=" + opts.StrictHostKeyChecking),
-		"-o", arg("UserKnownHostsFile=" + opts.UserKnownHostsFile),
+		"-o", arg("StrictHostKeyChecking="+opts.StrictHostKeyChecking),
+		"-o", arg("UserKnownHostsFile="+opts.UserKnownHostsFile),
 		"-o", "LogLevel=ERROR",
 		"-W", "'[%h]:%p'",
 		"--", arg(host),
-	}, " "), nil
+	)
+	return strings.Join(args, " "), nil
 }
 
 // shellQuote returns s as one POSIX shell word: unchanged when every character

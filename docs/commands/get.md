@@ -77,7 +77,7 @@ Host holodeck-<instance-id>
     IdentityFile <private-key>
     StrictHostKeyChecking <accept-new|yes|no>
     UserKnownHostsFile <known-hosts-file>
-    ProxyCommand ssh -o IdentityFile=<key> -p <port> -l <user> ... -W '[%h]:%p' -- <bastion>
+    ProxyCommand ssh -i <key> -p <port> -l <user> ... -W '[%h]:%p' -- <bastion>
 ```
 
 The host-key options make OpenSSH check host keys as holodeck does under
@@ -91,14 +91,17 @@ The host-key options make OpenSSH check host keys as holodeck does under
 
 holodeck's known_hosts is `holodeck/known_hosts` in the user cache directory
 (`~/.cache` on Linux, `~/Library/Caches` on macOS), the file that holodeck's
-own connections read and record. A path with a space or another special
-character is printed in double quotes, and each `%` doubled, so that ssh reads
-it back as one file. `ProxyCommand` appears only when
-`sshConfig.bastion` is set: it reaches the host through the bastion with the
-bastion's user, key and port, and checks the bastion's host key with the same
-options. It passes the bastion's key as `IdentityFile`, written like the
+own connections read and record. The private key and known_hosts paths are
+printed in double quotes when they hold a space, `=` or another special
+character, with each `%` doubled, so that ssh reads each back as one file.
+`ProxyCommand` appears only when `sshConfig.bastion` is set: it reaches the
+host through the bastion with the bastion's user, key and port, and checks the
+bastion's host key with the same options. It passes the bastion's key with
+`-i` when the path holds no `%` and no `${`, since ssh expands such a path to
+itself. Otherwise it passes the key as `IdentityFile`, written like the
 known_hosts path, and doubles each `%` in it once more, since ssh expands
-`ProxyCommand` before it runs it.
+`ProxyCommand` before it runs it. An interactive `holodeck ssh` passes the
+environment's key to ssh by the same rule.
 
 For a multinode cluster it prints one `Host holodeck-<instance-id>-<node>`
 entry per node, or only the one that `--node` names. The user is `ubuntu`
@@ -131,8 +134,13 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
     release 8.7 on but not before, so no form names the same file for
     both. Any other backslash is passed unchanged. An interactive
     `holodeck ssh` fails the same way.
+- `cannot pass the key path "..." to ssh: ...`: the environment's private
+    key holds one of the same characters, or ends in a backslash and would
+    be printed in double quotes. `get ssh-config` refuses such a key for its
+    `IdentityFile` line. An interactive `holodeck ssh` refuses it only when
+    the path holds `%` or `${`, since it passes any other key with `-i`.
 - `cannot pass the bastion key path "..." to ssh: ...`: the key the bastion
-    hop uses holds one of the same characters, or ends in a backslash.
+    hop uses holds `%` or `${`, and is refused for the same reasons.
 
 ## Related Commands
 

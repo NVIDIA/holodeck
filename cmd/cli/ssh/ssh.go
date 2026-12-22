@@ -194,11 +194,11 @@ func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, cfg 
 		return err
 	}
 
-	args := []string{
-		"-i", keyPath,
-		"-o", "StrictHostKeyChecking=" + opts.StrictHostKeyChecking,
-		"-o", "UserKnownHostsFile=" + opts.UserKnownHostsFile,
-	}
+	args := append([]string(nil), opts.IdentityArgs...)
+	args = append(args,
+		"-o", "StrictHostKeyChecking="+opts.StrictHostKeyChecking,
+		"-o", "UserKnownHostsFile="+opts.UserKnownHostsFile,
+	)
 	if opts.ProxyCommand != "" {
 		args = append(args, "-o", "ProxyCommand="+opts.ProxyCommand)
 	}

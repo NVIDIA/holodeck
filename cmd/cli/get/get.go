@@ -277,10 +277,14 @@ func (m command) runSSHConfig(instanceID string) error {
 	if err != nil {
 		return err
 	}
+	identityFile, err := common.SSHConfigIdentityFile(keyPath)
+	if err != nil {
+		return err
+	}
 
 	// For multinode clusters, generate config for all or specific nodes
 	if env.Spec.Cluster != nil && env.Status.Cluster != nil && len(env.Status.Cluster.Nodes) > 0 {
-		return m.generateClusterSSHConfig(instanceID, &env, userName, keyPath, sshOpts)
+		return m.generateClusterSSHConfig(instanceID, &env, userName, identityFile, sshOpts)
 	}
 
 	// Single node
@@ -293,7 +297,7 @@ func (m command) runSSHConfig(instanceID string) error {
 	fmt.Printf("Host holodeck-%s\n", instanceID)
 	fmt.Printf("    HostName %s\n", hostUrl)
 	fmt.Printf("    User %s\n", userName)
-	fmt.Printf("    IdentityFile %s\n", keyPath)
+	fmt.Printf("    IdentityFile %s\n", identityFile)
 	printHostKeyOptions(sshOpts)
 	fmt.Printf("\n")
 
@@ -313,7 +317,7 @@ func printHostKeyOptions(opts common.SystemSSHOptions) {
 }
 
 //nolint:errcheck // stdout writes for SSH config output
-func (m command) generateClusterSSHConfig(instanceID string, env *v1alpha1.Environment, userName, keyPath string, sshOpts common.SystemSSHOptions) error {
+func (m command) generateClusterSSHConfig(instanceID string, env *v1alpha1.Environment, userName, identityFile string, sshOpts common.SystemSSHOptions) error {
 	fmt.Printf("# Holodeck cluster: %s\n", instanceID)
 
 	for _, node := range env.Status.Cluster.Nodes {
@@ -325,7 +329,7 @@ func (m command) generateClusterSSHConfig(instanceID string, env *v1alpha1.Envir
 		fmt.Printf("Host holodeck-%s-%s\n", instanceID, node.Name)
 		fmt.Printf("    HostName %s\n", node.PublicIP)
 		fmt.Printf("    User %s\n", userName)
-		fmt.Printf("    IdentityFile %s\n", keyPath)
+		fmt.Printf("    IdentityFile %s\n", identityFile)
 		printHostKeyOptions(sshOpts)
 		fmt.Printf("\n")
 	}
