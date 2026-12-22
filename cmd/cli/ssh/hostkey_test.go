@@ -525,6 +525,75 @@ func TestInteractiveSSHAppliesKnownHostsPolicy(t *testing.T) {
 			},
 		},
 		{
+			// OpenSSH 8.7 and later read \' as an escape inside single
+			// quotes when they check the ProxyCommand, so a backslash run
+			// that would end a quoted run goes outside the quotes.
+			name: "a final backslash in the bastion key goes outside the quotes",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: `/keys/jump\`,
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/jump'\\ -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "a backslash before a single quote in the bastion key goes outside the quotes",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: `/keys/a\'b`,
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/a'\\\''b' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "every backslash of a run before a single quote goes outside the quotes",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", PrivateKey: `/keys/a\\'b`,
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/a'\\\\\''b' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name: "a final backslash in the bastion user goes outside the quotes",
+			cfg: &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9", Username: `ops\`,
+			}},
+			want: "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i /keys/id_test -p 22 -l 'ops'\\ -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			// The target hop gets the key as its own argument, with no
+			// quotes to balance.
+			name:    "a final backslash in the target key goes outside the quotes only on the bastion hop",
+			keyPath: `/keys/jump\`,
+			cfg:     &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:    "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/jump'\\ -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
+			name:    "a backslash before a single quote in the target key goes outside the quotes only on the bastion hop",
+			keyPath: `/keys/a\'b`,
+			cfg:     &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9"}},
+			want:    "accept-new",
+			proxy: func(kh string) string {
+				return `ssh -i '/keys/a'\\\''b' -p 22 -l tester -o StrictHostKeyChecking=accept-new` +
+					" -o UserKnownHostsFile=" + kh + " -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9"
+			},
+		},
+		{
 			// ssh expands %-tokens in every identity file, -i included.
 			name:     "a percent sign in the key survives ssh's expansion",
 			keyPath:  "/keys/My 50% Key",

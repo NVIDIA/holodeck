@@ -237,6 +237,47 @@ func TestSSHConfigAppliesKnownHostsPolicy(t *testing.T) {
 			},
 		},
 		{
+			// OpenSSH 8.7 and later read \' as an escape inside single
+			// quotes when they check the ProxyCommand, so a backslash run
+			// that would end a quoted run goes outside the quotes.
+			name:    "a final backslash in the target key goes outside the quotes only in the ProxyCommand",
+			keyPath: `/keys/jump\`,
+			cfg:     &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9:2222"}},
+			want: func(kh string) string {
+				return block(`/keys/jump\`, kh, "accept-new",
+					`ssh -i '/keys/jump'\\ -p 2222 -l tester -o StrictHostKeyChecking=accept-new`+
+						" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
+			},
+		},
+		{
+			name: "a final backslash in the bastion key goes outside the quotes",
+			cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: `/keys/jump\`,
+			}},
+			want: func(kh string) string {
+				return single(kh, "yes", `ssh -i '/keys/jump'\\ -p 2222 -l jump -o StrictHostKeyChecking=yes`+
+					" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
+			},
+		},
+		{
+			name: "a backslash before a single quote in the bastion key goes outside the quotes",
+			cfg: &v1alpha1.SSHConfig{KnownHostsPolicy: "strict", Bastion: &v1alpha1.BastionConfig{
+				Host: "203.0.113.9:2222", Username: "jump", PrivateKey: `/keys/a\'b`,
+			}},
+			want: func(kh string) string {
+				return single(kh, "yes", `ssh -i '/keys/a'\\\''b' -p 2222 -l jump -o StrictHostKeyChecking=yes`+
+					" -o UserKnownHostsFile="+kh+" -o LogLevel=ERROR -W '[%h]:%p' -- 203.0.113.9")
+			},
+		},
+		{
+			// The IdentityFile line refuses it before the ProxyCommand is
+			// printed: OpenSSH 8.7 and later read \' as an escape there.
+			name:    "a backslash before a single quote in the target key is refused",
+			keyPath: `/keys/a\'b`,
+			cfg:     &v1alpha1.SSHConfig{Bastion: &v1alpha1.BastionConfig{Host: "203.0.113.9:2222"}},
+			wantErr: `cannot pass the key path "/keys/a\\'b" to ssh: it contains "\\'"`,
+		},
+		{
 			name:    "a key path ssh cannot read back is refused",
 			keyPath: `/keys/ops "prod".pem`,
 			wantErr: `cannot pass the key path "/keys/ops \"prod\".pem" to ssh: it contains "\""`,
