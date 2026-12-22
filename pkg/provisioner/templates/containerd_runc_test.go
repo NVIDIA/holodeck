@@ -1000,6 +1000,7 @@ func TestHolodeckInstallRuncSudoFailure(t *testing.T) {
 		sudo         string // the sudo stub
 		env          string // its setting, with SBIN and DEST expanded
 		sbinFile     bool   // sbin is a regular file, not a directory
+		sbinLink     bool   // sbin is a symbolic link to a missing path
 		existing     []byte // content of DEST before the run; nil: no DEST
 		wantCode     int
 		wantOutput   string
@@ -1053,6 +1054,14 @@ func TestHolodeckInstallRuncSudoFailure(t *testing.T) {
 				"[HINT] [containerd] Move SBIN aside, then rerun the installer\n",
 			wantRequests: 1,
 		},
+		{
+			name:     "sbin that is a dangling symbolic link stops the install",
+			sbinLink: true,
+			wantCode: 5,
+			wantOutput: "[ERROR] [containerd] SBIN exists and is not a directory\n" +
+				"[HINT] [containerd] Move SBIN aside, then rerun the installer\n",
+			wantRequests: 1,
+		},
 	}
 
 	for _, tc := range tests {
@@ -1061,12 +1070,16 @@ func TestHolodeckInstallRuncSudoFailure(t *testing.T) {
 			work := t.TempDir()
 			sbin := filepath.Join(t.TempDir(), "sbin")
 			dest := filepath.Join(sbin, "runc")
+			target := filepath.Join(filepath.Dir(sbin), "target")
 			expand := func(s string) string {
 				return strings.ReplaceAll(strings.ReplaceAll(s, "DEST", dest), "SBIN", sbin)
 			}
-			if tc.sbinFile {
+			switch {
+			case tc.sbinFile:
 				require.NoError(t, os.WriteFile(sbin, foreign, 0o600))
-			} else {
+			case tc.sbinLink:
+				require.NoError(t, os.Symlink(target, sbin))
+			default:
 				require.NoError(t, os.Mkdir(sbin, 0o750))
 				require.NoError(t, os.Chmod(sbin, 0o750))
 			}
@@ -1087,6 +1100,14 @@ func TestHolodeckInstallRuncSudoFailure(t *testing.T) {
 				got, err := os.ReadFile(sbin) //nolint:gosec // G304: sbin is in t.TempDir
 				require.NoError(t, err)
 				assert.Equal(t, foreign, got, "sbin content")
+				return
+			}
+			if tc.sbinLink {
+				got, err := os.Readlink(sbin)
+				require.NoError(t, err)
+				assert.Equal(t, target, got, "sbin link target")
+				_, err = os.Lstat(target)
+				assert.True(t, os.IsNotExist(err), "nothing is created through the link: %v", err)
 				return
 			}
 			info, err := os.Stat(sbin)
