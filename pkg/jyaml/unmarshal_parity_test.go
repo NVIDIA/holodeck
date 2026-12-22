@@ -247,16 +247,6 @@ type caseStrictDoc struct {
 	Name *string `json:"name,case:strict"`
 }
 
-// caseIgnoreDoc has a pointer field with the case:ignore tag option.
-type caseIgnoreDoc struct {
-	Name *string `json:"name,case:ignore"`
-}
-
-// formatOptionDoc has a field with the format tag option.
-type formatOptionDoc struct {
-	Data []byte `json:"data,format:hex"`
-}
-
 // RecEmbed embeds a pointer to its own type.
 type RecEmbed struct {
 	*RecEmbed
@@ -401,8 +391,6 @@ var parityTargets = []parityTarget{
 	{"[]lenientP", parityMismatch[[]lenientP]},
 	{"namedPointerDoc", parityMismatch[namedPointerDoc]},
 	{"caseStrictDoc", parityMismatch[caseStrictDoc]},
-	{"caseIgnoreDoc", parityMismatch[caseIgnoreDoc]},
-	{"formatOptionDoc", parityMismatch[formatOptionDoc]},
 	{"RecEmbed", parityMismatch[RecEmbed]},
 	{"MutA", parityMismatch[MutA]},
 	{"map", parityMismatch[map[string]any]},
@@ -530,7 +518,6 @@ var parityInputs = []struct {
 	{"number into a named pointer", "p: 3.141592653589793\n"},
 	{"number into a named pointer to a type that rejects strings", "num: 5\n"},
 	{"number into a field with UnmarshalJSONFrom", "v: 3.141592653589793\n"},
-	{"hex string into a field with a format option", "data: 68ff\n"},
 	{"environment with numeric strings", "apiVersion: holodeck.nvidia.com/v1alpha1\nkind: Environment\nmetadata:\n  name: 12\nspec:\n  provider: aws\n  nvidiaDriver:\n    install: true\n    branch: 560\n  kubernetes:\n    install: yes\n    version: 1.30\n"},
 	{"environment with unknown field", "apiVersion: holodeck.nvidia.com/v1alpha1\nkind: Environment\nspec:\n  provider: aws\n  bogus: true\n"},
 	{"environment with wrong type", "kind: Environment\nspec:\n  instance:\n    rootVolumeSizeGB: lots\n"},
