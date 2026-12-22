@@ -287,6 +287,9 @@ func (r *runner) readSSHKey() ([]byte, error) {
 		return nil, fmt.Errorf("ssh key file %s in the workspace is not a regular file", holodeckSSHKey)
 	}
 
+	if r.beforeOpenKeyFile != nil {
+		r.beforeOpenKeyFile()
+	}
 	f, err := root.OpenFile(holodeckSSHKey, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open ssh key file %s: %w", holodeckSSHKey, err)

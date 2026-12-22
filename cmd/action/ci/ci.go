@@ -87,6 +87,9 @@ type runner struct {
 	// openRoot opens the workspace the kubeconfig is installed in:
 	// os.OpenRoot, unless a test replaces it.
 	openRoot func(name string) (*os.Root, error)
+	// beforeOpenKeyFile runs after the SSH key file is checked, before it
+	// is opened: nil, unless a test sets it.
+	beforeOpenKeyFile func()
 }
 
 // newRunner returns a runner on the GitHub Actions workspace that keeps its
