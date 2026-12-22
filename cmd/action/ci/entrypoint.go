@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -427,8 +428,9 @@ func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 // openWorkspace opens the workspace directory as an os.Root and returns it
 // with the directory's file information. os.Root follows a symbolic link
 // at the path it opens, so openWorkspace refuses a workspace that is a link
-// and checks that the directory it opened is the one it checked: a step
-// that replaced the workspace in between makes it fail. Every use of the
+// or not a directory, and checks that the directory it opened is the one
+// it checked: a step that replaced the workspace in between makes it fail,
+// without waiting when the replacement is a FIFO. Every use of the
 // workspace opens it here, so none reads or writes through a link.
 func (r *runner) openWorkspace() (*os.Root, os.FileInfo, error) {
 	checked, err := os.Lstat(r.workspace)
@@ -438,7 +440,18 @@ func (r *runner) openWorkspace() (*os.Root, os.FileInfo, error) {
 	if checked.Mode()&fs.ModeSymlink != 0 {
 		return nil, nil, fmt.Errorf("workspace %s is a symbolic link", r.workspace)
 	}
-	root, err := r.openRoot(r.workspace)
+	if !checked.IsDir() {
+		return nil, nil, fmt.Errorf("workspace %s is not a directory", r.workspace)
+	}
+	// "<ws>/." and not ws: resolving it requires ws to be a directory, so a
+	// FIFO, or a link to one, swapped in after the check fails with ENOTDIR
+	// at once, where os.OpenRoot(ws) would open the FIFO and wait for a
+	// writer.
+	sep := string(filepath.Separator)
+	root, err := r.openRoot(strings.TrimSuffix(r.workspace, sep) + sep + ".")
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil, fmt.Errorf("workspace %s changed while it was opened", r.workspace)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("open workspace: %w", err)
 	}
