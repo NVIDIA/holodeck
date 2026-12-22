@@ -295,7 +295,7 @@ func (r *runner) readSSHKey() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh key file %s: %w", holodeckSSHKey, err)
 	}
-	if !os.SameFile(checked, opened) {
+	if !keyFileIsChecked(checked, opened) {
 		return nil, fmt.Errorf("ssh key file %s changed while it was opened", holodeckSSHKey)
 	}
 	key, err := io.ReadAll(f)
@@ -306,6 +306,13 @@ func (r *runner) readSSHKey() ([]byte, error) {
 		r.log.Warning("Could not remove %s from the workspace: %v", holodeckSSHKey, err)
 	}
 	return key, nil
+}
+
+// keyFileIsChecked reports whether opened, the file an open of the SSH key
+// file returned, is checked, the file that passed the checks before the
+// open.
+func keyFileIsChecked(checked, opened fs.FileInfo) bool {
+	return os.SameFile(checked, opened)
 }
 
 // exportCache writes data, the environment the checkpoint records, to
