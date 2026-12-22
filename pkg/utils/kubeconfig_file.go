@@ -107,7 +107,8 @@ func openKubeconfigDir(path string) (*kubeconfigDir, error) {
 // holds path, opens the directory they lead to, and fails unless the
 // directory opened is the one resolved, by device and inode: a directory
 // or a symbolic link swapped in at the resolved path in between fails the
-// check. hooks are kept for the steps after the open.
+// check, and a FIFO fails the open without waiting for a writer. hooks are
+// kept for the steps after the open.
 //
 // The directory part is resolved as written, not cleaned first: a ".."
 // after a symbolic link leads to the parent of the link's target, as it
@@ -142,7 +143,10 @@ func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, 
 	if hooks.beforeOpenDir != nil {
 		hooks.beforeOpenDir()
 	}
-	root, err := os.OpenRoot(resolved)
+	root, err := os.OpenRoot(inDir(resolved))
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, fmt.Errorf("%s changed while it was opened", resolved)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +163,16 @@ func openKubeconfigDirWith(path string, hooks kubeconfigHooks) (*kubeconfigDir, 
 		root: root, path: path, dir: resolved, name: name,
 		device: descriptorDir(resolved), hooks: hooks,
 	}, nil
+}
+
+// inDir returns dir followed by "/.", the name os.OpenRoot is given for
+// dir. Resolving it requires dir to be a directory, so a FIFO, or a link to
+// one, swapped in for dir fails with ENOTDIR, where opening dir itself
+// would open the FIFO and wait for a writer. A directory, or a link to
+// one, opens as by its own name.
+func inDir(dir string) string {
+	sep := string(filepath.Separator)
+	return strings.TrimSuffix(dir, sep) + sep + "."
 }
 
 // descriptorDir reports whether dir, an absolute path with no symbolic
