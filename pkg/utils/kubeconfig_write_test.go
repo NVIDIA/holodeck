@@ -803,6 +803,63 @@ func TestKubeconfigDirRefusesADirectorySwappedBeforeTheOpen(t *testing.T) {
 	}
 }
 
+// TestKubeconfigDirRefusesAFIFOSwappedBeforeTheOpen: when the resolved
+// directory is replaced after it is checked and before it is opened, by a
+// FIFO or by a symbolic link to one, the open fails without waiting for a
+// writer to the FIFO.
+// Mutation: open the directory by its own name -> the open waits on the
+// FIFO -> RED after the bound.
+func TestKubeconfigDirRefusesAFIFOSwappedBeforeTheOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		// link: the directory is replaced by a link to a FIFO beside it,
+		// not by the FIFO itself.
+		link bool
+	}{
+		{name: "a FIFO"},
+		{name: "a symbolic link to a FIFO", link: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			ws := newCheckout(t, filepath.Join(base, "ws"), servedKubeconfig)
+			resolved, err := filepath.EvalSymlinks(ws.dir)
+			require.NoError(t, err)
+			fifo := ws.dir
+			if tc.link {
+				fifo = filepath.Join(base, "fifo")
+			}
+			hooks := kubeconfigHooks{beforeOpenDir: func() {
+				require.NoError(t, os.Rename(ws.dir, filepath.Join(base, "parked")))
+				require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+				if tc.link {
+					require.NoError(t, os.Symlink(fifo, ws.dir))
+				}
+			}}
+
+			done := make(chan error, 1)
+			go func() {
+				d, err := openKubeconfigDirWith(ws.kubeconfig(), hooks)
+				if err == nil {
+					d.close()
+				}
+				done <- err
+			}()
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				// Let the blocked open return, so the goroutine ends.
+				if f, openErr := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); openErr == nil { //nolint:gosec // G304: a path under t.TempDir()
+					_ = f.Close()
+				}
+				t.Fatalf("the open of the directory waited on the FIFO, then returned %v", <-done)
+			}
+
+			require.EqualError(t, err, resolved+" changed while it was opened")
+		})
+	}
+}
+
 // renameFailing returns a rename hook that fails with errno, as rename(2)
 // does onto a bind-mounted file.
 func renameFailing(errno syscall.Errno) func(oldname, newname string) error {
