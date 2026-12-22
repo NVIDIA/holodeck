@@ -225,7 +225,7 @@ func (d *kubeconfigDir) read() ([]byte, error) {
 
 // openChecked opens the kubeconfig with flag after checking that it is a
 // regular file with one link, and fails unless the file opened is the one
-// checked.
+// checked and still a regular file with one link.
 func (d *kubeconfigDir) openChecked(flag int) (*os.File, error) {
 	checked, err := d.root.Lstat(d.name)
 	if err != nil {
@@ -262,8 +262,20 @@ func (d *kubeconfigDir) openChecked(flag int) (*os.File, error) {
 
 // openedIsChecked reports whether opened, the file an open of the
 // kubeconfig returned, is checked, the file that passed the checks before
-// the open.
+// the open, and still passes them: a regular file with one link. The
+// device and inode alone do not tell: a file system may give a removed
+// file's inode number to the next file it creates, such as a FIFO made in
+// its place, and a second link may be made to the file after the check.
+// The change time is not compared: a write by another process changes it
+// too, and a regular file with one link that took the inode number is a
+// new file with no other name, as one put there before the check would be.
 func openedIsChecked(checked, opened fs.FileInfo) bool {
+	if !opened.Mode().IsRegular() {
+		return false
+	}
+	if n, ok := linkCount(opened); ok && n != 1 {
+		return false
+	}
 	return os.SameFile(checked, opened)
 }
 
