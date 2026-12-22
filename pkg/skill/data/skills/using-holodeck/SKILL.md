@@ -197,8 +197,8 @@ holodeck ssh <instance-id> -- nvidia-smi   # one-shot command
 
 **Copy files:**
 ```bash
-holodeck scp ./local-file.txt <instance-id>:/remote/path/
-holodeck scp <instance-id>:/remote/file.log ./local/
+holodeck scp ./local-file.txt <instance-id>:/remote/path/local-file.txt   # destination names the file
+holodeck scp <instance-id>:/remote/file.log ./local/file.log
 ```
 
 **Get artifacts off the instance:**
