@@ -1081,7 +1081,7 @@ func TestHolodeckInstallRuncSudoFailure(t *testing.T) {
 				require.NoError(t, os.Symlink(target, sbin))
 			default:
 				require.NoError(t, os.Mkdir(sbin, 0o750))
-				require.NoError(t, os.Chmod(sbin, 0o750))
+				require.NoError(t, os.Chmod(sbin, 0o750)) //nolint:gosec // G302: a directory needs its search bit
 			}
 			if tc.existing != nil {
 				require.NoError(t, os.WriteFile(dest, tc.existing, 0o755)) //nolint:gosec // G306: an executable fixture
