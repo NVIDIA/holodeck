@@ -33,6 +33,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 )
 
 const (
@@ -57,6 +58,16 @@ const (
 	WorkerSecurityGroupID string = "worker-security-group-id"
 	EIPAllocationID       string = "eip-allocation-id"
 	IAMInstanceProfileArn string = "iam-instance-profile-arn"
+)
+
+// Status properties that record where an environment lives. Create writes
+// them before it makes any resource, and Delete acts only in that region
+// and account.
+const (
+	// RegionName records the region the provider acted in.
+	RegionName string = "region"
+	// AccountID records the AWS account of the credentials Create used.
+	AccountID string = "account-id"
 )
 
 var (
@@ -93,6 +104,10 @@ type AWS struct {
 	WorkerSecurityGroupid string
 	EIPAllocationid       string
 	IAMInstanceProfileArn string
+
+	// Region and AccountID are where the environment lives.
+	Region    string
+	AccountID string
 }
 
 type Provider struct {
@@ -100,6 +115,7 @@ type Provider struct {
 	ec2         internalaws.EC2Client
 	ssm         internalaws.SSMClient
 	elbv2       internalaws.ELBv2Client
+	sts         internalaws.STSClient
 	amiResolver *ami.Resolver
 	cacheFile   string
 	sleep       func(time.Duration)
@@ -109,6 +125,9 @@ type Provider struct {
 
 	selectedAvailabilityZone     string
 	letAWSChooseAvailabilityZone bool
+
+	// region is the region ec2, ssm, elbv2 and sts act in.
+	region string
 
 	*v1alpha1.Environment
 	log *logger.FunLogger
@@ -149,6 +168,14 @@ func WithELBv2Client(client internalaws.ELBv2Client) Option {
 	}
 }
 
+// WithSTSClient sets a custom STS client for the Provider.
+// This is primarily used for testing to inject mock clients.
+func WithSTSClient(client internalaws.STSClient) Option {
+	return func(p *Provider) {
+		p.sts = client
+	}
+}
+
 // WithCallerCIDR sets how the provider finds the caller's public IP, which
 // goes into the security group's ingress rules; the default is
 // utils.GetIPAddress. Tests pass a fixed address.
@@ -166,9 +193,16 @@ func WithAMIResolver(resolver *ami.Resolver) Option {
 	}
 }
 
-// Region returns the region a provider built for env acts in: AWS_REGION
-// when it is set, else spec.cluster.region for a cluster, else spec.region.
+// Region returns the region a provider built for env acts in: the region
+// env's status records, when env was read from a cache file that records
+// one, else AWS_REGION when it is set, else spec.cluster.region for a
+// cluster, else spec.region.
 func Region(env v1alpha1.Environment) string {
+	for _, prop := range env.Status.Properties {
+		if prop.Name == RegionName && prop.Value != "" {
+			return prop.Value
+		}
+	}
 	if region := os.Getenv("AWS_REGION"); region != "" {
 		return region
 	}
@@ -204,6 +238,7 @@ func New(log *logger.FunLogger, env v1alpha1.Environment, cacheFile string,
 		sleep:       time.Sleep,
 		Environment: &env,
 		log:         log,
+		region:      region,
 	}
 
 	// Apply functional options
@@ -212,11 +247,14 @@ func New(log *logger.FunLogger, env v1alpha1.Environment, cacheFile string,
 	}
 
 	// Create AWS clients if not injected (for testing)
-	if p.ec2 == nil || p.ssm == nil {
+	if p.ec2 == nil || p.ssm == nil || p.sts == nil {
 		cfg, err := internalaws.LoadConfig(context.TODO(), log, region)
 		if err != nil {
 			return nil, err
 		}
+		// The region the SDK resolved, which is the profile's region when
+		// region is empty.
+		p.region = cfg.Region
 		if p.ec2 == nil {
 			p.ec2 = ec2.NewFromConfig(cfg)
 		}
@@ -225,6 +263,9 @@ func New(log *logger.FunLogger, env v1alpha1.Environment, cacheFile string,
 		}
 		if p.elbv2 == nil {
 			p.elbv2 = elasticloadbalancingv2.NewFromConfig(cfg)
+		}
+		if p.sts == nil {
+			p.sts = sts.NewFromConfig(cfg)
 		}
 	}
 
@@ -241,9 +282,16 @@ func (p *Provider) Name() string { return Name }
 
 // unmarsalCache unmarshals the cache file into the AWS struct
 func (p *Provider) unmarsalCache() (*AWS, error) {
+	_, cache, err := p.readCacheFile()
+	return cache, err
+}
+
+// readCacheFile returns the environment the cache file records and the AWS
+// resource IDs in its status properties.
+func (p *Provider) readCacheFile() (*v1alpha1.Environment, *AWS, error) {
 	env, err := jyaml.UnmarshalFromFile[v1alpha1.Environment](p.cacheFile)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	aws := &AWS{}
@@ -284,11 +332,15 @@ func (p *Provider) unmarsalCache() (*AWS, error) {
 			aws.EIPAllocationid = p.Value
 		case IAMInstanceProfileArn:
 			aws.IAMInstanceProfileArn = p.Value
+		case RegionName:
+			aws.Region = p.Value
+		case AccountID:
+			aws.AccountID = p.Value
 		default:
 			// Ignore non AWS infra properties
 			continue
 		}
 	}
 
-	return aws, nil
+	return &env, aws, nil
 }

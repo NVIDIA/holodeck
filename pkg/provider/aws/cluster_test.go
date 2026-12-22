@@ -18,6 +18,7 @@ package aws
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -253,6 +254,7 @@ func TestCreateClusterPlacesSubnetsInZoneOfferingAllInstanceTypes(t *testing.T) 
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:       "us-west-2",
 		ControlPlane: v1alpha1.ControlPlaneSpec{Count: 1, InstanceType: "m5.xlarge"},
@@ -276,6 +278,7 @@ func TestCreateClusterHonoursRequestedAvailabilityZone(t *testing.T) {
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:           "us-west-2",
 		AvailabilityZone: "us-west-2d",
@@ -329,6 +332,7 @@ func TestCreateClusterIgnoresWorkerInstanceTypeWithoutWorkers(t *testing.T) {
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:       "us-west-2",
 		ControlPlane: v1alpha1.ControlPlaneSpec{Count: 1, InstanceType: "m5.xlarge"},
@@ -353,6 +357,7 @@ func TestCreateClusterLetsAWSChooseZoneWithoutZoneDiscoveryPermissions(t *testin
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:       "us-west-2",
 		ControlPlane: v1alpha1.ControlPlaneSpec{Count: 1, InstanceType: "m5.xlarge"},

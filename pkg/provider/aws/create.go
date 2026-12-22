@@ -41,10 +41,27 @@ const (
 
 type cleanupFunc func() error
 
+// requireName refuses an environment without metadata.name. Create and
+// CreateCluster call it before any request: every resource carries the
+// name as its Name tag, and Delete acts only on resources whose Name tag is
+// the name the cache file records.
+func (p *Provider) requireName() error {
+	if p.Environment.Name == "" {
+		return fmt.Errorf("create aws environment: the environment has no metadata.name")
+	}
+	return nil
+}
+
 // Create creates an EC2 instance with proper Network configuration
 // VPC, Subnet, Internet Gateway, Route Table, Security Group
 // If the environment specifies a cluster configuration, it delegates to CreateCluster()
+// It refuses an environment without metadata.name before any request
+// (requireName).
 func (p *Provider) Create() error {
+	if err := p.requireName(); err != nil {
+		return err
+	}
+
 	// Check if this is a multinode cluster deployment
 	if p.IsMultinode() {
 		return p.CreateCluster()
@@ -61,6 +78,10 @@ func (p *Provider) Create() error {
 	}
 
 	cache := &AWS{AvailabilityZone: p.selectedAvailabilityZone}
+	if err := p.recordTarget(cache, "Creating AWS resources"); err != nil {
+		return err
+	}
+
 	var cleanupStack []cleanupFunc
 	var err error
 
@@ -75,10 +96,6 @@ func (p *Provider) Create() error {
 			}
 		}
 	}()
-
-	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Creating AWS resources"); err != nil {
-		p.log.Warning("Failed to update progressing condition: %v", err)
-	}
 
 	if err = p.createVPC(cache); err != nil {
 		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating VPC"); updateErr != nil {
@@ -149,8 +166,13 @@ func (p *Provider) Create() error {
 		return fmt.Errorf("error creating security group: %w", err)
 	}
 	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{SecurityGroupid: cache.SecurityGroupid}
-		return p.deleteSecurityGroups(cleanupCache)
+		// deleteSecurityGroups writes the cache file from the cache it is
+		// given, and the later rollback steps do not write it, so it gets
+		// every ID and the region and account recordTarget recorded: Delete
+		// then removes what the rollback leaves, such as a route table AWS
+		// refuses to delete before its subnet, or an instance.
+		cleanupCache := *cache
+		return p.deleteSecurityGroups(&cleanupCache)
 	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Security Group created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)

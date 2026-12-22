@@ -100,8 +100,14 @@ func (p *Provider) IsMultinode() bool {
 	return p.Spec.Cluster != nil
 }
 
-// CreateCluster creates a multinode cluster with the specified configuration
+// CreateCluster creates a multinode cluster with the specified configuration.
+// It refuses an environment without metadata.name before any request
+// (requireName), as Create does: it is exported and can be called on its
+// own.
 func (p *Provider) CreateCluster() error {
+	if err := p.requireName(); err != nil {
+		return err
+	}
 	if !p.IsMultinode() {
 		return fmt.Errorf("cluster spec not defined, use Create() for single-node")
 	}
@@ -113,7 +119,9 @@ func (p *Provider) CreateCluster() error {
 
 	cache := &ClusterCache{AWS: AWS{AvailabilityZone: p.selectedAvailabilityZone}}
 
-	_ = p.updateProgressingCondition(*p.DeepCopy(), &cache.AWS, "v1alpha1.Creating", "Creating multinode cluster resources")
+	if err := p.recordTarget(&cache.AWS, "Creating multinode cluster resources"); err != nil {
+		return err
+	}
 
 	// Phase 1: Create VPC and networking (reuse existing functions)
 	if err := p.createVPC(&cache.AWS); err != nil {

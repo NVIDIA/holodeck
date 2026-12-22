@@ -79,6 +79,8 @@ func (p *Provider) updateStatus(env v1alpha1.Environment, cache *AWS, condition 
 			{Name: WorkerSecurityGroupID, Value: cache.WorkerSecurityGroupid},
 			{Name: EIPAllocationID, Value: cache.EIPAllocationid},
 			{Name: IAMInstanceProfileArn, Value: cache.IAMInstanceProfileArn},
+			{Name: RegionName, Value: cache.Region},
+			{Name: AccountID, Value: cache.AccountID},
 		}
 		modified = true
 	} else {

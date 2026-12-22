@@ -24,9 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
 )
 
@@ -129,19 +127,19 @@ func TestDeleteTargetGroup_RealError(t *testing.T) {
 	}
 }
 
-// TestDeleteNLBForCluster_DescribeNotFound: the env-derived LB name is absent,
+// TestFindClusterNLB_DescribeNotFound: the env-derived LB name is absent,
 // so DescribeLoadBalancers(Names) returns LoadBalancerNotFound, which
-// deleteNLBForCluster tolerates.
-func TestDeleteNLBForCluster_DescribeNotFound(t *testing.T) {
+// findClusterNLB reports as no load balancer.
+func TestFindClusterNLB_DescribeNotFound(t *testing.T) {
 	f := awsfake.New()
-	env := &v1alpha1.Environment{
-		ObjectMeta: metav1.ObjectMeta{Name: "test-env"},
-	}
-	provider := &Provider{elbv2: f.ELBv2, log: mockLogger(), sleep: noopSleep, Environment: env}
-	cache := &ClusterCache{LoadBalancerDNS: "gone-nlb.elb.amazonaws.com"}
+	provider := &Provider{elbv2: f.ELBv2, log: mockLogger(), sleep: noopSleep}
 
-	if err := provider.deleteNLBForCluster(cache); err != nil {
+	nlb, err := provider.findClusterNLB("test-env", "vpc-1", "gone-nlb.elb.amazonaws.com")
+	if err != nil {
 		t.Fatalf("expected no error when NLB is already deleted, got: %v", err)
+	}
+	if nlb != nil {
+		t.Fatalf("expected no load balancer, got %+v", nlb)
 	}
 }
 

@@ -166,6 +166,24 @@ func TestActionEC2RollbackWhenProvisioningFails(t *testing.T) {
 	require.NoDirExists(t, a.checkpointDir())
 }
 
+// TestActionEC2RollbackWhenCreateFails: a create that fails after it made
+// resources is deleted in the main phase, in the region and account it
+// recorded, which removes the checkpoint; the post phase then has nothing
+// to do. Mutation: let the create's rollback drop the recorded region and
+// account -> the main phase keeps the checkpoint -> RED.
+func TestActionEC2RollbackWhenCreateFails(t *testing.T) {
+	a := newEC2Run(t)
+	a.f.Store.FailNext("RunInstances", errors.New("InsufficientInstanceCapacity: injected"))
+
+	err := a.create()
+
+	require.ErrorContains(t, err, "InsufficientInstanceCapacity: injected")
+	require.NotContains(t, err.Error(), "delete")
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	require.NoDirExists(t, a.checkpointDir())
+	require.NoError(t, a.post())
+}
+
 // TestActionEC2IgnoresForgedState: a status in the config input, before
 // the main phase or before the post phase, or a workspace cache naming
 // another environment's instance, never reaches the post phase's delete.
@@ -280,22 +298,17 @@ func TestActionEC2SSHKey(t *testing.T) {
 	})
 }
 
-// TestActionEC2RegionChange: AWS_REGION set between the phases points the
-// post phase's provider at another region; the binding check stops it
-// before any delete.
-// Mutation: skip the region check -> the post phase deletes in the other
-// region's name -> RED.
+// TestActionEC2RegionChange: AWS_REGION set between the phases does not
+// move the post phase. The environment read from the checkpoint records
+// the region the main phase created it in, the post phase's binding check
+// and provider both use it, and the delete empties the environment there.
+// Mutation: build the post phase's provider for AWS_REGION -> the delete
+// refuses another region than the cache file records -> RED.
 func TestActionEC2RegionChange(t *testing.T) {
 	a := newEC2Run(t)
 	require.NoError(t, a.create())
-	props := properties(a.recorded())
 	t.Setenv("AWS_REGION", "eu-west-1")
-	from := a.f.Store.CallCount()
 
-	err := a.post()
-
-	require.EqualError(t, err, `checkpoint does not match this run: checkpoint was recorded for region "us-east-1", `+
-		`the current region is "eu-west-1"`)
-	require.Empty(t, deleteCalls(a.f, from))
-	requireEC2Intact(t, a, props)
+	require.NoError(t, a.post())
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
 }

@@ -185,6 +185,7 @@ func useFake(r *runner, f *awsfake.Fake) {
 		awsprovider.WithEC2Client(f.EC2),
 		awsprovider.WithSSMClient(f.SSM),
 		awsprovider.WithELBv2Client(f.ELBv2),
+		awsprovider.WithSTSClient(f.STS),
 		awsprovider.WithSleep(func(time.Duration) {}),
 		awsprovider.WithCallerCIDR(func() (string, error) { return "203.0.113.7/32", nil }),
 	}
