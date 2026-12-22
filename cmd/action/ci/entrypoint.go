@@ -309,10 +309,12 @@ func (r *runner) readSSHKey() ([]byte, error) {
 }
 
 // keyFileIsChecked reports whether opened, the file an open of the SSH key
-// file returned, is checked, the file that passed the checks before the
-// open.
+// file returned, is checked, the file that passed the check before the
+// open, and still a regular file. The device and inode alone do not tell:
+// a file system may give a removed file's inode number to the next file it
+// creates, such as a FIFO made in its place, which reads as empty.
 func keyFileIsChecked(checked, opened fs.FileInfo) bool {
-	return os.SameFile(checked, opened)
+	return opened.Mode().IsRegular() && os.SameFile(checked, opened)
 }
 
 // exportCache writes data, the environment the checkpoint records, to
