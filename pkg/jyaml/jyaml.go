@@ -301,6 +301,12 @@ func fieldsDiffer(t reflect.Type, addressable, promoted bool, names *[]string, s
 // option list leaves field resolution and decoding to json.Unmarshal as
 // the conversion expects. json.Unmarshal also reads embed, case and
 // format, which the conversion ignores.
+//
+// Rejecting case:ignore and format: is a precaution that no test can pin
+// with the current encoding/json. In its v1 mode, case:ignore matches
+// names as a field without the option does, and a format: option makes
+// json.Unmarshal reject any object for the struct, so decode falls back
+// to yaml.Unmarshal. Without json/v2, both options are ignored.
 func portableOptions(opts string) bool {
 	for opt := range strings.SplitSeq(opts, ",") {
 		switch opt {
