@@ -292,19 +292,6 @@ func TestActionPostRemovesStagedKey(t *testing.T) {
 			},
 		},
 		{
-			name: "the checkpoint is bound to another region",
-			fail: func(t *testing.T, _ *actionRun) {
-				t.Setenv("AWS_REGION", "eu-west-1")
-			},
-			restore: func(t *testing.T, _ *actionRun) {
-				unset(t, "AWS_REGION")
-			},
-			wantErr: func(map[string]string) string {
-				return `checkpoint does not match this run: checkpoint was recorded for region "us-east-1", ` +
-					`the current region is "eu-west-1"`
-			},
-		},
-		{
 			name: "the provider cannot be built",
 			fail: func(t *testing.T, a *actionRun) {
 				a.r.awsOpts = nil
@@ -374,6 +361,28 @@ func TestActionPostRemovesStagedKey(t *testing.T) {
 			require.NoDirExists(t, a.checkpointDir())
 		})
 	}
+}
+
+// TestActionPostRemovesStagedKeyAfterARegionChange: a post phase that
+// finds an SSH key in the checkpoint removes it before its first AWS
+// request when the delete then succeeds. AWS_REGION set between the phases
+// does not move the delete from the region the checkpoint records, so the
+// environment is emptied and the checkpoint removed.
+// Mutations: never remove the key in the post phase -> RED; remove it
+// after the delete -> RED; bind the post phase to AWS_REGION -> the
+// binding check refuses -> RED.
+func TestActionPostRemovesStagedKeyAfterARegionChange(t *testing.T) {
+	a := newEC2Run(t)
+	require.NoError(t, a.create())
+	restageKey(t, a)
+	keyGoneAtFirstRequest := watchFirstAWSRequest(t, a)
+	t.Setenv("AWS_REGION", "eu-west-1")
+
+	require.NoError(t, a.post())
+
+	keyGoneAtFirstRequest()
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	require.NoDirExists(t, a.checkpointDir())
 }
 
 // TestActionPostRemovesKeyOfDeletedCheckpoint: a post phase that finds the
