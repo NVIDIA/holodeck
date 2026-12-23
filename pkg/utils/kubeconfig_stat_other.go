@@ -12,9 +12,9 @@
 
 package utils
 
-// chownToWorkspaceOwner is a no-op on non-Unix platforms (Windows,
-// Plan9). The URL rewrite still happens; file mode stays whatever
-// RewriteKubeConfigServer wrote (0600).
-func chownToWorkspaceOwner(_ string) error {
-	return nil
+import "io/fs"
+
+// linkCount reports no count on non-Unix platforms.
+func linkCount(fs.FileInfo) (uint64, bool) {
+	return 0, false
 }

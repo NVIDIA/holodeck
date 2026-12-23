@@ -99,7 +99,8 @@ func kubeconfigCache(t *testing.T, f *awsfake.Fake) *Provider {
 // Mutations: take the region from the spec or from AWS_REGION -> every row
 // RED; name the cluster after the environment -> every row RED; drop the
 // AWS_PROFILE pass-through -> the profile row RED; always write an env key ->
-// the other rows RED; drop the Chmod -> the 0644 row RED.
+// the other rows RED; keep the mode of the file at the path (write over it
+// without a chmod) -> the 0644 row RED.
 func TestWriteKubeconfig(t *testing.T) {
 	t.Setenv("AWS_REGION", "eu-west-1")
 	cases := []struct {
@@ -144,6 +145,71 @@ func TestWriteKubeconfig(t *testing.T) {
 			require.Equal(t, os.FileMode(0o750), info.Mode().Perm())
 		})
 	}
+}
+
+// TestWriteKubeconfigDoesNotFollowLinks: a symbolic link at the path is
+// replaced by the kubeconfig, 0600, and the file it pointed to, in another
+// checkout, keeps its bytes and its 0644 mode.
+// Mutation: write with os.WriteFile and Chmod -> the other checkout's file
+// is rewritten and made 0600 -> RED.
+func TestWriteKubeconfigDoesNotFollowLinks(t *testing.T) {
+	const other = "other checkout's kubeconfig\n"
+	f := awsfake.New()
+	f.SeedEKSEnvironment("us-west-2", "ci1-aaaa")
+	p := kubeconfigCache(t, f)
+	base := t.TempDir()
+	otherDir := filepath.Join(base, "other")
+	require.NoError(t, os.Mkdir(otherDir, 0o750))
+	otherFile := filepath.Join(otherDir, "kubeconfig")
+	require.NoError(t, os.WriteFile(otherFile, []byte(other), 0o600))
+	require.NoError(t, os.Chmod(otherFile, 0o644)) //nolint:gosec // G302: another checkout's file
+	path := filepath.Join(base, "kubeconfig")
+	require.NoError(t, os.Symlink(otherFile, path))
+
+	require.NoError(t, p.WriteKubeconfig(path))
+
+	data, err := os.ReadFile(otherFile) //nolint:gosec // G304: a path under t.TempDir()
+	require.NoError(t, err)
+	require.Equal(t, other, string(data))
+	info, err := os.Stat(otherFile)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	entries, err := os.ReadDir(otherDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "files in the other checkout")
+	info, err = os.Lstat(path)
+	require.NoError(t, err)
+	require.True(t, info.Mode().IsRegular(), "%s is %v, not a regular file", path, info.Mode())
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	require.Equal(t, wantKubeconfig(nil), readKubeconfig(t, path))
+}
+
+// TestWriteKubeconfigFollowsALinkedDirectory: a directory of the path that
+// is a symbolic link, as a dotfile manager makes of ~/.kube, is followed:
+// the kubeconfig is written, 0600, in the directory the link names, and the
+// link stays.
+// Mutation: refuse a directory that is a symbolic link -> RED.
+func TestWriteKubeconfigFollowsALinkedDirectory(t *testing.T) {
+	f := awsfake.New()
+	f.SeedEKSEnvironment("us-west-2", "ci1-aaaa")
+	p := kubeconfigCache(t, f)
+	base := t.TempDir()
+	managed := filepath.Join(base, "dotfiles", "kube")
+	require.NoError(t, os.MkdirAll(managed, 0o750))
+	kube := filepath.Join(base, ".kube")
+	require.NoError(t, os.Symlink(managed, kube))
+
+	require.NoError(t, p.WriteKubeconfig(filepath.Join(kube, "config")))
+
+	real := filepath.Join(managed, "config")
+	info, err := os.Lstat(real)
+	require.NoError(t, err)
+	require.True(t, info.Mode().IsRegular(), "%s is %v, not a regular file", real, info.Mode())
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	require.Equal(t, wantKubeconfig(nil), readKubeconfig(t, real))
+	info, err = os.Lstat(kube)
+	require.NoError(t, err)
+	require.Equal(t, os.ModeSymlink, info.Mode().Type())
 }
 
 // TestWriteKubeconfigErrors: without a cache that records the cluster and

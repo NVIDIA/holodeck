@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -185,8 +186,8 @@ func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environ
 
 // provisionHost runs the provisioner on hostURL and, when cfg installs
 // Kubernetes, writes the kubeconfig to the file kubeconfig. That file is in
-// the checkpoint, which the Action's user owns, so ApplyRemoteAccess leaves
-// its owner alone.
+// the checkpoint and stays the Action user's; installKubeconfig gives the
+// copy in the workspace to the workspace's owner.
 func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile, kubeconfig string) error {
 	p, err := provisioner.New(r.log, keyFile, cfg.Spec.Username, hostURL,
 		provisioner.WithSSHConfig(cfg.Spec.SSHConfig))
@@ -201,12 +202,11 @@ func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile, kube
 	}
 
 	if cfg.Spec.Kubernetes.Install {
+		// GetKubeConfig sets a remote-access server before it writes the
+		// file.
 		err = utils.GetKubeConfig(r.log, cfg, hostURL, kubeconfig)
 		if err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
-		}
-		if err := utils.ApplyRemoteAccess(cfg, hostURL, kubeconfig); err != nil {
-			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}
 
@@ -215,8 +215,10 @@ func (r *runner) provisionHost(cfg *v1alpha1.Environment, hostURL, keyFile, kube
 
 // readConfig reads the environment file INPUT_HOLODECK_CONFIG names. The
 // name must be a local path, and the file a regular file that stays inside
-// the workspace when every symbolic link on the way is followed. It returns
-// the environment and the file's path for messages.
+// the workspace when every symbolic link on the way is followed. The
+// workspace itself must be a directory, not a link, as openWorkspace
+// checks: this is the main phase's first use of it, before any request.
+// It returns the environment and the file's path for messages.
 func (r *runner) readConfig() (v1alpha1.Environment, string, error) {
 	var cfg v1alpha1.Environment
 	name := os.Getenv("INPUT_HOLODECK_CONFIG")
@@ -226,7 +228,12 @@ func (r *runner) readConfig() (v1alpha1.Environment, string, error) {
 	if !filepath.IsLocal(name) {
 		return cfg, "", fmt.Errorf("config file %q is not a path inside the workspace", name)
 	}
-	data, err := readWorkspaceFile(r.workspace, name)
+	ws, _, err := r.openWorkspace()
+	if err != nil {
+		return cfg, "", err
+	}
+	defer ws.Close() //nolint:errcheck // read-only
+	data, err := readWorkspaceFile(ws, name)
 	if err != nil {
 		return cfg, "", fmt.Errorf("read config file %s: %w", name, err)
 	}
@@ -237,16 +244,11 @@ func (r *runner) readConfig() (v1alpha1.Environment, string, error) {
 	return cfg, filepath.Join(r.workspace, name), nil
 }
 
-// readWorkspaceFile reads the regular file name in dir through os.Root, so
-// that neither ".." nor a symbolic link leads it out of dir. A FIFO is
+// readWorkspaceFile reads the regular file name in the workspace ws, so
+// that neither ".." nor a symbolic link leads it out of ws. A FIFO is
 // opened without blocking and refused.
-func readWorkspaceFile(dir, name string) ([]byte, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close() //nolint:errcheck // read-only
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+func readWorkspaceFile(ws *os.Root, name string) ([]byte, error) {
+	f, err := ws.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -265,9 +267,9 @@ func readWorkspaceFile(dir, name string) ([]byte, error) {
 // of <ws>/holodeck_ssh_key, which must be a regular file in the workspace
 // itself and is removed from it, or else AWS_SSH_KEY.
 func (r *runner) readSSHKey() ([]byte, error) {
-	root, err := os.OpenRoot(r.workspace)
+	root, _, err := r.openWorkspace()
 	if err != nil {
-		return nil, fmt.Errorf("open workspace: %w", err)
+		return nil, err
 	}
 	defer root.Close() //nolint:errcheck // closes the directory handle
 
@@ -285,6 +287,9 @@ func (r *runner) readSSHKey() ([]byte, error) {
 		return nil, fmt.Errorf("ssh key file %s in the workspace is not a regular file", holodeckSSHKey)
 	}
 
+	if r.beforeOpenKeyFile != nil {
+		r.beforeOpenKeyFile()
+	}
 	f, err := root.OpenFile(holodeckSSHKey, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open ssh key file %s: %w", holodeckSSHKey, err)
@@ -294,7 +299,7 @@ func (r *runner) readSSHKey() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh key file %s: %w", holodeckSSHKey, err)
 	}
-	if !os.SameFile(checked, opened) {
+	if !keyFileIsChecked(checked, opened) {
 		return nil, fmt.Errorf("ssh key file %s changed while it was opened", holodeckSSHKey)
 	}
 	key, err := io.ReadAll(f)
@@ -307,28 +312,38 @@ func (r *runner) readSSHKey() ([]byte, error) {
 	return key, nil
 }
 
+// keyFileIsChecked reports whether opened, the file an open of the SSH key
+// file returned, is checked, the file that passed the check before the
+// open, and still a regular file. The device and inode alone do not tell:
+// a file system may give a removed file's inode number to the next file it
+// creates, such as a FIFO made in its place, which reads as empty.
+func keyFileIsChecked(checked, opened fs.FileInfo) bool {
+	return opened.Mode().IsRegular() && os.SameFile(checked, opened)
+}
+
 // exportCache writes data, the environment the checkpoint records, to
 // <ws>/.cache/holodeck.yaml for later workflow steps. The Action never reads
-// it back. A failure is logged and does not fail the phase.
+// it back. A failure, a workspace that became a link among them, is logged
+// and does not fail the phase.
 func (r *runner) exportCache(data []byte) {
-	if err := writeWorkspaceFile(r.workspace, ".cache", "holodeck.yaml", data); err != nil {
+	ws, _, err := r.openWorkspace()
+	if err == nil {
+		err = writeWorkspaceFile(ws, ".cache", "holodeck.yaml", data)
+		_ = ws.Close()
+	}
+	if err != nil {
 		r.log.Warning("Could not copy the environment record to the workspace: %v", err)
 	}
 }
 
-// writeWorkspaceFile writes data to dir/name in ws through os.Root, making
-// dir when it is missing, so that neither ".." nor a symbolic link leads
-// the write out of ws.
-func writeWorkspaceFile(ws, dir, name string, data []byte) error {
-	root, err := os.OpenRoot(ws)
-	if err != nil {
+// writeWorkspaceFile writes data to dir/name in the workspace ws, making dir
+// when it is missing, so that neither ".." nor a symbolic link leads the
+// write out of ws.
+func writeWorkspaceFile(ws *os.Root, dir, name string, data []byte) error {
+	if err := ws.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	defer root.Close() //nolint:errcheck // closes the directory handle
-	if err := root.Mkdir(dir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	f, err := root.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NONBLOCK, 0o600)
+	f, err := ws.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}
@@ -365,23 +380,20 @@ func saveState(file, name, value string) error {
 // link among them, so the file is written through os.Root under a new
 // random name, created exclusively, chowned and synced through its
 // descriptor, and renamed over kubeconfig: whatever was there is replaced,
-// never followed. Once it is in place, cp records that this invocation
-// installed it, so that the delete removes it, and no other.
+// never followed. The workspace itself must be a directory, not a link,
+// as openWorkspace checks. Once the file is in place, cp records that this
+// invocation installed it, so that the delete removes it, and no other.
 func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 	data, err := cp.ReadFile(kubeconfigFile)
 	if err != nil {
 		return fmt.Errorf("read kubeconfig: %w", err)
 	}
-	ws, err := os.OpenRoot(r.workspace)
+	ws, info, err := r.openWorkspace()
 	if err != nil {
-		return fmt.Errorf("open workspace: %w", err)
+		return err
 	}
 	defer ws.Close() //nolint:errcheck // closes the directory handle
 
-	info, err := ws.Stat(".")
-	if err != nil {
-		return fmt.Errorf("stat workspace: %w", err)
-	}
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return fmt.Errorf("workspace %s reports no owner", r.workspace)
@@ -414,6 +426,48 @@ func (r *runner) installKubeconfig(cp *checkpoint.Checkpoint) error {
 		return fmt.Errorf("record the installed kubeconfig: %w", err)
 	}
 	return nil
+}
+
+// openWorkspace opens the workspace directory as an os.Root and returns it
+// with the directory's file information. os.Root follows a symbolic link
+// at the path it opens, so openWorkspace refuses a workspace that is a link
+// or not a directory, and checks that the directory it opened is the one
+// it checked: a step that replaced the workspace in between makes it fail,
+// without waiting when the replacement is a FIFO. Every use of the
+// workspace opens it here, so none reads or writes through a link.
+func (r *runner) openWorkspace() (*os.Root, os.FileInfo, error) {
+	checked, err := os.Lstat(r.workspace)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open workspace: %w", err)
+	}
+	if checked.Mode()&fs.ModeSymlink != 0 {
+		return nil, nil, fmt.Errorf("workspace %s is a symbolic link", r.workspace)
+	}
+	if !checked.IsDir() {
+		return nil, nil, fmt.Errorf("workspace %s is not a directory", r.workspace)
+	}
+	// "<ws>/." and not ws: resolving it requires ws to be a directory, so a
+	// FIFO, or a link to one, swapped in after the check fails with ENOTDIR
+	// at once, where os.OpenRoot(ws) would open the FIFO and wait for a
+	// writer.
+	sep := string(filepath.Separator)
+	root, err := r.openRoot(strings.TrimSuffix(r.workspace, sep) + sep + ".")
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil, fmt.Errorf("workspace %s changed while it was opened", r.workspace)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("open workspace: %w", err)
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, nil, fmt.Errorf("stat workspace: %w", err)
+	}
+	if !os.SameFile(checked, opened) {
+		_ = root.Close()
+		return nil, nil, fmt.Errorf("workspace %s changed while it was opened", r.workspace)
+	}
+	return root, opened, nil
 }
 
 // writeKubeconfig writes data to f, the new kubeconfig, gives it to uid and

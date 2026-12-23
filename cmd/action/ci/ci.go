@@ -84,12 +84,21 @@ type runner struct {
 	// chown changes the owner and group of an open file: (*os.File).Chown,
 	// unless a test replaces it.
 	chown func(f *os.File, uid, gid int) error
+	// openRoot opens the workspace the kubeconfig is installed in:
+	// os.OpenRoot, unless a test replaces it.
+	openRoot func(name string) (*os.Root, error)
+	// beforeOpenKeyFile runs after the SSH key file is checked, before it
+	// is opened: nil, unless a test sets it.
+	beforeOpenKeyFile func()
 }
 
 // newRunner returns a runner on the GitHub Actions workspace that keeps its
 // checkpoints under HOME.
 func newRunner(log *logger.FunLogger) *runner {
-	r := &runner{log: log, workspace: workspace, stateBase: os.Getenv("HOME"), chown: (*os.File).Chown}
+	r := &runner{
+		log: log, workspace: workspace, stateBase: os.Getenv("HOME"),
+		chown: (*os.File).Chown, openRoot: os.OpenRoot,
+	}
 	r.provision = r.provisionHost
 	return r
 }

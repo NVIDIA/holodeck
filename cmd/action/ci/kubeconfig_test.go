@@ -356,3 +356,241 @@ func TestActionRemovesOnlyItsOwnKubeconfig(t *testing.T) {
 		})
 	}
 }
+
+// requireNoKubeconfigIn fails the test if dir holds a kubeconfig or a
+// temporary file of the install.
+func requireNoKubeconfigIn(t *testing.T, dir string) {
+	t.Helper()
+	for _, pattern := range []string{kubeconfigFile, "." + kubeconfigFile + ".*"} {
+		found, err := filepath.Glob(filepath.Join(dir, pattern))
+		require.NoError(t, err)
+		require.Empty(t, found, "kubeconfig files in %s", dir)
+	}
+}
+
+// requireNoWorkspaceFilesIn fails the test if dir holds a kubeconfig, a
+// temporary file of the install, or the environment record the main phase
+// exports for later steps.
+func requireNoWorkspaceFilesIn(t *testing.T, dir string) {
+	t.Helper()
+	requireNoKubeconfigIn(t, dir)
+	_, err := os.Lstat(filepath.Join(dir, ".cache", "holodeck.yaml"))
+	require.ErrorIs(t, err, os.ErrNotExist, "environment record in %s", dir)
+}
+
+// TestActionRefusesALinkedWorkspace: the main phase reads and writes the
+// workspace directory itself, never where a symbolic link at the workspace
+// leads. When the workspace is a link from the start, the phase fails
+// before it reads the config or the SSH key file or sends any request, and
+// creates no checkpoint. When a workflow step replaces it with a link
+// during the create, neither the environment record nor the kubeconfig is
+// written, and the main phase deletes the environment.
+// Mutations: open the workspace without checking it -> no error and a
+// kubeconfig where the link leads -> RED; check it with Stat, which follows
+// the link -> the same -> RED; skip the link check and keep only the check
+// that the opened directory is the one checked -> another message -> RED;
+// check the link only at the install -> requests, a checkpoint, the SSH key
+// file removed and the record exported through the link -> RED.
+func TestActionRefusesALinkedWorkspace(t *testing.T) {
+	providers := []struct {
+		name string
+		env  func() *v1alpha1.Environment
+	}{
+		{name: "eks", env: testutil.ValidEKSEnvironment},
+		{name: "aws", env: testutil.ValidEnvironmentWithKubernetes},
+	}
+	layouts := []struct {
+		name string
+		// link makes the runner's workspace a symbolic link, at once or
+		// during the create. It returns the link and the directories it
+		// led to or leads to.
+		link func(t *testing.T, a *actionRun) (string, []string)
+		// fromStart: the workspace is a link before the main phase starts.
+		fromStart bool
+	}{
+		{
+			name:      "the workspace is a link",
+			fromStart: true,
+			link: func(t *testing.T, a *actionRun) (string, []string) {
+				link := filepath.Join(t.TempDir(), "workspace")
+				require.NoError(t, os.Symlink(a.ws, link))
+				a.r.workspace = link
+				return link, []string{a.ws}
+			},
+		},
+		{
+			name: "a step replaces the workspace with a link during the create",
+			link: func(t *testing.T, a *actionRun) (string, []string) {
+				moved := a.ws + "-moved"
+				outside := t.TempDir()
+				a.onCreateVpc(func() {
+					require.NoError(t, os.Rename(a.ws, moved))
+					require.NoError(t, os.Symlink(outside, a.ws))
+				})
+				return a.ws, []string{moved, outside}
+			},
+		},
+	}
+	for _, p := range providers {
+		for _, l := range layouts {
+			t.Run(p.name+"/"+l.name, func(t *testing.T) {
+				a := newActionRun(t, p.env())
+				t.Setenv("INPUT_AWS_SSH_KEY", "synthetic-private-key")
+				keyFile := filepath.Join(a.ws, holodeckSSHKey)
+				require.NoError(t, os.WriteFile(keyFile, []byte("synthetic-key-file\n"), 0o600))
+				link, dirs := l.link(t, a)
+
+				err := a.create()
+
+				require.EqualError(t, err, "workspace "+link+" is a symbolic link")
+				require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+				for _, dir := range dirs {
+					requireNoWorkspaceFilesIn(t, dir)
+				}
+				if l.fromStart {
+					require.Empty(t, a.f.Store.CallLog(), "requests sent")
+					_, err := os.Lstat(filepath.Join(a.home, checkpoint.StoreDir))
+					require.ErrorIs(t, err, os.ErrNotExist, "a checkpoint was created")
+					key, err := os.ReadFile(keyFile) //nolint:gosec // G304: a path under t.TempDir()
+					require.NoError(t, err, "the SSH key file was read through the link")
+					require.Equal(t, "synthetic-key-file\n", string(key))
+				}
+			})
+		}
+	}
+}
+
+// TestActionRefusesAWorkspaceSwappedBeforeTheOpen: each step of the main
+// phase that uses the workspace checks that it is a directory, then opens
+// it. A step that replaces the workspace in between, with a link or with
+// another directory, makes that open fail, as the directory it opened is
+// not the one it checked. Before the config or the SSH key file is read,
+// the phase fails before any request and the key file stays; before the
+// kubeconfig is installed, the install writes nothing and the main phase
+// deletes the environment.
+// Mutations: skip the check that the opened directory is the checked one ->
+// no error and a kubeconfig in the other directory -> RED; read the config
+// or the SSH key file without the check -> the swap reaches a later step,
+// after the requests, or none -> RED.
+func TestActionRefusesAWorkspaceSwappedBeforeTheOpen(t *testing.T) {
+	opens := []struct {
+		name string
+		env  func() *v1alpha1.Environment
+		// now reports whether the n-th open of the workspace, about to
+		// happen, is the one to swap the workspace before.
+		now func(a *actionRun, n int) bool
+		// before: the swap comes before any request.
+		before bool
+	}{
+		{
+			name:   "before the config is read",
+			env:    testutil.ValidEKSEnvironment,
+			now:    func(_ *actionRun, n int) bool { return n == 1 },
+			before: true,
+		},
+		{
+			// The main phase of an aws environment reads the config, then
+			// the SSH key file.
+			name:   "before the SSH key file is read",
+			env:    testutil.ValidAWSEnvironment,
+			now:    func(_ *actionRun, n int) bool { return n == 2 },
+			before: true,
+		},
+		{
+			// The main phase exports the environment record, then installs
+			// the kubeconfig.
+			name: "before the kubeconfig is installed",
+			env:  testutil.ValidEKSEnvironment,
+			now: func(a *actionRun, _ int) bool {
+				_, err := os.Lstat(a.workspaceCache())
+				return err == nil
+			},
+		},
+	}
+	swaps := []struct {
+		name string
+		// swap replaces the directory at ws, already moved to moved, and
+		// returns the directory ws now leads to.
+		swap func(t *testing.T, ws string) string
+	}{
+		{
+			name: "with a link to another directory",
+			swap: func(t *testing.T, ws string) string {
+				outside := t.TempDir()
+				require.NoError(t, os.Symlink(outside, ws))
+				return outside
+			},
+		},
+		{
+			name: "with another directory",
+			swap: func(t *testing.T, ws string) string {
+				require.NoError(t, os.Mkdir(ws, 0o750))
+				return ws
+			},
+		},
+	}
+	for _, o := range opens {
+		for _, tc := range swaps {
+			t.Run(o.name+"/"+tc.name, func(t *testing.T) {
+				a := newActionRun(t, o.env())
+				require.NoError(t, os.WriteFile(filepath.Join(a.ws, holodeckSSHKey), []byte("synthetic-key-file\n"), 0o600))
+				moved := a.ws + "-moved"
+				var reached string
+				n := 0
+				open := a.r.openRoot
+				a.r.openRoot = func(name string) (*os.Root, error) {
+					n++
+					if reached == "" && o.now(a, n) {
+						require.NoError(t, os.Rename(a.ws, moved))
+						reached = tc.swap(t, a.ws)
+					}
+					return open(name)
+				}
+
+				err := a.create()
+
+				require.EqualError(t, err, "workspace "+a.ws+" changed while it was opened")
+				require.NotEmpty(t, reached, "the workspace was never swapped")
+				require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+				requireNoKubeconfigIn(t, reached)
+				requireNoKubeconfigIn(t, moved)
+				if o.before {
+					require.Empty(t, a.f.Store.CallLog(), "requests sent")
+					key, err := os.ReadFile(filepath.Join(moved, holodeckSSHKey)) //nolint:gosec // G304: a path under t.TempDir()
+					require.NoError(t, err, "the SSH key file was removed")
+					require.Equal(t, "synthetic-key-file\n", string(key))
+				}
+			})
+		}
+	}
+}
+
+// TestActionPostPhaseRemovesNothingThroughALinkedWorkspace: when a workflow
+// step replaced the workspace with a symbolic link after the main phase
+// installed the kubeconfig, the post phase still deletes the environment,
+// and removes no kubeconfig where the link leads: the file there belongs
+// to someone else.
+// Mutation: remove the installed kubeconfig through the workspace path
+// without checking it -> the other kubeconfig is removed -> RED.
+func TestActionPostPhaseRemovesNothingThroughALinkedWorkspace(t *testing.T) {
+	const other = "the kubeconfig of another checkout\n"
+	a := newActionRun(t, testutil.ValidEKSEnvironment())
+	require.NoError(t, a.create())
+	installed, err := os.ReadFile(a.kubeconfig())
+	require.NoError(t, err)
+	moved := a.ws + "-moved"
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, kubeconfigFile), []byte(other), 0o600))
+	require.NoError(t, os.Rename(a.ws, moved))
+	require.NoError(t, os.Symlink(outside, a.ws))
+
+	require.NoError(t, a.post())
+
+	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+	data, err := os.ReadFile(filepath.Join(outside, kubeconfigFile)) //nolint:gosec // G304: a path under t.TempDir()
+	require.NoError(t, err, "the other checkout's kubeconfig was removed")
+	require.Equal(t, other, string(data))
+	data, err = os.ReadFile(filepath.Join(moved, kubeconfigFile)) //nolint:gosec // G304: a path under t.TempDir()
+	require.NoError(t, err)
+	require.Equal(t, string(installed), string(data))
+}
