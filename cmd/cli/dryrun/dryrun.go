@@ -29,6 +29,7 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
+	"github.com/NVIDIA/holodeck/pkg/provisioner/templates"
 	"github.com/NVIDIA/holodeck/pkg/sshutil"
 
 	cli "github.com/urfave/cli/v3"
@@ -108,6 +109,13 @@ func (m command) build() *cli.Command {
 			// silently ignore.
 			if err := opts.cfg.Spec.ValidateSSHConfigMode(); err != nil {
 				return ctx, err
+			}
+
+			// Environment.Validate does not check Kubernetes for every
+			// provider; reject a Calico release holodeck cannot pin before
+			// any cloud or SSH call.
+			if err := templates.ValidateCalicoManifests(opts.cfg); err != nil {
+				return ctx, fmt.Errorf("invalid kubernetes in %s: %w", opts.envFile, err)
 			}
 
 			return ctx, nil

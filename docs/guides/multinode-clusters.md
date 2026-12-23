@@ -371,6 +371,19 @@ surviving individual control-plane node restarts.
 - **Pod Network CIDR**: 192.168.0.0/16
 - Source/Destination Check is automatically disabled on all EC2 network
   interfaces to allow Calico VXLAN encapsulation
+- **Manifest digests**: every kubeadm install downloads Calico's
+  `tigera-operator.yaml` and `custom-resources.yaml`, checks both SHA-256
+  digests, and applies neither unless both match. The built-in Calico release
+  uses digests compiled into Holodeck. A different `CalicoVersion` needs both
+  digests:
+
+```yaml
+spec:
+  kubernetes:
+    CalicoVersion: v3.30.0
+    CalicoOperatorSHA256: <sha256 of manifests/tigera-operator.yaml>
+    CalicoCustomResourcesSHA256: <sha256 of manifests/custom-resources.yaml>
+```
 
 ## Troubleshooting
 

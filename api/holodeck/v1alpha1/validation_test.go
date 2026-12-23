@@ -1349,6 +1349,72 @@ func TestKubernetes_Validate(t *testing.T) {
 	}
 }
 
+func TestKubernetes_ValidateCalicoDigests(t *testing.T) {
+	const (
+		operator  = "4fcda71515ab358a94c4e81b12963e50899e8c6eaa757a9fb587d17c4799f7ab"
+		resources = "f7cd142773609fc7f830b96d8f29bd1b5f05cdc5293324992d8524b54c09c717"
+	)
+	tests := []struct {
+		name      string
+		operator  string
+		resources string
+		wantErr   string
+	}{
+		{name: "no digests"},
+		{name: "both digests", operator: operator, resources: resources},
+		{
+			name:      "sha256 prefix and upper case",
+			operator:  "sha256:4FCDA71515AB358A94C4E81B12963E50899E8C6EAA757A9FB587D17C4799F7AB",
+			resources: "sha256:" + resources,
+		},
+		{
+			name:     "operator digest only",
+			operator: operator,
+			wantErr:  "kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together",
+		},
+		{
+			name:      "custom resources digest only",
+			resources: resources,
+			wantErr:   "kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together",
+		},
+		{
+			name:      "short operator digest",
+			operator:  operator[:63],
+			resources: resources,
+			wantErr:   `kubernetes CalicoOperatorSHA256 "` + operator[:63] + `" is not a SHA-256 digest (64 hex digits)`,
+		},
+		{
+			name:      "custom resources digest with another algorithm",
+			operator:  operator,
+			resources: "sha512:" + resources,
+			wantErr:   `kubernetes CalicoCustomResourcesSHA256 "sha512:` + resources + `" is not a SHA-256 digest (64 hex digits)`,
+		},
+		{
+			name:      "shell syntax in a digest",
+			operator:  `"; touch /tmp/x; "`,
+			resources: resources,
+			wantErr:   `kubernetes CalicoOperatorSHA256 "\"; touch /tmp/x; \"" is not a SHA-256 digest (64 hex digits)`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k := Kubernetes{
+				Install:                     true,
+				CalicoVersion:               "v3.30.0",
+				CalicoOperatorSHA256:        tt.operator,
+				CalicoCustomResourcesSHA256: tt.resources,
+			}
+			err := k.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
 // TestEnvironmentSpec_ValidateSSHConfigMode guards #851 T8b: cluster-mode
 // sshConfig semantics (per-node bastion/agent/host-key policy) are
 // undesigned, so a cluster env carrying auth.sshConfig must be rejected

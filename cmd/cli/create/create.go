@@ -33,6 +33,7 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
+	"github.com/NVIDIA/holodeck/pkg/provisioner/templates"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	cli "github.com/urfave/cli/v3"
@@ -147,6 +148,13 @@ func (m command) build() *cli.Command {
 			// Reject a malformed sshConfig up front, before any cloud/SSH action.
 			if err := opts.cfg.Spec.SSHConfig.Validate(); err != nil {
 				return ctx, fmt.Errorf("invalid sshConfig in %s: %w", opts.envFile, err)
+			}
+
+			// Environment.Validate does not check Kubernetes for every
+			// provider; reject a Calico release holodeck cannot pin before
+			// any cloud call.
+			if err := templates.ValidateCalicoManifests(opts.cfg); err != nil {
+				return ctx, fmt.Errorf("invalid kubernetes in %s: %w", opts.envFile, err)
 			}
 
 			// Cluster-mode sshConfig semantics (bastion, agent, per-node
