@@ -1116,6 +1116,64 @@ func TestNVIDIAContainerToolkit_Validate(t *testing.T) {
 	}
 }
 
+func TestNVIDIAContainerToolkit_ValidateImageDigest(t *testing.T) {
+	const digest = "sha256:221214735ff4e28551b1f7041af66d0b699d9fc9bf5ef7cef7479b14256229ee"
+	tests := []struct {
+		name        string
+		imageDigest string
+		wantErr     string
+	}{
+		{name: "no digest builds from source", imageDigest: ""},
+		{name: "sha256 digest", imageDigest: digest},
+		{
+			name:        "tag instead of digest",
+			imageDigest: "13bccdda-packaging",
+			wantErr:     `CTK git imageDigest "13bccdda-packaging" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "digest without algorithm",
+			imageDigest: digest[len("sha256:"):],
+			wantErr:     `CTK git imageDigest "` + digest[len("sha256:"):] + `" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "upper-case hex",
+			imageDigest: "sha256:221214735FF4E28551B1F7041AF66D0B699D9FC9BF5EF7CEF7479B14256229EE",
+			wantErr:     `CTK git imageDigest "sha256:221214735FF4E28551B1F7041AF66D0B699D9FC9BF5EF7CEF7479B14256229EE" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "full image reference",
+			imageDigest: "ghcr.io/nvidia/container-toolkit@" + digest,
+			wantErr:     `CTK git imageDigest "ghcr.io/nvidia/container-toolkit@` + digest + `" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "short digest",
+			imageDigest: digest[:len(digest)-1],
+			wantErr:     `CTK git imageDigest "` + digest[:len(digest)-1] + `" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "trailing newline",
+			imageDigest: digest + "\n",
+			wantErr:     `CTK git imageDigest "` + digest + `\n" is not sha256:<64 lowercase hex digits>`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nct := NVIDIAContainerToolkit{
+				Install: true,
+				Source:  CTKSourceGit,
+				Git:     &CTKGitSpec{Ref: "v1.17.5", ImageDigest: tt.imageDigest},
+			}
+			err := nct.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestKubernetes_Validate(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -164,11 +164,12 @@ func containerToolkit(tpl *bytes.Buffer, env v1alpha1.Environment) error {
 			ref = ctk.TrackBranch
 		}
 
-		_, shortSHA, err := resolver.Resolve(ctx, ctk.GitRepo, ref)
+		fullSHA, shortSHA, err := resolver.Resolve(ctx, ctk.GitRepo, ref)
 		if err != nil {
 			return err
 		}
 		ctk.SetResolvedCommit(shortSHA)
+		ctk.GitCommitSHA = fullSHA
 	}
 
 	return ctk.Execute(tpl, env)

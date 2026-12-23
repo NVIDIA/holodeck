@@ -96,6 +96,13 @@ func (m command) build() *cli.Command {
 				return ctx, fmt.Errorf("invalid sshConfig in %s: %w", opts.envFile, err)
 			}
 
+			// Environment.Validate does not check the toolkit for every
+			// provider; reject a bad toolkit source before any cloud or SSH
+			// call.
+			if err := opts.cfg.Spec.NVIDIAContainerToolkit.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid nvidiaContainerToolkit in %s: %w", opts.envFile, err)
+			}
+
 			// Cluster-mode sshConfig semantics (bastion, agent, per-node
 			// host-key policy) are undesigned (#851); reject rather than
 			// silently ignore.
