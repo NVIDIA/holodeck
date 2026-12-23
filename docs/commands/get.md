@@ -117,9 +117,37 @@ Host holodeck-<instance-id>
     HostName <host>
     User <user>
     IdentityFile <private-key>
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
+    StrictHostKeyChecking <accept-new|yes|no>
+    UserKnownHostsFile <known-hosts-file>
+    ProxyCommand ssh -i <key> -p <port> -l <user> ... -W '[%h]:%p' -- <bastion>
 ```
+
+The host-key options make OpenSSH check host keys as holodeck does under
+`sshConfig.knownHostsPolicy`:
+
+| knownHostsPolicy | StrictHostKeyChecking | UserKnownHostsFile |
+|------------------|-----------------------|--------------------|
+| unset, `accept-new` | `accept-new` | holodeck's known_hosts |
+| `strict` | `yes` | holodeck's known_hosts |
+| `off` | `no` | `/dev/null` |
+
+holodeck's known_hosts is `holodeck/known_hosts` in the user cache directory
+(`~/.cache` on Linux, `~/Library/Caches` on macOS), the file that holodeck's
+own connections read and record. The private key and known_hosts paths are
+printed in double quotes when they hold a space, `=` or another special
+character, with each `%` doubled, so that ssh reads each back as one file.
+`ProxyCommand` appears only when `sshConfig.bastion` is set: it reaches the
+host through the bastion with the bastion's user, key and port, and checks the
+bastion's host key with the same options. It passes the bastion's key with
+`-i` when the path holds no `%` and no `${`, since ssh expands such a path to
+itself. Otherwise it passes the key as `IdentityFile`, written like the
+known_hosts path, and doubles each `%` in it once more, since ssh expands
+`ProxyCommand` before it runs it. An interactive `holodeck ssh` passes the
+environment's key to ssh by the same rule and builds the same `ProxyCommand`.
+A bastion value with a special character is in single quotes there. A run of
+backslashes at the end of such a value, or before a single quote in it, goes
+after the quotes with each backslash written as `\\`: OpenSSH 8.7 and later
+read `\'` as an escape even inside single quotes when they check the command.
 
 For a multinode cluster it prints one `Host holodeck-<instance-id>-<node>`
 entry per node, or only the one that `--node` names. The user is `ubuntu`
@@ -146,6 +174,26 @@ An eks environment has no node to SSH into: `get ssh-config` fails with
 - `<dir> changed while it was opened`: the output's directory was replaced
     while the kubeconfig was written; run the command again.
 - `get ssh-config is not supported for provider eks`: see above.
+- `invalid sshConfig: ...`: `get ssh-config` refuses an invalid
+    `sshConfig`, such as an unknown `knownHostsPolicy`, before it prints
+    anything.
+- `cannot pass holodeck's known_hosts path "..." to ssh: it contains ...`:
+    the user cache directory holds `"`, `${`, a control character, or a
+    backslash before another backslash, a single quote or a space. ssh
+    expands `${`, and OpenSSH reads those backslashes as escapes from
+    release 8.7 on but not before, so no form names the same file for
+    both. Any other backslash is passed unchanged. An interactive
+    `holodeck ssh` fails the same way.
+- `cannot pass the key path "..." to ssh: ...`: the environment's private
+    key holds one of the same characters, or ends in a backslash and would
+    be printed in double quotes. `get ssh-config` refuses such a key for its
+    `IdentityFile` line. An interactive `holodeck ssh` refuses it only when
+    the path holds `%` or `${`, since it passes any other key with `-i`, on
+    the bastion hop too.
+- `cannot pass the bastion key path "..." to ssh: ...`: the key the bastion
+    hop uses holds `${`, or holds `%` and breaks the key path rule above.
+    A bastion key with neither `%` nor `${` goes to `-i`, whatever
+    backslashes it holds.
 
 ## Related Commands
 

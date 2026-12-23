@@ -18,13 +18,18 @@ package sshutil
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/sshutil/sshtest"
@@ -159,4 +164,72 @@ func mustKey(t *testing.T) string {
 	t.Helper()
 	p, _ := sshtest.GenerateKey(t)
 	return p
+}
+
+// TestDialer_HostKeyRejectionEndsTheDial checks that a host key the policy
+// rejects ends Dial at the first attempt, since no retry can change the
+// verdict, while a failure that a retry may outlast is still retried.
+func TestDialer_HostKeyRejectionEndsTheDial(t *testing.T) {
+	cases := []struct {
+		name      string
+		policy    HostKeyPolicy
+		pinOther  bool // record a host key the server does not present
+		revoke    bool // mark the server's host key revoked
+		refuseKey bool // the server authorizes a different client key
+		wantErr   string
+		wantDials int
+	}{
+		{name: "strict unknown host", policy: HostKeyPolicyStrict, wantErr: "unknown host %s rejected by strict host-key policy", wantDials: 1},
+		{name: "strict changed host key", policy: HostKeyPolicyStrict, pinOther: true, wantErr: "host key mismatch for %s", wantDials: 1},
+		{name: "accept-new changed host key", policy: HostKeyPolicyAcceptNew, pinOther: true, wantErr: "host key mismatch for %s", wantDials: 1},
+		{name: "accept-new revoked host key", policy: HostKeyPolicyAcceptNew, revoke: true, wantErr: "knownhosts: key is revoked", wantDials: 1},
+		{name: "refused client key", policy: HostKeyPolicyAcceptNew, refuseKey: true, wantErr: "unable to authenticate", wantDials: 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+			keyPath, pub := sshtest.GenerateKey(t)
+			_, other := sshtest.GenerateKey(t)
+			authorized := pub
+			if tc.refuseKey {
+				authorized = other
+			}
+			srv := sshtest.NewServer(t, authorized)
+			var line string
+			switch {
+			case tc.pinOther:
+				line = knownhosts.Line([]string{knownhosts.Normalize(srv.Addr())}, other)
+			case tc.revoke:
+				line = "@revoked " + knownhosts.Line([]string{knownhosts.Normalize(srv.Addr())}, srv.HostKey())
+			}
+			if line != "" {
+				cacheDir, err := os.UserCacheDir()
+				require.NoError(t, err)
+				path := filepath.Join(cacheDir, "holodeck", "known_hosts")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				require.NoError(t, os.WriteFile(path, []byte(line+"\n"), 0o600))
+			}
+			d := &Dialer{
+				Auth:    AuthConfig{User: "tester", KeyPath: keyPath},
+				HostKey: tc.policy,
+				Retry:   RetryPolicy{MaxAttempts: 3, Delay: time.Millisecond},
+				Log:     logger.NewLogger(),
+			}
+
+			client, err := d.Dial(context.Background(), srv.Addr(), nil)
+
+			if client != nil {
+				_ = client.Close()
+			}
+			require.Error(t, err)
+			want := tc.wantErr
+			if strings.Contains(want, "%s") {
+				want = fmt.Sprintf(want, srv.Addr())
+			}
+			assert.Contains(t, err.Error(), want)
+			assert.Equal(t, tc.wantDials, srv.Connections(), "connections the server accepted")
+		})
+	}
 }

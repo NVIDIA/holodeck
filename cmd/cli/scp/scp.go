@@ -184,7 +184,7 @@ func (m command) run(src, dst string) error {
 	}
 
 	// Create SSH and SFTP clients
-	sshClient, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl)
+	sshClient, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl, env.Spec.SSHConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
