@@ -85,6 +85,12 @@ func (m command) build() *cli.Command {
 				return ctx, fmt.Errorf("invalid environment in %s: %w", opts.envFile, err)
 			}
 
+			// Environment.Validate does not check the driver for every
+			// provider; reject a bad driver source before any cloud or SSH call.
+			if err := opts.cfg.Spec.NVIDIADriver.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid nvidiaDriver in %s: %w", opts.envFile, err)
+			}
+
 			// Reject a malformed sshConfig up front, before any SSH action.
 			if err := opts.cfg.Spec.SSHConfig.Validate(); err != nil {
 				return ctx, fmt.Errorf("invalid sshConfig in %s: %w", opts.envFile, err)

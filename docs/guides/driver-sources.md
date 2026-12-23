@@ -43,18 +43,20 @@ spec:
     source: runfile
     runfile:
       url: https://download.nvidia.com/XFree86/Linux-x86_64/560.35.03/NVIDIA-Linux-x86_64-560.35.03.run
-      checksum: "sha256:abc123..."  # optional SHA256 checksum
+      checksum: "sha256:<64 hex digits>"  # required SHA-256 of the .run file
 ```
 
 **Configuration options:**
 
 | Field | Description | Default |
 |-------|-------------|---------|
-| `url` | Download URL for the `.run` file (required) | - |
-| `checksum` | SHA256 checksum for verification (e.g., `sha256:abc...`) | Not verified |
+| `url` | `https` download URL for the `.run` file (required) | - |
+| `checksum` | SHA-256 of the `.run` file as `sha256:<64 hex digits>` (required) | - |
 
-The runfile is installed with `--silent --dkms` flags for unattended operation
-with DKMS kernel module management.
+The installer downloads the file over HTTPS only, redirects included, and stops
+before running it unless its SHA-256 matches `checksum`. The runfile is
+installed with `--silent --dkms` flags for unattended operation with DKMS
+kernel module management.
 
 ### Git
 
@@ -153,7 +155,7 @@ spec:
     source: runfile
     runfile:
       url: https://download.nvidia.com/XFree86/Linux-x86_64/560.35.03/NVIDIA-Linux-x86_64-560.35.03.run
-      checksum: "sha256:abc123..."
+      checksum: "sha256:<64 hex digits>"
 ```
 
 ### Development: Build from Source

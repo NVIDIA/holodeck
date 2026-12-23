@@ -113,7 +113,7 @@ func TestNewNvDriver_RunfileSource(t *testing.T) {
 				Source:  v1alpha1.DriverSourceRunfile,
 				Runfile: &v1alpha1.DriverRunfileSpec{
 					URL:      "https://download.nvidia.com/driver.run",
-					Checksum: "sha256:abc123",
+					Checksum: "sha256:E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
 				},
 			},
 		},
@@ -122,7 +122,7 @@ func TestNewNvDriver_RunfileSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "runfile", nvd.Source)
 	assert.Equal(t, "https://download.nvidia.com/driver.run", nvd.RunfileURL)
-	assert.Equal(t, "sha256:abc123", nvd.RunfileChecksum)
+	assert.Equal(t, "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", nvd.RunfileChecksum)
 }
 
 func TestNewNvDriver_RunfileMissingConfig(t *testing.T) {
@@ -303,7 +303,7 @@ func TestNvDriver_Execute_RunfileSource(t *testing.T) {
 	assert.Contains(t, out, `SOURCE="runfile"`)
 	assert.Contains(t, out, `RUNFILE_URL="https://download.nvidia.com/driver.run"`)
 	assert.Contains(t, out, `RUNFILE_CHECKSUM="sha256:abc123"`)
-	assert.Contains(t, out, "sha256sum")
+	assert.Contains(t, out, `holodeck_download_verified "${RUNFILE_URL}" "${RUNFILE_CHECKSUM}"`)
 	assert.Contains(t, out, "--silent --dkms")
 	assert.Contains(t, out, "PROVENANCE.json")
 	assert.Contains(t, out, "holodeck_verify_driver")

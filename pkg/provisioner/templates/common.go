@@ -274,6 +274,31 @@ holodeck_require_command() {
     fi
 }
 
+# Download URL over HTTPS, redirects included, to DEST and check it against
+# the SHA-256 digest SHA256 (64 hex digits, optional "sha256:" prefix).
+# The download is tried three times, whatever the failure; the check runs
+# once, on the file the download wrote. DEST is removed when the download or
+# the check fails, so callers never see an unverified file.
+# Usage: holodeck_download_verified URL SHA256 DEST
+holodeck_download_verified() {
+    local url="$1" want="${2#sha256:}" dest="$3" have
+    want="${want,,}"
+    if [[ ! "$want" =~ ^[0-9a-f]{64}$ ]]; then
+        rm -f "$dest"
+        holodeck_error 2 "$COMPONENT" "Invalid SHA-256 for ${url}: ${2}"
+    fi
+    rm -f "$dest"
+    if ! holodeck_retry 3 "$COMPONENT" curl -fsSL --proto '=https' --proto-redir '=https' -o "$dest" "$url"; then
+        rm -f "$dest"
+        holodeck_error 3 "$COMPONENT" "Failed to download ${url}"
+    fi
+    have=$(sha256sum "$dest" | awk '{print $1}')
+    if [[ "$have" != "$want" ]]; then
+        rm -f "$dest"
+        holodeck_error 5 "$COMPONENT" "${url} has sha256 ${have}, expected ${want}"
+    fi
+}
+
 # === VERIFICATION FUNCTIONS ===
 
 holodeck_verify_driver() {

@@ -17,9 +17,11 @@
 package v1alpha1
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestClusterSpec_Validate(t *testing.T) {
@@ -578,6 +580,10 @@ func TestHAConfig_Validate(t *testing.T) {
 	}
 }
 
+// testRunfileSHA256 is the SHA-256 of an empty input, used as a well-formed
+// digest.
+const testRunfileSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 func TestNVIDIADriver_Validate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -636,13 +642,50 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 				Install: true,
 				Source:  DriverSourceRunfile,
 				Runfile: &DriverRunfileSpec{
-					URL: "https://download.nvidia.com/driver.run",
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "sha256:" + testRunfileSHA256,
 				},
 			},
 			wantErr: false,
 		},
 		{
-			name: "Runfile source - with checksum",
+			name: "Runfile source - bare digest",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: testRunfileSHA256,
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "Runfile source - upper-case prefix and digest",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "SHA256:" + strings.ToUpper(testRunfileSHA256),
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "Runfile source - missing checksum",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL: "https://download.nvidia.com/driver.run",
+				},
+			},
+			wantErr: true,
+			errMsg:  "driver runfile source requires 'checksum' (sha256:<64 hex digits>)",
+		},
+		{
+			name: "Runfile source - short checksum",
 			driver: NVIDIADriver{
 				Install: true,
 				Source:  DriverSourceRunfile,
@@ -651,7 +694,60 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 					Checksum: "sha256:abc123",
 				},
 			},
-			wantErr: false,
+			wantErr: true,
+			errMsg:  `driver runfile checksum "sha256:abc123" is not sha256:<64 hex digits>`,
+		},
+		{
+			name: "Runfile source - other algorithm",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "md5:0123456789abcdef0123456789abcdef",
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile checksum "md5:0123456789abcdef0123456789abcdef" is not sha256:<64 hex digits>`,
+		},
+		{
+			name: "Runfile source - plain HTTP URL",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "http://download.nvidia.com/driver.run",
+					Checksum: "sha256:" + testRunfileSHA256,
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile url "http://download.nvidia.com/driver.run" must be an https URL with a host`,
+		},
+		{
+			name: "Runfile source - URL without host",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https:///driver.run",
+					Checksum: "sha256:" + testRunfileSHA256,
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile url "https:///driver.run" must be an https URL with a host`,
+		},
+		{
+			name: "Runfile source - URL with shell syntax",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/$(id).run",
+					Checksum: "sha256:" + testRunfileSHA256,
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile url "https://download.nvidia.com/$(id).run" contains a quote, backslash, dollar sign, backquote or whitespace`,
 		},
 		{
 			name: "Runfile source - missing config",
@@ -729,7 +825,7 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.driver.Validate()
 			if tt.wantErr {
-				assert.Error(t, err)
+				require.Error(t, err)
 				if tt.errMsg != "" {
 					assert.Contains(t, err.Error(), tt.errMsg)
 				}
