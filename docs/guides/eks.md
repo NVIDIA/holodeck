@@ -343,7 +343,12 @@ name:
 
 1. the load balancers in the VPC, Classic and ELBv2 (NLB or ALB), that the
    workload's `type: LoadBalancer` Services created, with their target groups
-   and listeners;
+   and listeners. An ELBv2 target group goes after its load balancer, and
+   while AWS reports it in use its delete is retried every 10 seconds, 12
+   attempts in all. A failure on one load balancer or target group does not
+   stop the others: the teardown tries them all, then fails with the target
+   group errors listed after these steps. A request AWS denies ends the step
+   at the load balancer it was for;
 1. the node groups, then the cluster, each with a wait of up to 30 minutes;
 1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
    `available`, which PersistentVolumeClaims leave behind when you installed
@@ -395,6 +400,25 @@ resource that is still there after the teardown fails the leak check with
 `leak check failed: <kind> <id> still exists`. When `delete` fails, the cache
 file stays, so `list` still shows the environment and the next `delete` finds
 it.
+
+The load balancer step fails with one of these errors, one per line, for each
+load balancer whose target groups it could not list and each target group it
+could not delete:
+
+- `describe target groups of load balancer <arn>: <cause>`: the target group
+  list failed, so the load balancer and its listeners stay, and the next
+  `delete` finds its target groups through them.
+- `delete target group <arn> after 12 attempts: <cause>`: still in use after
+  the last attempt.
+- `delete target group <arn>: wait to retry: <cause>`: the teardown was
+  cancelled during the wait before the next attempt.
+- `delete target group <arn>: <cause>`: any other error, such as
+  AccessDenied, which is not retried. After AccessDenied the step still tries
+  the other target groups of that load balancer, then stops.
+
+After any of the last three, no later run finds the target group unless a
+listener still forwards to it, and the leak check does not look for target
+groups, so delete the group by hand.
 
 `holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears that
 cluster down with the same steps; see

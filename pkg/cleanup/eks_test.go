@@ -21,6 +21,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -213,6 +214,590 @@ func TestTeardownEKSEmptiesStore(t *testing.T) {
 
 	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
 	require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+}
+
+// TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancer: in the ELBv2 API a
+// target group lists a load balancer only while one of its listeners
+// forwards to it, which the fake follows with StrictLoadBalancers. The
+// teardown deletes the workload's target group, so it lists the load
+// balancer's target groups before it deletes the listeners.
+// Mutation: list the target groups after the listener deletes -> none
+// listed, DeleteTargetGroup never called -> RED.
+func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancer(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	seedWorkload(t, f, s)
+	tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+	require.Len(t, tgs, 1)
+
+	require.NoError(t, newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster))
+
+	assert.Equal(t, tgs, inputIDs(f, "DeleteTargetGroup",
+		func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+}
+
+// TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancerItCannotDelete: when
+// the load balancer delete fails after its listener deletes, no listener
+// forwards to the target group any more, so no later list finds it through
+// the load balancer that stays. The teardown still deletes the group. The
+// load balancer keeps its subnets, so the leak check names the three, and a
+// rerun deletes them and empties the store.
+// Mutation: skip the target group deletes after a failed load balancer
+// delete -> the group stays after the rerun -> RED.
+func TestTeardownEKSDeletesTheTargetGroupsOfALoadBalancerItCannotDelete(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	w := seedWorkload(t, f, s)
+	tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+	require.Len(t, tgs, 1)
+	f.Store.FailNext("DeleteLoadBalancer", &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"})
+	c := newTestCleaner(t, f)
+
+	err := c.TeardownEKS(t.Context(), &s, testCluster)
+
+	require.Len(t, s.SubnetIDs, 2)
+	require.EqualError(t, err, "leak check failed: load balancer "+w.nlbARN+" still exists; "+
+		"leak check failed: subnet "+s.SubnetIDs[0]+" still exists; "+
+		"leak check failed: subnet "+s.SubnetIDs[1]+" still exists")
+	assert.Equal(t, tgs, inputIDs(f, "DeleteTargetGroup",
+		func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+	assert.Empty(t, f.Store.TargetGroups)
+	assert.Contains(t, f.Store.LoadBalancers, w.nlbARN)
+	assert.Empty(t, f.Store.Listeners)
+
+	require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
+	assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+}
+
+// TestTeardownEKSStopsTheTargetGroupRetryWhenItsWaitEnds: when the wait
+// before deleting a target group still in use again ends with the
+// context's error, the teardown deletes the group no more and fails with
+// that error.
+// Mutation: ignore the failed wait -> the retry deletes the group and the
+// teardown returns nil -> RED.
+func TestTeardownEKSStopsTheTargetGroupRetryWhenItsWaitEnds(t *testing.T) {
+	t.Parallel()
+	f := awsfake.New()
+	f.Store.StrictDependencies()
+	f.Store.StrictLoadBalancers()
+	s := f.SeedEKSEnvironment(testRegion, testCluster)
+	seedWorkload(t, f, s)
+	tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+	require.Len(t, tgs, 1)
+	f.Store.FailNext("DeleteTargetGroup", &smithy.GenericAPIError{
+		Code: "ResourceInUse", Message: "Target group is currently in use by a listener or a rule",
+	})
+	// Only the 10s retry wait ends early; the 30s decommission wait passes.
+	c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+		if d == 10*time.Second {
+			return context.Canceled
+		}
+		return nil
+	}))
+
+	err := c.TeardownEKS(t.Context(), &s, testCluster)
+
+	require.EqualError(t, err, "teardown eks cluster "+testCluster+": delete load balancers: delete target group "+
+		tgs[0]+": wait to retry: context canceled")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, tgs, inputIDs(f, "DeleteTargetGroup",
+		func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+	assert.Contains(t, f.Store.TargetGroups, tgs[0])
+}
+
+// addForward adds to s's VPC a target group named name and a listener on
+// port of the load balancer lbARN that forwards to it, as a Service port
+// does, and returns the target group's ARN.
+func addForward(t *testing.T, f *awsfake.Fake, s v1alpha1.EKSStatus, lbARN, name string, port int32) string {
+	t.Helper()
+	tg, err := f.ELBv2.CreateTargetGroup(t.Context(), &elasticloadbalancingv2.CreateTargetGroupInput{
+		Name: aws.String(name), VpcId: aws.String(s.VpcID), Port: aws.Int32(port),
+	})
+	require.NoError(t, err)
+	arn := tg.TargetGroups[0].TargetGroupArn
+	_, err = f.ELBv2.CreateListener(t.Context(), &elasticloadbalancingv2.CreateListenerInput{
+		LoadBalancerArn: aws.String(lbARN), Port: aws.Int32(port),
+		DefaultActions: []elbv2types.Action{{Type: elbv2types.ActionTypeEnumForward, TargetGroupArn: arn}},
+	})
+	require.NoError(t, err)
+	return aws.ToString(arn)
+}
+
+// TestTeardownEKSTriesEveryTargetGroupOfALoadBalancer: a Service with ports
+// 80 and 443 gets an NLB with a target group per port. When the delete of
+// the first group, or of both, fails, the teardown still tries the other,
+// then fails naming each group that stays, one per line. A denied delete
+// stops the cleanup at that write (stopsCleanup), so the failure here is a
+// throttled one. The fake lists target groups in map order, so the failed
+// groups are the first ones deleted.
+// Mutations: return at the first failed target group delete -> the second
+// group is never deleted -> RED; return the first failed delete alone -> the
+// error leaves out the second failed group -> RED.
+func TestTeardownEKSTriesEveryTargetGroupOfALoadBalancer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		failed int
+	}{
+		{"the first delete fails", 1},
+		{"both deletes fail", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			addForward(t, f, s, w.nlbARN, s.ClusterName+"-tg-443", 443)
+			tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+			require.Len(t, tgs, 2)
+			for range tc.failed {
+				f.Store.FailNext("DeleteTargetGroup", &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"})
+			}
+
+			err := newTestCleaner(t, f).TeardownEKS(t.Context(), &s, testCluster)
+
+			deleted := inputIDs(f, "DeleteTargetGroup",
+				func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn })
+			require.ElementsMatch(t, tgs, deleted)
+			failed := deleted[:tc.failed]
+			var lines []string
+			for _, arn := range failed {
+				lines = append(lines, "delete target group "+arn+": api error Throttling: Rate exceeded")
+			}
+			require.EqualError(t, err, "teardown eks cluster "+testCluster+": delete load balancers: "+
+				strings.Join(lines, "\n"))
+			assert.ElementsMatch(t, failed, slices.Collect(maps.Keys(f.Store.TargetGroups)))
+			assert.NotContains(t, f.Store.LoadBalancers, w.nlbARN)
+			assert.Empty(t, f.Store.Listeners)
+		})
+	}
+}
+
+// TestTeardownEKSTriesEveryLoadBalancer: with two NLBs in the VPC, each
+// with a listener and a target group, a failed target group list keeps the
+// load balancer it was for. When the first list, or both, fail, the
+// teardown still deletes the other load balancer with its target group and
+// waits for its network interfaces, then fails naming each one kept, one per
+// line. A rerun deletes the rest. The fake lists load balancers in map
+// order, so the kept ones are the first ones listed.
+// Mutations: return at the first failed target group list -> the other load
+// balancer is never listed -> RED; return the first failed list alone -> the
+// error leaves out the second load balancer kept -> RED.
+func TestTeardownEKSTriesEveryLoadBalancer(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		failed int
+		slept  []time.Duration
+	}{
+		{"the first list fails", 1, []time.Duration{30 * time.Second}},
+		{"both lists fail", 2, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+			require.Len(t, tgs, 1)
+			lb, err := f.ELBv2.CreateLoadBalancer(t.Context(), &elasticloadbalancingv2.CreateLoadBalancerInput{
+				Name: aws.String(s.ClusterName + "-nlb-2"), Subnets: s.SubnetIDs, Type: elbv2types.LoadBalancerTypeEnumNetwork,
+			})
+			require.NoError(t, err)
+			second := aws.ToString(lb.LoadBalancers[0].LoadBalancerArn)
+			// The real API derives the VPC from the subnets; the fake leaves it unset.
+			f.Store.LoadBalancers[second].VpcId = aws.String(s.VpcID)
+			tgOf := map[string]string{
+				w.nlbARN: tgs[0],
+				second:   addForward(t, f, s, second, s.ClusterName+"-tg-2", 80),
+			}
+			tgsOf := func(lbs []string) []string {
+				var arns []string
+				for _, lb := range lbs {
+					arns = append(arns, tgOf[lb])
+				}
+				return arns
+			}
+			for range tc.failed {
+				f.Store.FailNext("DescribeTargetGroups", &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"})
+			}
+			var slept []time.Duration
+			c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				return nil
+			}))
+
+			err = c.TeardownEKS(t.Context(), &s, testCluster)
+
+			listed := inputIDs(f, "DescribeTargetGroups",
+				func(in *elasticloadbalancingv2.DescribeTargetGroupsInput) *string { return in.LoadBalancerArn })
+			require.ElementsMatch(t, []string{w.nlbARN, second}, listed)
+			kept, others := listed[:tc.failed], listed[tc.failed:]
+			var lines []string
+			for _, arn := range kept {
+				lines = append(lines, "describe target groups of load balancer "+arn+": api error Throttling: Rate exceeded")
+			}
+			require.EqualError(t, err, "teardown eks cluster "+testCluster+": delete load balancers: "+
+				strings.Join(lines, "\n"))
+			assert.ElementsMatch(t, others, inputIDs(f, "DeleteLoadBalancer",
+				func(in *elasticloadbalancingv2.DeleteLoadBalancerInput) *string { return in.LoadBalancerArn }))
+			assert.ElementsMatch(t, tgsOf(others), inputIDs(f, "DeleteTargetGroup",
+				func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+			assert.ElementsMatch(t, kept, slices.Collect(maps.Keys(f.Store.LoadBalancers)))
+			assert.ElementsMatch(t, tgsOf(kept), slices.Collect(maps.Keys(f.Store.TargetGroups)))
+			assert.Len(t, f.Store.Listeners, tc.failed)
+			assert.Equal(t, tc.slept, slept)
+
+			require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
+			assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+		})
+	}
+}
+
+// TestTeardownEKSNamesEveryDeniedTargetGroupThenStops: with two NLBs in
+// the VPC, each with target groups on ports 80 and 443, a denied target
+// group delete ends the load balancer step (stopsCleanup), but only after
+// every target group of that load balancer was tried. The load balancer is
+// gone by then, so no later run finds a group the step did not try or
+// name. The error names each denied group, one per line; the other load
+// balancer is not listed or deleted, and there is no decommission wait.
+// The fake lists load balancers and target groups in map order, so the
+// first load balancer and groups come from the recorded calls.
+// Mutation: stop at the first denied delete -> the other group of that load
+// balancer is never tried -> RED.
+func TestTeardownEKSNamesEveryDeniedTargetGroupThenStops(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		denied int
+	}{
+		{"the first delete is denied", 1},
+		{"both deletes are denied", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			first := slices.Collect(maps.Keys(f.Store.TargetGroups))
+			require.Len(t, first, 1)
+			lb, err := f.ELBv2.CreateLoadBalancer(t.Context(), &elasticloadbalancingv2.CreateLoadBalancerInput{
+				Name: aws.String(s.ClusterName + "-nlb-2"), Subnets: s.SubnetIDs, Type: elbv2types.LoadBalancerTypeEnumNetwork,
+			})
+			require.NoError(t, err)
+			second := aws.ToString(lb.LoadBalancers[0].LoadBalancerArn)
+			// The real API derives the VPC from the subnets; the fake leaves it unset.
+			f.Store.LoadBalancers[second].VpcId = aws.String(s.VpcID)
+			tgsOf := map[string][]string{
+				w.nlbARN: append(first, addForward(t, f, s, w.nlbARN, s.ClusterName+"-tg-443", 443)),
+				second: {
+					addForward(t, f, s, second, s.ClusterName+"-tg-2-80", 80),
+					addForward(t, f, s, second, s.ClusterName+"-tg-2-443", 443),
+				},
+			}
+			for range tc.denied {
+				f.Store.FailNext("DeleteTargetGroup", accessDenied())
+			}
+			var slept []time.Duration
+			c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				return nil
+			}))
+
+			err = c.TeardownEKS(t.Context(), &s, testCluster)
+
+			listed := inputIDs(f, "DescribeTargetGroups",
+				func(in *elasticloadbalancingv2.DescribeTargetGroupsInput) *string { return in.LoadBalancerArn })
+			require.Len(t, listed, 1)
+			tried, other := listed[0], w.nlbARN
+			if tried == w.nlbARN {
+				other = second
+			}
+			deleted := inputIDs(f, "DeleteTargetGroup",
+				func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn })
+			require.ElementsMatch(t, tgsOf[tried], deleted)
+			denied := deleted[:tc.denied]
+			var lines []string
+			for _, arn := range denied {
+				lines = append(lines, "delete target group "+arn+": api error AccessDeniedException: denied")
+			}
+			require.EqualError(t, err, "teardown eks cluster "+testCluster+": delete load balancers: "+
+				strings.Join(lines, "\n"))
+			assert.Equal(t, []string{tried}, inputIDs(f, "DeleteLoadBalancer",
+				func(in *elasticloadbalancingv2.DeleteLoadBalancerInput) *string { return in.LoadBalancerArn }))
+			assert.Equal(t, []string{other}, slices.Collect(maps.Keys(f.Store.LoadBalancers)))
+			assert.ElementsMatch(t, append(slices.Clone(denied), tgsOf[other]...), slices.Collect(maps.Keys(f.Store.TargetGroups)))
+			assert.Len(t, f.Store.Listeners, 2)
+			assert.Empty(t, slept)
+		})
+	}
+}
+
+// TestTeardownEKSStopsTheLoadBalancerStepAtADeniedWrite: with two NLBs in
+// the VPC, each with a listener and a target group, a denied target group
+// list, listener delete or load balancer delete ends the load balancer step
+// at the first load balancer (stopsCleanup): the other one is not listed,
+// and there is no decommission wait. A denied load balancer delete comes
+// after its listener deletes, which free its target group, so the step
+// deletes that group before it stops: no later list would find it. The
+// fake lists load balancers in map order, so the first one comes from the
+// recorded calls.
+// Mutations: go on past a denied list -> the other load balancer is listed
+// -> RED; stop at a denied load balancer delete without its target groups
+// -> the freed group stays -> RED.
+func TestTeardownEKSStopsTheLoadBalancerStepAtADeniedWrite(t *testing.T) {
+	t.Parallel()
+	const prefix = "teardown eks cluster " + testCluster + ": delete load balancers: "
+	for _, tc := range []struct {
+		name   string
+		method string
+		// wantErr is the error for the first load balancer lb, whose
+		// listener the teardown deleted, if any.
+		wantErr func(lb, listener string) string
+		// deleted is what the step deleted of the first load balancer.
+		deleted []string
+	}{
+		{
+			name: "denied target group list", method: "DescribeTargetGroups",
+			wantErr: func(lb, _ string) string {
+				return prefix + "describe target groups of load balancer " + lb + ": api error AccessDeniedException: denied"
+			},
+		},
+		{
+			name: "denied listener delete", method: "DeleteListener",
+			wantErr: func(_, listener string) string {
+				return prefix + "delete listener " + listener + ": api error AccessDeniedException: denied"
+			},
+		},
+		{
+			name: "denied load balancer delete", method: "DeleteLoadBalancer",
+			wantErr: func(lb, _ string) string {
+				return prefix + "delete load balancer " + lb + ": api error AccessDeniedException: denied"
+			},
+			deleted: []string{"listener", "target group"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+			require.Len(t, tgs, 1)
+			lb, err := f.ELBv2.CreateLoadBalancer(t.Context(), &elasticloadbalancingv2.CreateLoadBalancerInput{
+				Name: aws.String(s.ClusterName + "-nlb-2"), Subnets: s.SubnetIDs, Type: elbv2types.LoadBalancerTypeEnumNetwork,
+			})
+			require.NoError(t, err)
+			second := aws.ToString(lb.LoadBalancers[0].LoadBalancerArn)
+			// The real API derives the VPC from the subnets; the fake leaves it unset.
+			f.Store.LoadBalancers[second].VpcId = aws.String(s.VpcID)
+			tgOf := map[string]string{
+				w.nlbARN: tgs[0],
+				second:   addForward(t, f, s, second, s.ClusterName+"-tg-2", 80),
+			}
+			listeners := len(f.Store.Listeners)
+			require.Equal(t, 2, listeners)
+			f.Store.FailNext(tc.method, accessDenied())
+			var slept []time.Duration
+			c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				return nil
+			}))
+
+			err = c.TeardownEKS(t.Context(), &s, testCluster)
+
+			listed := inputIDs(f, "DescribeTargetGroups",
+				func(in *elasticloadbalancingv2.DescribeTargetGroupsInput) *string { return in.LoadBalancerArn })
+			require.Len(t, listed, 1)
+			first := listed[0]
+			deletedListeners := inputIDs(f, "DeleteListener",
+				func(in *elasticloadbalancingv2.DeleteListenerInput) *string { return in.ListenerArn })
+			listener := ""
+			if len(deletedListeners) > 0 {
+				listener = deletedListeners[0]
+			}
+			require.EqualError(t, err, tc.wantErr(first, listener))
+			var wantTGDeletes []string
+			wantTGs := []string{tgOf[w.nlbARN], tgOf[second]}
+			wantListeners := listeners
+			if slices.Contains(tc.deleted, "target group") {
+				wantTGDeletes = []string{tgOf[first]}
+				wantTGs = slices.DeleteFunc(wantTGs, func(tg string) bool { return tg == tgOf[first] })
+			}
+			if slices.Contains(tc.deleted, "listener") {
+				wantListeners--
+			}
+			assert.Equal(t, wantTGDeletes, inputIDs(f, "DeleteTargetGroup",
+				func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+			assert.ElementsMatch(t, wantTGs, slices.Collect(maps.Keys(f.Store.TargetGroups)))
+			assert.ElementsMatch(t, []string{w.nlbARN, second}, slices.Collect(maps.Keys(f.Store.LoadBalancers)))
+			assert.Len(t, f.Store.Listeners, wantListeners)
+			assert.Empty(t, slept)
+		})
+	}
+}
+
+// TestTeardownEKSDeletesTheTargetGroupsPastAFailedStep: with the ELBv2
+// delete rules of the API reference on, a failed listener delete, target
+// group list or target group delete either still ends with the workload's
+// target group gone or fails the teardown: it never reports success while
+// the group stays. The load balancer delete also deletes its listeners, so
+// the target groups go after it, and a group still in use is deleted again
+// every 10s, 12 attempts in all. A failed list keeps the load balancer and
+// its listeners, so a rerun finds the group through them. A group already
+// gone counts as deleted.
+// Mutations: delete the target groups before the load balancer -> the
+// throttled listener and in-use rows keep the group -> RED; log a failed
+// list -> RED; delete the load balancer after a failed list -> the rerun
+// cannot find the group -> RED; drop the retry -> the in-use row RED; retry
+// past 12 attempts or retry a denied delete -> RED; log a failed target
+// group delete -> the in-use and denied rows RED; return a NotFound -> the
+// already-gone row RED.
+func TestTeardownEKSDeletesTheTargetGroupsPastAFailedStep(t *testing.T) {
+	t.Parallel()
+	const (
+		retry        = 10 * time.Second
+		decommission = 30 * time.Second
+	)
+	throttled := &smithy.GenericAPIError{Code: "Throttling", Message: "Rate exceeded"}
+	inUse := &smithy.GenericAPIError{Code: "ResourceInUse", Message: "Target group is currently in use by a listener or a rule"}
+	prefix := "teardown eks cluster " + testCluster + ": delete load balancers: "
+	tests := []struct {
+		name string
+		fail func(f *awsfake.Fake)
+		// wantErr is the first teardown's error, "" for none.
+		wantErr       func(lb, tg string) string
+		wantTGDeletes int
+		wantSleeps    []time.Duration
+		// left is what a teardown without error leaves, by kind.
+		left map[string]int
+		// rerun: the first teardown kept the load balancer, its listener
+		// and the target group, and a second one empties the store.
+		rerun bool
+	}{
+		{
+			name:          "throttled listener delete",
+			fail:          func(f *awsfake.Fake) { f.Store.FailNext("DeleteListener", throttled) },
+			wantTGDeletes: 1,
+			wantSleeps:    []time.Duration{decommission},
+		},
+		{
+			name: "throttled target group list",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DescribeTargetGroups", throttled) },
+			wantErr: func(lb, _ string) string {
+				return prefix + "describe target groups of load balancer " + lb + ": api error Throttling: Rate exceeded"
+			},
+			rerun: true,
+		},
+		{
+			name: "target group in use twice after the load balancer delete",
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DeleteTargetGroup", inUse)
+				f.Store.FailNext("DeleteTargetGroup", inUse)
+			},
+			wantTGDeletes: 3,
+			wantSleeps:    []time.Duration{retry, retry, decommission},
+		},
+		{
+			name: "target group in use at every attempt",
+			fail: func(f *awsfake.Fake) {
+				for range 13 {
+					f.Store.FailNext("DeleteTargetGroup", inUse)
+				}
+			},
+			wantErr: func(_, tg string) string {
+				return prefix + "delete target group " + tg +
+					" after 12 attempts: api error ResourceInUse: Target group is currently in use by a listener or a rule"
+			},
+			wantTGDeletes: 12,
+			wantSleeps:    append(slices.Repeat([]time.Duration{retry}, 11), decommission),
+		},
+		{
+			// The injected NotFound keeps the fake's group, as if another
+			// client deleted it between the list and the delete.
+			name: "target group already gone",
+			fail: func(f *awsfake.Fake) {
+				f.Store.FailNext("DeleteTargetGroup", &smithy.GenericAPIError{
+					Code: "TargetGroupNotFound", Message: "One or more target groups not found",
+				})
+			},
+			wantTGDeletes: 1,
+			wantSleeps:    []time.Duration{decommission},
+			left:          map[string]int{"targetgroups": 1},
+		},
+		{
+			name: "denied target group delete",
+			fail: func(f *awsfake.Fake) { f.Store.FailNext("DeleteTargetGroup", accessDenied()) },
+			wantErr: func(_, tg string) string {
+				return prefix + "delete target group " + tg + ": api error AccessDeniedException: denied"
+			},
+			wantTGDeletes: 1,
+			// A denied write stops the cleanup at that write (stopsCleanup),
+			// before the decommission wait.
+			wantSleeps: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			f.Store.StrictLoadBalancers()
+			s := f.SeedEKSEnvironment(testRegion, testCluster)
+			w := seedWorkload(t, f, s)
+			tgs := slices.Collect(maps.Keys(f.Store.TargetGroups))
+			require.Len(t, tgs, 1)
+			tg := tgs[0]
+			tt.fail(f)
+			var slept []time.Duration
+			c := newTestCleaner(t, f, cleanup.WithSleep(func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				return nil
+			}))
+
+			err := c.TeardownEKS(t.Context(), &s, testCluster)
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, tt.wantErr(w.nlbARN, tg))
+			}
+			var wantDeletes []string
+			for range tt.wantTGDeletes {
+				wantDeletes = append(wantDeletes, tg)
+			}
+			assert.Equal(t, wantDeletes, inputIDs(f, "DeleteTargetGroup",
+				func(in *elasticloadbalancingv2.DeleteTargetGroupInput) *string { return in.TargetGroupArn }))
+			assert.Equal(t, tt.wantSleeps, slept)
+			if !tt.rerun {
+				if tt.wantErr == nil {
+					assert.Equal(t, counts(tt.left), f.Store.ResourceCounts())
+				}
+				return
+			}
+			assert.Contains(t, f.Store.LoadBalancers, w.nlbARN)
+			assert.Len(t, f.Store.Listeners, 1)
+			assert.Contains(t, f.Store.TargetGroups, tg)
+
+			require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
+			assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
+		})
+	}
 }
 
 // TestTeardownEKSLeavesOthersAlone: next to the environment under test sit

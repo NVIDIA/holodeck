@@ -18,6 +18,7 @@ package cleanup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -882,6 +883,29 @@ func (c *Cleaner) deleteVPC(ctx context.Context, vpcID string) error {
 	return fmt.Errorf("failed to delete VPC %s after %d attempts", vpcID, maxAttempts)
 }
 
+// Target groups that ELBv2 still reports in use right after their load
+// balancer's delete are deleted again every targetGroupDeleteRetryDelay, up
+// to targetGroupDeleteAttempts deletes in all.
+const (
+	targetGroupDeleteAttempts   = 12
+	targetGroupDeleteRetryDelay = 10 * time.Second
+)
+
+// deleteLoadBalancers deletes every ELBv2 load balancer in vpcID, its
+// listeners and the target groups they forward to. It lists a load
+// balancer's target groups first, since a target group names its load
+// balancer only while a listener forwards to it. A failed list keeps that
+// load balancer and its listeners, so a rerun can list the groups again.
+// The target groups go after the load balancer, whose delete also deletes
+// the listeners, so a failed listener delete cannot keep a group in use;
+// they go even when the load balancer delete fails, since a deleted
+// listener may have freed them. A failed load balancer delete is logged.
+// Once its load balancer is gone nothing finds a target group again, so a
+// failed list or target group delete is returned, joined with the others,
+// after every load balancer was tried. A write AWS denies or the scope
+// refuses (stopsCleanup) ends the step at its load balancer instead; once
+// its listeners are deleted, the step first tries all of its target
+// groups, which no later list would find.
 func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 	// Describe all load balancers and filter by VPC
 	describeInput := &elasticloadbalancingv2.DescribeLoadBalancersInput{}
@@ -891,6 +915,7 @@ func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 	}
 
 	var count int
+	var errs []error
 	for _, lb := range result.LoadBalancers {
 		if lb.VpcId == nil || *lb.VpcId != vpcID {
 			continue
@@ -898,36 +923,48 @@ func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 
 		lbArn := aws.ToString(lb.LoadBalancerArn)
 		lbName := aws.ToString(lb.LoadBalancerName)
+
+		tgArns, err := c.lbTargetGroups(ctx, lbArn)
+		if err != nil {
+			if stopsCleanup(err) {
+				return errors.Join(append(errs, err)...)
+			}
+			c.log.Warning("Keeping load balancer %s: %v", lbName, err)
+			errs = append(errs, err)
+			continue
+		}
 		c.log.Info("Deleting load balancer %s (%s)", lbName, lbArn)
 
 		// Delete listeners
 		if err := c.deleteLBListeners(ctx, lbArn); err != nil {
 			if stopsCleanup(err) {
-				return err
+				return errors.Join(append(errs, err)...)
 			}
 			c.log.Warning("Failed to delete listeners for %s: %v", lbName, err)
 		}
 
-		// Delete target groups
-		if err := c.deleteLBTargetGroups(ctx, lbArn); err != nil {
-			if stopsCleanup(err) {
-				return err
-			}
-			c.log.Warning("Failed to delete target groups for %s: %v", lbName, err)
-		}
-
 		// Delete the load balancer
-		_, err := c.elbv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{
+		_, err = c.elbv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{
 			LoadBalancerArn: aws.String(lbArn),
 		})
 		if stopsCleanup(err) {
-			return fmt.Errorf("delete load balancer %s: %w", lbArn, err)
+			// Its listener deletes may have freed the target groups, which
+			// no later list finds: delete them before stopping.
+			errs = append(errs, fmt.Errorf("delete load balancer %s: %w", lbArn, err))
+			return errors.Join(append(errs, c.deleteTargetGroups(ctx, tgArns))...)
 		}
 		if err != nil {
 			c.log.Warning("Failed to delete load balancer %s: %v", lbName, err)
-			continue
+		} else {
+			count++
 		}
-		count++
+
+		if err := c.deleteTargetGroups(ctx, tgArns); err != nil {
+			if stopsCleanup(err) {
+				return errors.Join(append(errs, err)...)
+			}
+			errs = append(errs, err)
+		}
 	}
 
 	if count > 0 {
@@ -935,11 +972,11 @@ func (c *Cleaner) deleteLoadBalancers(ctx context.Context, vpcID string) error {
 		// NLBs take time to fully decommission and release ENIs.
 		// Wait briefly to allow ENI cleanup before subnet deletion.
 		if err := c.sleep(ctx, 30*time.Second); err != nil {
-			return fmt.Errorf("cancelled waiting for LB decommission: %w", err)
+			return errors.Join(append(errs, fmt.Errorf("cancelled waiting for LB decommission: %w", err))...)
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 func (c *Cleaner) deleteLBListeners(ctx context.Context, lbArn string) error {
@@ -964,24 +1001,60 @@ func (c *Cleaner) deleteLBListeners(ctx context.Context, lbArn string) error {
 	return nil
 }
 
-func (c *Cleaner) deleteLBTargetGroups(ctx context.Context, lbArn string) error {
+// lbTargetGroups returns the ARNs of the target groups the load balancer
+// lbArn uses.
+func (c *Cleaner) lbTargetGroups(ctx context.Context, lbArn string) ([]string, error) {
 	result, err := c.elbv2.DescribeTargetGroups(ctx, &elasticloadbalancingv2.DescribeTargetGroupsInput{
 		LoadBalancerArn: aws.String(lbArn),
 	})
 	if err != nil {
-		return fmt.Errorf("failed to describe target groups: %w", err)
+		return nil, fmt.Errorf("describe target groups of load balancer %s: %w", lbArn, err)
 	}
 
+	var arns []string
 	for _, tg := range result.TargetGroups {
-		_, err := c.elbv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{
-			TargetGroupArn: tg.TargetGroupArn,
-		})
-		if stopsCleanup(err) {
-			return fmt.Errorf("delete target group %s: %w", safeString(tg.TargetGroupArn), err)
-		}
-		if err != nil {
-			c.log.Warning("Failed to delete target group %s: %v", safeString(tg.TargetGroupArn), err)
+		if arn := aws.ToString(tg.TargetGroupArn); arn != "" {
+			arns = append(arns, arn)
 		}
 	}
-	return nil
+	return arns, nil
+}
+
+// deleteTargetGroups deletes the target groups tgArns. It tries each one,
+// even past a failure that stops the cleanup (stopsCleanup): no later run
+// finds a group of a deleted load balancer, so one it did not try would be
+// left unnamed. It returns the failures joined; the caller stops on them.
+func (c *Cleaner) deleteTargetGroups(ctx context.Context, tgArns []string) error {
+	var errs []error
+	for _, arn := range tgArns {
+		if err := c.deleteTargetGroup(ctx, arn); err != nil {
+			c.log.Warning("Failed to delete target group %s: %v", arn, err)
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// deleteTargetGroup deletes the target group arn, treating NotFound as done.
+// A ResourceInUse answer is retried: ELBv2 can report a group in use for a
+// short while after the listeners that forwarded to it are gone.
+func (c *Cleaner) deleteTargetGroup(ctx context.Context, arn string) error {
+	for attempt := 1; ; attempt++ {
+		_, err := c.elbv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{
+			TargetGroupArn: aws.String(arn),
+		})
+		switch {
+		case err == nil:
+			return nil
+		case strings.Contains(err.Error(), "TargetGroupNotFound"):
+			return nil
+		case !strings.Contains(err.Error(), "ResourceInUse"):
+			return fmt.Errorf("delete target group %s: %w", arn, err)
+		case attempt == targetGroupDeleteAttempts:
+			return fmt.Errorf("delete target group %s after %d attempts: %w", arn, attempt, err)
+		}
+		if err := c.sleep(ctx, targetGroupDeleteRetryDelay); err != nil {
+			return fmt.Errorf("delete target group %s: wait to retry: %w", arn, err)
+		}
+	}
 }
