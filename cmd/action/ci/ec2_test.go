@@ -103,14 +103,40 @@ func requireEC2Intact(t *testing.T, a *actionRun, props map[string]string) {
 	require.Contains(t, s.Vpcs, props[awsprovider.VpcID])
 }
 
+// stagedKey is the SSH key file as the runner's provision found it.
+type stagedKey struct {
+	data string
+	mode os.FileMode
+}
+
+// recordStagedKey makes a's provision read the key file it gets, into the
+// returned stagedKey, before it does what it did.
+func recordStagedKey(t *testing.T, a *actionRun) *stagedKey {
+	t.Helper()
+	got := &stagedKey{}
+	provision := a.r.provision
+	a.r.provision = func(cfg *v1alpha1.Environment, hostURL, keyFile, kubeconfig string) error {
+		data, err := os.ReadFile(keyFile) //nolint:gosec // G304: a path under t.TempDir()
+		require.NoError(t, err)
+		info, err := os.Lstat(keyFile)
+		require.NoError(t, err)
+		got.data, got.mode = string(data), info.Mode()
+		return provision(cfg, hostURL, keyFile, kubeconfig)
+	}
+	return got
+}
+
 // TestActionEC2CreateAndPost: the main phase stages the SSH key in the
-// checkpoint, never in the workspace, provisions the instance it recorded,
-// and binds the checkpoint to the instance region. The post phase sends
-// exactly the requests that delete what was recorded.
-// Mutations: stage the key in <ws>/.cache/key -> RED; build the post
-// provider from the config input -> RED (the name differs from the binding).
+// checkpoint, never in the workspace, provisions the instance it recorded
+// with it, removes it before it returns, and binds the checkpoint to the
+// instance region. The post phase sends exactly the requests that delete
+// what was recorded.
+// Mutations: stage the key in <ws>/.cache/key -> RED; keep the key in the
+// checkpoint after the main phase -> RED; build the post provider from the
+// config input -> RED (the name differs from the binding).
 func TestActionEC2CreateAndPost(t *testing.T) {
 	a := newEC2Run(t)
+	staged := recordStagedKey(t, a)
 
 	require.NoError(t, a.create())
 
@@ -121,12 +147,8 @@ func TestActionEC2CreateAndPost(t *testing.T) {
 		hostURL: props[awsprovider.PublicDnsName], keyFile: keyFile,
 		kubeconfig: filepath.Join(a.checkpointDir(), "kubeconfig"), username: "ubuntu", privateKey: keyFile,
 	}}, a.provisioned)
-	key, err := os.ReadFile(keyFile) //nolint:gosec // G304: a path under t.TempDir()
-	require.NoError(t, err)
-	require.Equal(t, "synthetic-private-key", string(key))
-	info, err := os.Stat(keyFile)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode())
+	require.Equal(t, stagedKey{data: "synthetic-private-key", mode: 0o600}, *staged)
+	require.NoFileExists(t, keyFile)
 	require.NoFileExists(t, filepath.Join(a.ws, ".cache", "key"))
 	cp, err := checkpoint.NewStore(a.home).Open(a.handle())
 	require.NoError(t, err)
@@ -265,12 +287,12 @@ func TestActionEC2SSHKey(t *testing.T) {
 		a := newEC2Run(t)
 		t.Setenv("INPUT_AWS_SSH_KEY", "")
 		require.NoError(t, os.WriteFile(filepath.Join(a.ws, "holodeck_ssh_key"), []byte("workspace-key"), 0o600))
+		staged := recordStagedKey(t, a)
 
 		require.NoError(t, a.create())
 
-		key, err := os.ReadFile(filepath.Join(a.checkpointDir(), sshKeyFileName))
-		require.NoError(t, err)
-		require.Equal(t, "workspace-key", string(key))
+		require.Equal(t, stagedKey{data: "workspace-key", mode: 0o600}, *staged)
+		require.NoFileExists(t, filepath.Join(a.checkpointDir(), sshKeyFileName))
 		require.NoFileExists(t, filepath.Join(a.ws, "holodeck_ssh_key"))
 	})
 	t.Run("a key file that links outside the workspace", func(t *testing.T) {

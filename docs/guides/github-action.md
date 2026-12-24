@@ -436,8 +436,11 @@ The action reads no state back from the workspace:
   absolute path, `..`, or a symbolic link that leads out of the workspace is
   refused.
 - `holodeck_ssh_key` in the workspace must be a regular file, not a
-  symbolic link. The SSH key is kept in the checkpoint, not in
-  `$GITHUB_WORKSPACE/.cache`.
+  symbolic link. The SSH key is staged in the checkpoint, not in
+  `$GITHUB_WORKSPACE/.cache`, for provisioning only: the main phase removes
+  it when it ends, whether it passes or fails, and the post phase removes
+  it if it is still there. The checkpoint's record stays until the delete
+  succeeds.
 - `$GITHUB_WORKSPACE/.cache/holodeck.yaml` is a copy of the record for later
   steps. Changing or deleting it does not change what the post phase deletes.
 

@@ -326,6 +326,47 @@ func TestWriteFileAndCheckFile(t *testing.T) {
 	}
 }
 
+// TestRemoveFile: RemoveFile removes one plain file name from the
+// checkpoint, a symbolic link itself and not the file it names, takes a
+// missing file as done, refuses a name that is not plain, and leaves the
+// record and the other files alone.
+// Mutations: drop the name check -> the refusals carry the os.Root error
+// instead -> RED; return the ErrNotExist error -> the second call fails ->
+// RED; remove nothing -> RED.
+func TestRemoveFile(t *testing.T) {
+	s, base := newStore(t)
+	c, err := s.Create(binding())
+	require.NoError(t, err)
+	defer c.Close() //nolint:errcheck // closes the directory handle
+	dir := dirOf(base, handle)
+	require.NoError(t, c.WriteFile("ssh-key", []byte("key")))
+	require.NoError(t, c.WriteFile(EnvironmentFile, []byte("env")))
+	outside := filepath.Join(base, StoreDir, "x")
+	require.NoError(t, os.WriteFile(outside, []byte("outside"), 0o600))
+	target := filepath.Join(t.TempDir(), "target")
+	require.NoError(t, os.WriteFile(target, []byte("target"), 0o600))
+	require.NoError(t, os.Symlink(target, filepath.Join(dir, "link")))
+
+	require.NoError(t, c.RemoveFile("ssh-key"))
+	require.NoError(t, c.RemoveFile("ssh-key"))
+	require.NoError(t, c.RemoveFile("link"))
+	for _, name := range []string{"", ".", "..", "../x", "a/b"} {
+		require.EqualError(t, c.RemoveFile(name), `checkpoint file name "`+name+`" is not a plain file name`, name)
+	}
+
+	require.NoFileExists(t, filepath.Join(dir, "ssh-key"))
+	require.NoFileExists(t, filepath.Join(dir, "link"))
+	require.FileExists(t, target)
+	require.FileExists(t, outside)
+	data, err := c.ReadFile(EnvironmentFile)
+	require.NoError(t, err)
+	require.Equal(t, "env", string(data))
+	o, err := s.Open(handle)
+	require.NoError(t, err)
+	require.Equal(t, binding(), o.Binding())
+	require.NoError(t, o.Close())
+}
+
 // TestOpenRejectsTamperedState covers each way a checkpoint can be replaced
 // or corrupted after Create. Each row must fail Open.
 func TestOpenRejectsTamperedState(t *testing.T) {

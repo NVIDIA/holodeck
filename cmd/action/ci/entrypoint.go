@@ -132,10 +132,12 @@ func (r *runner) create() error {
 // environment: for aws it stages key in cp and provisions the host. The
 // provider for eks, and the provisioner for aws when cfg installs
 // Kubernetes, write the kubeconfig to cp, and createRecorded installs it in
-// the workspace.
+// the workspace. It removes the staged key before it returns, whether it
+// succeeds or not: only the provisioner reads it.
 func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environment, key []byte) error {
 	var keyFile string
 	if cfg.Spec.Provider == v1alpha1.ProviderAWS {
+		defer r.removeStagedKey(cp)
 		if err := cp.WriteFile(sshKeyFile, key); err != nil {
 			return fmt.Errorf("stage ssh key: %w", err)
 		}
@@ -182,6 +184,15 @@ func (r *runner) createRecorded(cp *checkpoint.Checkpoint, cfg *v1alpha1.Environ
 		return nil
 	}
 	return r.installKubeconfig(cp)
+}
+
+// removeStagedKey removes the SSH key the main phase stages in cp for the
+// provisioner. No delete reads it: the providers delete through the AWS
+// API. A failure is logged, and the post phase tries again.
+func (r *runner) removeStagedKey(cp *checkpoint.Checkpoint) {
+	if err := cp.RemoveFile(sshKeyFile); err != nil {
+		r.log.Warning("Could not remove the staged SSH key: %v", err)
+	}
 }
 
 // provisionHost runs the provisioner on hostURL and, when cfg installs

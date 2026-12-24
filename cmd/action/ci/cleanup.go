@@ -35,7 +35,8 @@ import (
 
 // post runs the post phase. It deletes the environment recorded in the
 // checkpoint whose handle the runner passes as STATE_HOLODECK_CHECKPOINT,
-// and reads nothing from the workspace. Without a handle or a checkpoint
+// and reads nothing from the workspace. It removes an SSH key left staged
+// in the checkpoint first, whatever happens next. Without a handle or a checkpoint
 // nothing was created, and a checkpoint marked deleted was handled before:
 // in these cases post returns nil and sends no request. A checkpoint that
 // fails its checks, or was recorded for another run, invocation, account or
@@ -60,6 +61,10 @@ func (r *runner) post() error {
 		return fmt.Errorf("open checkpoint: %w", err)
 	}
 	defer cp.Close() //nolint:errcheck // Remove may have closed it
+	// The main phase removes the SSH key it staged, unless it was stopped
+	// first. Nothing here reads it, so it goes before anything can fail;
+	// the record stays until the delete succeeds.
+	r.removeStagedKey(cp)
 	if cp.Deleted() {
 		r.log.Info("The environment of checkpoint %s is already deleted", handle)
 		return nil

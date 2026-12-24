@@ -439,6 +439,18 @@ func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
 	return data, nil
 }
 
+// RemoveFile removes name from the checkpoint's directory, whatever it is;
+// a missing file is not an error.
+func (c *Checkpoint) RemoveFile(name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	if err := c.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove checkpoint file %s: %w", name, err)
+	}
+	return nil
+}
+
 // MarkKubeconfigInstalled records that the invocation installed a
 // kubeconfig in the workspace, so that the phase that deletes the
 // environment removes it, and does not remove one it did not install.
