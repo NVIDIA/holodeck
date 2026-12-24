@@ -62,26 +62,7 @@ func (p *Provider) updateStatus(env v1alpha1.Environment, cache *AWS, condition 
 	}
 
 	if len(envCopy.Status.Properties) == 0 {
-		envCopy.Status.Properties = []v1alpha1.Properties{
-			{Name: VpcID, Value: cache.Vpcid},
-			{Name: SubnetID, Value: cache.Subnetid},
-			{Name: InternetGwID, Value: cache.InternetGwid},
-			{Name: InternetGatewayAttachment, Value: cache.InternetGatewayAttachment},
-			{Name: RouteTable, Value: cache.RouteTable},
-			{Name: SecurityGroupID, Value: cache.SecurityGroupid},
-			{Name: InstanceID, Value: cache.Instanceid},
-			{Name: PublicDnsName, Value: cache.PublicDnsName},
-			{Name: AvailabilityZone, Value: cache.AvailabilityZone},
-			{Name: PublicSubnetID, Value: cache.PublicSubnetid},
-			{Name: NatGatewayID, Value: cache.NatGatewayid},
-			{Name: PublicRouteTable, Value: cache.PublicRouteTable},
-			{Name: CPSecurityGroupID, Value: cache.CPSecurityGroupid},
-			{Name: WorkerSecurityGroupID, Value: cache.WorkerSecurityGroupid},
-			{Name: EIPAllocationID, Value: cache.EIPAllocationid},
-			{Name: IAMInstanceProfileArn, Value: cache.IAMInstanceProfileArn},
-			{Name: RegionName, Value: cache.Region},
-			{Name: AccountID, Value: cache.AccountID},
-		}
+		envCopy.Status.Properties = awsProperties(cache)
 		modified = true
 	} else {
 		for _, properties := range envCopy.Status.Properties {
@@ -180,12 +161,56 @@ func (p *Provider) updateStatus(env v1alpha1.Environment, cache *AWS, condition 
 		return nil
 	}
 
-	return update(envCopy, p.cacheFile)
+	return p.writeCacheFile(envCopy)
+}
+
+// awsProperties returns the status properties that record the resource IDs
+// in cache and the region and account they live in.
+func awsProperties(cache *AWS) []v1alpha1.Properties {
+	return []v1alpha1.Properties{
+		{Name: VpcID, Value: cache.Vpcid},
+		{Name: SubnetID, Value: cache.Subnetid},
+		{Name: InternetGwID, Value: cache.InternetGwid},
+		{Name: InternetGatewayAttachment, Value: cache.InternetGatewayAttachment},
+		{Name: RouteTable, Value: cache.RouteTable},
+		{Name: SecurityGroupID, Value: cache.SecurityGroupid},
+		{Name: InstanceID, Value: cache.Instanceid},
+		{Name: PublicDnsName, Value: cache.PublicDnsName},
+		{Name: AvailabilityZone, Value: cache.AvailabilityZone},
+		{Name: PublicSubnetID, Value: cache.PublicSubnetid},
+		{Name: NatGatewayID, Value: cache.NatGatewayid},
+		{Name: PublicRouteTable, Value: cache.PublicRouteTable},
+		{Name: CPSecurityGroupID, Value: cache.CPSecurityGroupid},
+		{Name: WorkerSecurityGroupID, Value: cache.WorkerSecurityGroupid},
+		{Name: EIPAllocationID, Value: cache.EIPAllocationid},
+		{Name: IAMInstanceProfileArn, Value: cache.IAMInstanceProfileArn},
+		{Name: RegionName, Value: cache.Region},
+		{Name: AccountID, Value: cache.AccountID},
+	}
+}
+
+// propertyValue returns the value of the status property named name, or ""
+// when status records none.
+func propertyValue(status *v1alpha1.EnvironmentStatus, name string) string {
+	for _, prop := range status.Properties {
+		if prop.Name == name {
+			return prop.Value
+		}
+	}
+	return ""
 }
 
 // update the status of the aws object into a cache file
 func update(env *v1alpha1.Environment, cachePath string) error {
 	return envcache.Write(env, cachePath)
+}
+
+// writeCacheFile writes env to the provider's cache file.
+func (p *Provider) writeCacheFile(env *v1alpha1.Environment) error {
+	if p.writeCache != nil {
+		return p.writeCache(env, p.cacheFile)
+	}
+	return update(env, p.cacheFile)
 }
 
 // updateCondition is used to update the condition of a given resource.

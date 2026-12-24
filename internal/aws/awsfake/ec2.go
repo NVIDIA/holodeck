@@ -27,6 +27,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 )
@@ -142,6 +143,15 @@ func (f *FakeEC2) DeleteSubnet(ctx context.Context, params *ec2.DeleteSubnetInpu
 	id := aws.ToString(params.SubnetId)
 	if _, ok := f.store.Subnets[id]; !ok {
 		return nil, notFound("InvalidSubnetID.NotFound", id)
+	}
+	if f.store.strictLoadBalancers {
+		for _, lb := range f.store.LoadBalancers {
+			if slices.ContainsFunc(lb.AvailabilityZones, func(az elbv2types.AvailabilityZone) bool {
+				return aws.ToString(az.SubnetId) == id
+			}) {
+				return nil, fmt.Errorf("DependencyViolation: The subnet '%s' has dependencies and cannot be deleted", id)
+			}
+		}
 	}
 	delete(f.store.Subnets, id)
 	// A deleted subnet takes its route-table associations with it, so a

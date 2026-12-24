@@ -256,9 +256,9 @@ func TestWorkerSGRequiresCPSG(t *testing.T) {
 	}
 }
 
-// TestInstancesUseRoleSpecificSGs verifies that createInstances picks the right SG per role
+// TestInstancesUseRoleSpecificSGs verifies that launchInstances picks the right SG per role
 func TestInstancesUseRoleSpecificSGs(t *testing.T) {
-	// Test the SG selection logic that createInstances uses:
+	// Test the SG selection logic that launchInstances uses:
 	// CP nodes get CPSecurityGroupid, Worker nodes get WorkerSecurityGroupid,
 	// and if neither is set, SecurityGroupid is the fallback.
 	cache := &ClusterCache{}

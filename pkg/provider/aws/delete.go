@@ -18,11 +18,14 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -63,7 +66,8 @@ func (p *Provider) Delete() error {
 	p.ObjectMeta = *cacheEnv.ObjectMeta.DeepCopy()
 	p.Environment.Status = *cacheEnv.Status.DeepCopy()
 
-	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster)
+	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster,
+		propertyValue(&cacheEnv.Status, TargetGroupArn))
 	if err != nil {
 		return fmt.Errorf("error verifying AWS resources recorded in the cache: %w", err)
 	}
@@ -73,25 +77,61 @@ func (p *Provider) Delete() error {
 	if err := p.recordFound(cache, owned); err != nil {
 		return fmt.Errorf("error recording the region and account of the resources found: %w", err)
 	}
+	if err := p.recordFoundTargetGroup(propertyValue(&cacheEnv.Status, TargetGroupArn), owned); err != nil {
+		return err
+	}
 
 	if err := p.delete(&owned.cache, owned.instanceIDs, owned.nlb); err != nil {
 		return fmt.Errorf("error destroying AWS resources: %w", err)
 	}
 
+	if err := p.updateTerminatedCondition(*p.Environment, &owned.cache); err != nil {
+		return fmt.Errorf("AWS resources deleted, error recording it in the cache file: %w", err)
+	}
+	return nil
+}
+
+// recordFoundTargetGroup writes to the cache file the target group that
+// verifyRecordedResources found through the load balancer when the cache file
+// records none (recorded is ""), as in a file an earlier holodeck wrote.
+// Delete calls it before any request that changes a resource: a load
+// balancer delete detaches the target group, and after it a later delete
+// finds the target group only through the cache file.
+func (p *Provider) recordFoundTargetGroup(recorded string, owned *ownedResources) error {
+	if recorded != "" || owned.nlb == nil || owned.nlb.TargetGroupArn == "" {
+		return nil
+	}
+	arn := owned.nlb.TargetGroupArn
+	status := &p.Environment.Status
+	status.Properties = slices.DeleteFunc(status.Properties, func(prop v1alpha1.Properties) bool {
+		return prop.Name == TargetGroupArn
+	})
+	status.Properties = append(status.Properties, v1alpha1.Properties{Name: TargetGroupArn, Value: arn})
+	if err := p.writeCacheFile(p.DeepCopy()); err != nil {
+		return fmt.Errorf("error recording target group %s in the cache file: %w; no resources were deleted", arn, err)
+	}
 	return nil
 }
 
 // delete removes the given recorded resources: nlb (nil when there is none),
 // the instances in instanceIDs, then the security groups and VPC resources in
-// cache.
+// cache. A failed load balancer step does not stop the phases that follow:
+// it returns its errors with theirs.
 func (p *Provider) delete(cache *AWS, instanceIDs []string, nlb *ClusterCache) error {
 	// Phase 0: Delete Load Balancer (for clusters with HA)
+	var nlbErr error
 	if nlb != nil {
 		if err := p.deleteNLB(nlb); err != nil {
-			return fmt.Errorf("failed to delete load balancer (resources may be leaked): %w", err)
+			nlbErr = fmt.Errorf("failed to delete load balancer resources: %w", err)
 		}
 	}
+	return errors.Join(nlbErr, p.deleteInstancesAndNetwork(cache, instanceIDs))
+}
 
+// deleteInstancesAndNetwork terminates the instances in instanceIDs, then
+// deletes the security groups and VPC resources in cache. It stops at the
+// first failed phase.
+func (p *Provider) deleteInstancesAndNetwork(cache *AWS, instanceIDs []string) error {
 	// Phase 1: Terminate EC2 instances
 	if err := p.deleteEC2Instances(cache, instanceIDs); err != nil {
 		return fmt.Errorf("failed to delete EC2 instances: %w", err)
@@ -363,7 +403,7 @@ func (p *Provider) deleteVPCResources(cache *AWS) error {
 	//   3. Delete the role
 	// This requires adding an IAM client to the Provider struct.
 
-	return p.updateTerminatedCondition(*p.Environment, cache)
+	return nil
 }
 
 func (p *Provider) deleteNATGateway(cache *AWS) error {

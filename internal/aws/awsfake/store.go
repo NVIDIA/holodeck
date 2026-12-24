@@ -171,6 +171,9 @@ type Store struct {
 	// still has a subnet association (StrictDependencies).
 	strictDependencies bool
 
+	// strictLoadBalancers applies the ELBv2 delete rules (StrictLoadBalancers).
+	strictLoadBalancers bool
+
 	// Scripted NAT gateway state (createNATGateway poll loop). natScript is the
 	// one-shot directive consumed by the next CreateNatGateway; natPending holds
 	// each scripted gateway's remaining pending observations and natFinal the
@@ -485,6 +488,21 @@ func (s *Store) StrictDependencies() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.strictDependencies = true
+}
+
+// StrictLoadBalancers makes the ELBv2 deletes follow the API reference:
+// DeleteLoadBalancer also deletes the load balancer's listeners; a target
+// group lists a load balancer only while one of its listeners forwards to
+// the group, so DeleteListener and DeleteLoadBalancer unlink it;
+// DeleteTargetGroup fails with "ResourceInUse" while a listener forwards to
+// the group; and DeleteSubnet fails with "DependencyViolation" while a load
+// balancer uses the subnet. It is opt-in: pkg/cleanup lists a load
+// balancer's target groups after deleting its listeners, and its tests
+// expect that list to still hold them.
+func (s *Store) StrictLoadBalancers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictLoadBalancers = true
 }
 
 // SeedImage adds an image to the catalog returned by DescribeImages.
