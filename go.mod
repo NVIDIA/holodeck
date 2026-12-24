@@ -2,6 +2,8 @@ module github.com/NVIDIA/holodeck
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.13
