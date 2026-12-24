@@ -101,6 +101,9 @@ func TestOpenedIsCheckedHoldsTheOpenedFileToTheChecks(t *testing.T) {
 // Mutations: compare only the device and inode of the file opened -> the
 // second-link and readable rows read the file -> RED; open without
 // O_NONBLOCK -> the FIFO row waits for a writer -> RED.
+// tmpfs gives the FIFO a new inode, so there the FIFO row guards only
+// O_NONBLOCK; TestOpenedIsCheckedHoldsTheOpenedFileToTheChecks covers the
+// file type check whatever the file system.
 func TestReadFileRefusesAFileChangedAfterTheCheck(t *testing.T) {
 	tests := []struct {
 		name   string
