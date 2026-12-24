@@ -47,6 +47,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -197,6 +198,10 @@ type Store struct {
 	base string
 	// uid is the owner every checkpoint directory and file must have.
 	uid int
+	// beforeOpen, when set, runs after the checkpoint directory or file
+	// name passed its checks and before it is opened. Tests use it to
+	// change what was checked.
+	beforeOpen func(name string)
 }
 
 // NewStore returns a store under base, an absolute directory the runner
@@ -289,15 +294,16 @@ func (s Store) openCheckpoint(store *os.Root, handle string) (*Checkpoint, error
 		return nil, err
 	}
 	return &Checkpoint{
-		dir:  filepath.Join(s.base, StoreDir, handle),
-		root: root,
-		uid:  s.uid,
+		dir:        filepath.Join(s.base, StoreDir, handle),
+		root:       root,
+		uid:        s.uid,
+		beforeOpen: s.beforeOpen,
 	}, nil
 }
 
 // openDir opens name in parent as a root after checking that it is a
 // directory, not a symbolic link, owned by s.uid with mode 0700, and that
-// the directory opened is the one checked.
+// the directory opened is the one checked and still passes those checks.
 func (s Store) openDir(parent *os.Root, name string) (*os.Root, error) {
 	info, err := parent.Lstat(name)
 	if err != nil {
@@ -305,6 +311,9 @@ func (s Store) openDir(parent *os.Root, name string) (*os.Root, error) {
 	}
 	if err := checkOwned("checkpoint directory "+name, info, s.uid, true); err != nil {
 		return nil, err
+	}
+	if s.beforeOpen != nil {
+		s.beforeOpen(name)
 	}
 	root, err := parent.OpenRoot(name)
 	if err != nil {
@@ -315,11 +324,24 @@ func (s Store) openDir(parent *os.Root, name string) (*os.Root, error) {
 		_ = root.Close()
 		return nil, fmt.Errorf("checkpoint directory %s: %w", name, err)
 	}
-	if !os.SameFile(info, opened) {
+	if !openedIsChecked(info, opened, s.uid, true) {
 		_ = root.Close()
 		return nil, fmt.Errorf("checkpoint directory %s changed while it was opened", name)
 	}
 	return root, nil
+}
+
+// openedIsChecked reports whether opened, the file or directory an open
+// returned, is checked, the one that passed checkOwned with uid and dir
+// before the open, and still passes it. The device and inode alone do not
+// tell: a file system may give a removed file's inode number to the next
+// file it creates, such as a FIFO made in its place, and the file checked
+// may be given a second link or another mode after the check.
+func openedIsChecked(checked, opened fs.FileInfo, uid int, dir bool) bool {
+	if checkOwned("opened file", opened, uid, dir) != nil {
+		return false
+	}
+	return os.SameFile(checked, opened)
 }
 
 // checkBase returns an error unless base is an absolute, clean path whose
@@ -354,6 +376,8 @@ type Checkpoint struct {
 	root *os.Root
 	uid  int
 	rec  record
+	// beforeOpen is the store's beforeOpen.
+	beforeOpen func(name string)
 }
 
 // Binding returns the binding the checkpoint records.
@@ -414,13 +438,18 @@ func (c *Checkpoint) checkFile(name string) (fs.FileInfo, error) {
 
 // ReadFile returns the content of name in the checkpoint's directory after
 // CheckFile, reading the file it checked: it fails when the file it opens
-// is not the one that passed the checks.
+// is not the one that passed the checks or no longer passes them.
 func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
 	checked, err := c.checkFile(name)
 	if err != nil {
 		return nil, err
 	}
-	f, err := c.root.Open(name)
+	if c.beforeOpen != nil {
+		c.beforeOpen(name)
+	}
+	// O_NONBLOCK: a FIFO put in the file's place after the check opens
+	// without waiting for a writer, and then fails the comparison.
+	f, err := c.root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open checkpoint file %s: %w", name, err)
 	}
@@ -429,7 +458,7 @@ func (c *Checkpoint) ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("checkpoint file %s: %w", name, err)
 	}
-	if !os.SameFile(checked, opened) {
+	if !openedIsChecked(checked, opened, c.uid, false) {
 		return nil, fmt.Errorf("checkpoint file %s changed while it was opened", name)
 	}
 	data, err := io.ReadAll(f)
