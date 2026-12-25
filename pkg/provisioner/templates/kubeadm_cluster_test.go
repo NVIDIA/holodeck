@@ -126,12 +126,12 @@ func TestKubeadmJoinConfig_Execute(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			config := KubeadmJoinConfig{
 				ControlPlaneEndpoint: "10.0.0.1",
-				Token:                "abc123.def456ghi789",
-				CACertHash:           "sha256:1234567890abcdef",
+				Token:                "abcdef.0123456789abcdef",
+				CACertHash:           "sha256:" + strings.Repeat("1", 64),
 				IsControlPlane:       tt.isControlPlane,
 			}
 			if tt.hasCertKey {
-				config.CertificateKey = "abcdef1234567890"
+				config.CertificateKey = strings.Repeat("2", 64)
 			}
 
 			var buf bytes.Buffer
@@ -142,6 +142,37 @@ func TestKubeadmJoinConfig_Execute(t *testing.T) {
 			for _, s := range tt.wantContains {
 				assert.Contains(t, output, s, "Output should contain: %s", s)
 			}
+		})
+	}
+}
+
+func TestKubeadmJoinConfig_Execute_RefusesInvalidFields(t *testing.T) {
+	const injected = `x"; touch /tmp/holodeck-join-data; "`
+	tests := []struct {
+		field string
+		set   func(*KubeadmJoinConfig)
+	}{
+		{"control plane endpoint", func(c *KubeadmJoinConfig) { c.ControlPlaneEndpoint = injected }},
+		{"join token", func(c *KubeadmJoinConfig) { c.Token = injected }},
+		{"CA certificate hash", func(c *KubeadmJoinConfig) { c.CACertHash = injected }},
+		{"certificate key", func(c *KubeadmJoinConfig) { c.CertificateKey = injected }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			config := KubeadmJoinConfig{
+				ControlPlaneEndpoint: "My-NLB-1a2b.elb.us-west-2.amazonaws.com",
+				Token:                "abcdef.0123456789abcdef",
+				CACertHash:           "sha256:" + strings.Repeat("1", 64),
+				CertificateKey:       strings.Repeat("2", 64),
+			}
+			require.NoError(t, config.Execute(&bytes.Buffer{}))
+
+			tt.set(&config)
+			var buf bytes.Buffer
+			err := config.Execute(&buf)
+			require.ErrorContains(t, err, "invalid "+tt.field+": must ")
+			assert.NotContains(t, err.Error(), "touch")
+			assert.Empty(t, buf.String())
 		})
 	}
 }
@@ -239,9 +270,9 @@ func TestKubeadmJoinTemplate_ControlPlaneArgs(t *testing.T) {
 	// Control plane join should include --control-plane flag
 	config := KubeadmJoinConfig{
 		ControlPlaneEndpoint: "10.0.0.1",
-		Token:                "abc123.def456",
-		CACertHash:           "sha256:1234",
-		CertificateKey:       "certkey123",
+		Token:                "abcdef.0123456789abcdef",
+		CACertHash:           "sha256:" + strings.Repeat("1", 64),
+		CertificateKey:       strings.Repeat("2", 64),
 		IsControlPlane:       true,
 	}
 

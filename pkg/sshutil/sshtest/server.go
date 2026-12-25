@@ -42,6 +42,8 @@ type Server struct {
 	ln          net.Listener
 	hostKey     ssh.PublicKey
 	execOutput  string
+	exec        ExecHandler
+	refuse      func(command string) bool
 	forwarding  bool
 	sftp        bool
 	keepalives  atomic.Int32
@@ -54,6 +56,19 @@ type Option func(*Server)
 
 // WithExecOutput sets the stdout the server returns for any exec request.
 func WithExecOutput(s string) Option { return func(srv *Server) { srv.execOutput = s } }
+
+// ExecHandler answers one exec request and returns its exit status. The server
+// calls it from one goroutine per session.
+type ExecHandler func(command string, stdout, stderr io.Writer) uint32
+
+// WithExec answers every exec request with h instead of a fixed output.
+func WithExec(h ExecHandler) Option { return func(srv *Server) { srv.exec = h } }
+
+// WithExecRefusal refuses to start the commands for which refuse returns true, as
+// a server does that cannot create a process.
+func WithExecRefusal(refuse func(command string) bool) Option {
+	return func(srv *Server) { srv.refuse = refuse }
+}
 
 // WithForwarding enables direct-tcpip channel forwarding (bastion behavior).
 func WithForwarding() Option { return func(srv *Server) { srv.forwarding = true } }
@@ -197,11 +212,23 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 	for req := range reqs {
 		switch req.Type {
 		case "exec", "shell":
-			_, _ = io.WriteString(ch, s.execOutput)
+			var status uint32
+			var p struct{ Command string }
+			_ = ssh.Unmarshal(req.Payload, &p)
+			if s.refuse != nil && s.refuse(p.Command) {
+				_ = req.Reply(false, nil)
+				continue
+			}
+			if s.exec == nil {
+				_, _ = io.WriteString(ch, s.execOutput)
+			}
 			if req.WantReply {
 				_ = req.Reply(true, nil)
 			}
-			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
+			if s.exec != nil {
+				status = s.exec(p.Command, ch, ch.Stderr())
+			}
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{status}))
 			_ = ch.Close()
 			return
 		case "subsystem":

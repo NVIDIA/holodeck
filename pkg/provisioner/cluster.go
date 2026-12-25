@@ -145,6 +145,9 @@ func (cp *ClusterProvisioner) ProvisionCluster(nodes []NodeInfo) error {
 	// Determine control plane endpoint
 	// If HA with load balancer, use LB DNS; otherwise use first CP private IP
 	cp.ControlPlaneEndpoint = cp.determineControlPlaneEndpoint(controlPlanes[0])
+	if err := templates.ValidateControlPlaneEndpoint(cp.ControlPlaneEndpoint); err != nil {
+		return err
+	}
 
 	// Phase 1: Provision base dependencies on ALL nodes in parallel
 	cp.log.Info("Provisioning base dependencies on all nodes...")
@@ -301,7 +304,7 @@ func (cp *ClusterProvisioner) installK8sPrereqs(node NodeInfo) error {
 	if err := session.Start(tpl.String()); err != nil {
 		_ = writer.Close() // Signal goroutine to exit
 		wg.Wait()
-		return fmt.Errorf("failed to start script: %w", err)
+		return fmt.Errorf("failed to start script: %w", provisioner.startError(tpl.String(), err))
 	}
 	if err := session.Wait(); err != nil {
 		_ = writer.Close() // Signal goroutine to exit
@@ -378,32 +381,46 @@ fi`, cp.isHAEnabled()) + `
 printf '%s\n%s\n%s' "$TOKEN" "$HASH" "$CERTKEY"
 `
 
-	out, err := session.CombinedOutput(script)
+	// Only stdout carries the credentials: kubeadm prints warnings on stderr.
+	out, err := session.Output(script)
 	if err != nil {
-		return fmt.Errorf("failed to extract join credentials: %w", err)
+		return fmt.Errorf("failed to extract join credentials: %w", provisioner.startError(script, err))
 	}
+	join, err := parseJoinData(cp.ControlPlaneEndpoint, string(out), cp.isHAEnabled())
+	if err != nil {
+		return fmt.Errorf("unexpected join credentials output: %w", err)
+	}
+	cp.JoinToken = join.Token
+	cp.CACertHash = join.CACertHash
+	cp.CertificateKey = join.CertificateKey
 
-	outLines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(outLines) < 2 {
-		return fmt.Errorf("unexpected join credentials output: %s", string(out))
-	}
-
-	cp.JoinToken = strings.TrimSpace(outLines[0])
-	cp.CACertHash = "sha256:" + strings.TrimSpace(outLines[1])
-	if len(outLines) >= 3 && strings.TrimSpace(outLines[2]) != "" {
-		cp.CertificateKey = strings.TrimSpace(outLines[2])
-	}
-
-	hashPreview := cp.CACertHash
-	if len(hashPreview) > 32 {
-		hashPreview = hashPreview[:32] + "..."
-	}
-	cp.log.Info("Join credentials ready - Token: [REDACTED], CA Hash: %s", hashPreview)
+	cp.log.Info("Join credentials ready - Token: [REDACTED], CA Hash: %s", cp.CACertHash[:32]+"...")
 	if cp.CertificateKey != "" {
 		cp.log.Info("Certificate key for control-plane joins: [REDACTED]")
 	}
 
 	return nil
+}
+
+// parseJoinData reads what the join credentials script prints: the token, the CA
+// certificate hash and, in HA mode only, the certificate key, one on each line.
+// Anything else is an error, which does not repeat the output.
+func parseJoinData(endpoint, output string, ha bool) (templates.KubeadmJoinConfig, error) {
+	lines := strings.SplitN(strings.TrimSuffix(output, "\n"), "\n", 3)
+	lines = append(lines, "", "") // a missing line is an empty value
+	join := templates.KubeadmJoinConfig{
+		ControlPlaneEndpoint: endpoint,
+		Token:                lines[0],
+		CACertHash:           "sha256:" + lines[1],
+		CertificateKey:       lines[2],
+	}
+	if err := join.Validate(); err != nil {
+		return templates.KubeadmJoinConfig{}, err
+	}
+	if ha != (join.CertificateKey != "") {
+		return templates.KubeadmJoinConfig{}, fmt.Errorf("invalid certificate key: must be present in HA mode only")
+	}
+	return join, nil
 }
 
 // joinControlPlane joins an additional control-plane node to the cluster
@@ -434,6 +451,7 @@ func (cp *ClusterProvisioner) joinControlPlane(node NodeInfo) error {
 
 	// Run the join script
 	provisioner.tpl = tpl
+	provisioner.secrets = []string{cp.JoinToken, cp.CertificateKey}
 	if err := provisioner.provision(); err != nil {
 		return fmt.Errorf("failed to run kubeadm join: %w", err)
 	}
@@ -468,6 +486,7 @@ func (cp *ClusterProvisioner) joinWorker(node NodeInfo) error {
 
 	// Run the join script
 	provisioner.tpl = tpl
+	provisioner.secrets = []string{cp.JoinToken}
 	if err := provisioner.provision(); err != nil {
 		return fmt.Errorf("failed to run kubeadm join: %w", err)
 	}
@@ -594,7 +613,7 @@ func (cp *ClusterProvisioner) configureNodes(firstCP NodeInfo, nodes []NodeInfo)
 	output, err := session.CombinedOutput(script.String())
 	if err != nil {
 		cp.log.Info("Node configuration output: %s", string(output))
-		return fmt.Errorf("failed to configure nodes: %w", err)
+		return fmt.Errorf("failed to configure nodes: %w", provisioner.startError(script.String(), err))
 	}
 	cp.log.Info("Node configuration output:\n%s", string(output))
 
