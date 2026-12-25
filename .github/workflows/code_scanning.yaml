@@ -45,9 +45,10 @@ jobs:
         languages: go
         build-mode: manual
 
+    # Build the CLI and the Action by package path. `make build-cli` names a
+    # file instead, and CodeQL then extracts nothing outside cmd/cli.
     - shell: bash
-      run: |
-        make build-cli
+      run: go build ./cmd/...
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v4.39.7
