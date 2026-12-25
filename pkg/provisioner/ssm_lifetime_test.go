@@ -23,7 +23,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,4 +94,25 @@ func TestSSMTransport_FailedDialReapsChildAndReportsStderr(t *testing.T) {
 			require.NoError(t, st.Close())
 		})
 	}
+}
+
+// TestSSMTransport_CloseDoesNotWaitForADescendant has a descendant that keeps
+// stderr open for a minute after the child has exited.
+func TestSSMTransport_CloseDoesNotWaitForADescendant(t *testing.T) {
+	descendant := filepath.Join(t.TempDir(), "descendant")
+	pidFile := fakeAWS(t, `sleep 60 & echo $! > `+descendant+`; echo "synthetic ssm failure" >&2; exit 1`)
+	t.Cleanup(func() {
+		raw, err := os.ReadFile(descendant) //nolint:gosec // file in the test's own directory
+		require.NoError(t, err)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		require.NoError(t, err)
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	})
+	st := &SSMTransport{InstanceID: "i-0123456789abcdef0"}
+
+	start := time.Now()
+	_, err := st.DialContext(t.Context()) // closes the transport when the dial fails
+	require.ErrorContains(t, err, "synthetic ssm failure")
+	assert.Less(t, time.Since(start), 30*time.Second)
+	requireReaped(t, pidFile)
 }
