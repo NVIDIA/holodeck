@@ -134,6 +134,10 @@ type Store struct {
 	// every standard zone of AvailabilityZones, unless seeded absent.
 	instanceTypeZones map[string][]string
 
+	// Instance types TerminateInstances refuses SkipOsShutdown for
+	// (SeedInstanceTypeXen).
+	xenInstanceTypes map[string]bool
+
 	// Per-instance-type GPU and vCPU data for DescribeInstanceTypes. Types
 	// without an entry report 2 vCPUs and no GPU.
 	instanceTypeGPUs map[string]gpuSeed
@@ -221,6 +225,7 @@ func newStore() *Store {
 		instanceTypeArchs:   map[string][]ec2types.ArchitectureType{},
 		absentInstanceTypes: map[string]bool{},
 		instanceTypeZones:   map[string][]string{},
+		xenInstanceTypes:    map[string]bool{},
 		calls:               map[string]int{},
 		inputs:              map[string][]any{},
 		failures:            map[string][]error{},
@@ -553,6 +558,15 @@ func (s *Store) SeedInstanceTypeZones(name string, zoneNames ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.instanceTypeZones[name] = zoneNames
+}
+
+// SeedInstanceTypeXen marks an instance type as a Xen one: TerminateInstances
+// with SkipOsShutdown then fails with the error EC2 returns, and terminates
+// nothing, when any instance it names is of that type.
+func (s *Store) SeedInstanceTypeXen(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.xenInstanceTypes[name] = true
 }
 
 // SeedAvailabilityZone adds a zone to the DescribeAvailabilityZones catalog,

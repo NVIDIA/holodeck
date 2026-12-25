@@ -514,13 +514,7 @@ func (c *Cleaner) deleteInstances(ctx context.Context, vpcID string) error {
 	}
 
 	// Terminate instances
-	terminateInput := &ec2.TerminateInstancesInput{
-		InstanceIds:    instanceIDs,
-		SkipOsShutdown: new(true),
-	}
-
-	_, err = c.ec2.TerminateInstances(ctx, terminateInput)
-	if err != nil {
+	if err := internalaws.TerminateInstances(ctx, c.ec2, instanceIDs); err != nil {
 		return fmt.Errorf("failed to terminate instances: %w", err)
 	}
 

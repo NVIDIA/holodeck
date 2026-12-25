@@ -837,6 +837,33 @@ func TestSeedInstanceTypeOverrides(t *testing.T) {
 	}
 }
 
+// TestSeedInstanceTypeXen pins the refusal to the text ec2.Client returns, so
+// a caller that does not unwrap the error fails against the fake too.
+// Mutation: return the bare API error -> the text lacks the operation and
+// HTTP response layers -> RED.
+func TestSeedInstanceTypeXen(t *testing.T) {
+	f := New()
+	f.Store.SeedInstanceTypeXen("m4.xlarge")
+	f.Store.Instances["i-a"] = &ec2types.Instance{
+		InstanceId: aws.String("i-a"), InstanceType: ec2types.InstanceTypeM4Xlarge,
+		State: &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+	}
+
+	_, err := f.EC2.TerminateInstances(ctx, &ec2.TerminateInstancesInput{
+		InstanceIds: []string{"i-a"}, SkipOsShutdown: aws.Bool(true),
+	})
+
+	want := "operation error EC2: TerminateInstances, https response error StatusCode: 400, " +
+		"RequestID: fake-request-id, api error OperationNotPermitted: " +
+		"SkipOsShutdown is not supported on Xen instance types."
+	if err == nil || err.Error() != want {
+		t.Fatalf("TerminateInstances error = %v, want %s", err, want)
+	}
+	if got := f.Store.Instances["i-a"].State.Name; got != ec2types.InstanceStateNameRunning {
+		t.Fatalf("instance state after the refusal = %s, want running", got)
+	}
+}
+
 // TestSetImagesReplacesCatalog covers the catalog control the legacy-AMI
 // provider tests rely on, including the empty "no AMIs found" case.
 func TestSetImagesReplacesCatalog(t *testing.T) {

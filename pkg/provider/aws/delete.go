@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -174,10 +175,7 @@ func (p *Provider) deleteEC2Instances(cache *AWS, instanceIDs []string) error {
 	err := p.retryWithBackoff(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), apiCallTimeout)
 		defer cancel()
-		_, err := p.ec2.TerminateInstances(ctx, &ec2.TerminateInstancesInput{
-			InstanceIds:    instanceIDs,
-			SkipOsShutdown: new(true),
-		})
+		err := internalaws.TerminateInstances(ctx, p.ec2, instanceIDs)
 		if err != nil {
 			// Check if instances are already terminated
 			if strings.Contains(err.Error(), "InvalidInstanceID.NotFound") {

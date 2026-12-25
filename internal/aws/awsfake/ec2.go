@@ -20,14 +20,18 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 )
@@ -38,6 +42,22 @@ type FakeEC2 struct {
 }
 
 var _ internalaws.EC2Client = (*FakeEC2)(nil)
+
+// EC2Error wraps apiErr in the operation and HTTP response errors that
+// ec2.Client returns for a request EC2 answers with status 400.
+func EC2Error(operation string, apiErr smithy.APIError) error {
+	return &smithy.OperationError{
+		ServiceID:     ec2.ServiceID,
+		OperationName: operation,
+		Err: &awshttp.ResponseError{
+			ResponseError: &smithyhttp.ResponseError{
+				Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusBadRequest}},
+				Err:      apiErr,
+			},
+			RequestID: "fake-request-id",
+		},
+	}
+}
 
 // ---- VPC ----
 
@@ -609,6 +629,16 @@ func (f *FakeEC2) TerminateInstances(ctx context.Context, params *ec2.TerminateI
 	f.store.record("TerminateInstances", params)
 	if err := f.store.failure("TerminateInstances"); err != nil {
 		return nil, err
+	}
+	if aws.ToBool(params.SkipOsShutdown) {
+		for _, id := range params.InstanceIds {
+			if inst, ok := f.store.Instances[id]; ok && f.store.xenInstanceTypes[string(inst.InstanceType)] {
+				return nil, EC2Error("TerminateInstances", &smithy.GenericAPIError{
+					Code:    "OperationNotPermitted",
+					Message: "SkipOsShutdown is not supported on Xen instance types.",
+				})
+			}
+		}
 	}
 	var changes []ec2types.InstanceStateChange
 	for _, id := range params.InstanceIds {
