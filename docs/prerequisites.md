@@ -44,6 +44,9 @@ To use the AWS provider, you need:
     offers the requested instance types. Without them Holodeck logs a
     warning and lets AWS choose the zone, and rejects a pinned
     `availabilityZone`
+  - Only when the account's default EBS key is a customer managed KMS key:
+    use of that key, see
+    [Instance Metadata and Root Volume](commands/create.md#instance-metadata-and-root-volume)
 
 #### AWS SSO (IAM Identity Center)
 

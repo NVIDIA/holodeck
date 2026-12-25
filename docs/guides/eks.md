@@ -155,6 +155,24 @@ that does not match the architecture) happen before the first create call. Any
 later failure rolls back: `create` tears down what it created, in the delete
 order below, and returns the original error.
 
+### Node Metadata and Root Volume Defaults
+
+Holodeck creates node groups without a launch template, and EKS takes instance
+metadata and volume encryption options only through one. So AWS and your
+account decide them:
+
+- By default the AL2023 nodes require IMDSv2 with a hop limit of 1. Pods
+  outside the host network cannot read the instance metadata or the node
+  role's credentials.
+- The root volumes are encrypted only when
+  [EBS encryption by default](https://docs.aws.amazon.com/ebs/latest/userguide/encryption-by-default.html)
+  is on. It is a setting of the account in one region and applies to every new
+  volume there. To use it, turn it on before `create`:
+
+```bash
+aws ec2 enable-ebs-encryption-by-default --region <region>
+```
+
 ## Commands
 
 ```bash
