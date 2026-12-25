@@ -104,7 +104,7 @@ make snapshot
 
 Inspect `dist/` — it should contain 6 archive tar.gz files plus
 `checksums.txt` plus a source tarball. Both the generated
-`dist/homebrew/Casks/holodeck.rb` (macOS-only, with the `postflight`
+`dist/homebrew/Casks/holodeck.rb` (macOS-only, with the `postflight_steps`
 `xattr` hook) and `dist/homebrew/Formula/holodeck.rb` (Linux-only,
 declares `depends_on :linux`) should be syntactically valid Ruby.
 
@@ -188,7 +188,7 @@ holodeck --version
 
 Install should complete in under 30 seconds (no Go toolchain build),
 and `holodeck --version` should print `holodeck version vX.Y.Z`. On
-macOS the Cask's `postflight` hook removes the `com.apple.quarantine`
+macOS the Cask's `postflight_steps` hook removes the `com.apple.quarantine`
 xattr automatically — no manual `xattr -d` required.
 
 If install fails, common causes: the cask/formula bump hasn't landed on
@@ -196,7 +196,7 @@ main yet (users hit the previous version); the cask/formula audit
 failed (check the `homebrew-validate` workflow on the bump PR); an
 archive URL returns 404 (the release wasn't fully published — re-run
 the workflow); or, if `holodeck` is killed on first launch by
-Gatekeeper, the `postflight` hook didn't run (re-install with
+Gatekeeper, the `postflight_steps` hook didn't run (re-install with
 `HOMEBREW_NO_INSTALL_FROM_API=1 brew reinstall` and inspect output).
 
 ### 5. Cleanup if a release goes wrong
