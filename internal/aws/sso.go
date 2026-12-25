@@ -28,15 +28,17 @@ import (
 
 // ssoCacheErrMarker appears in every error the SDK's SSO token provider
 // and token-cache loader return (ssocreds/sso_token_provider.go and
-// sso_cached_token.go). sso-session profiles fail through those paths with
-// plain errors, not *ssocreds.InvalidTokenError, so the type alone misses
-// them. TestSSOHintRealSDKChain fails if an SDK upgrade changes this text.
+// sso_cached_token.go). An sso-session profile with no cached token fails
+// with *ssocreds.InvalidTokenError, but one whose expired token cannot be
+// refreshed fails with *ssocreds.TokenExpiredError, which only this text
+// catches. TestSSOHintRealSDKChain fails if an SDK upgrade changes it.
 const ssoCacheErrMarker = "cached SSO token"
 
 // SSOHint adds an "aws sso login" hint to errors caused by an expired,
 // missing or revoked AWS SSO session: the typed InvalidTokenError (legacy
-// profiles), the SSO service's UnauthorizedException (a token the portal no
-// longer accepts), or the untyped token-cache errors of sso-session profiles.
+// profiles, and sso-session profiles with no cached token), the SSO service's
+// UnauthorizedException (a token the portal no longer accepts), or the other
+// token-cache errors of sso-session profiles.
 // The profile named in the hint is the one the SDK used: AWS_PROFILE, else
 // AWS_DEFAULT_PROFILE. Any other error, and nil, is
 // returned unchanged. The original error stays in the chain.
