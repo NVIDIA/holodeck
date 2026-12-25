@@ -470,6 +470,11 @@ holodeck_mark_installed "$COMPONENT" "${FINAL_VERSION}"
 holodeck_log "INFO" "$COMPONENT" "Successfully installed Docker from git: ${GIT_COMMIT}"
 `
 
+var (
+	dockerPackageTmpl = template.Must(template.New("docker-package").Parse(dockerPackageTemplate))
+	dockerGitTmpl     = template.Must(template.New("docker-git").Parse(dockerGitTemplate))
+)
+
 // Docker holds configuration for Docker installation.
 type Docker struct {
 	// Source configuration
@@ -528,18 +533,17 @@ func (t *Docker) SetResolvedCommit(shortSHA string) {
 
 // Execute renders the appropriate template based on source.
 func (t *Docker) Execute(tpl *bytes.Buffer, env v1alpha1.Environment) error {
-	var templateContent string
+	var tmpl *template.Template
 
 	switch t.Source {
 	case "package", "":
-		templateContent = dockerPackageTemplate
+		tmpl = dockerPackageTmpl
 	case "git":
-		templateContent = dockerGitTemplate
+		tmpl = dockerGitTmpl
 	default:
 		return fmt.Errorf("unknown docker source: %s", t.Source)
 	}
 
-	tmpl := template.Must(template.New("docker").Parse(templateContent))
 	if err := tmpl.Execute(tpl, t); err != nil {
 		return fmt.Errorf("failed to execute docker template: %w", err)
 	}
