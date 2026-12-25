@@ -105,9 +105,10 @@ type sweepEnv struct {
 // seedSweepEnv makes, through the fake's API, what holodeck leaves of one
 // aws environment tagged tags: a VPC, a subnet in testRegion's zone a, an
 // attached internet gateway, a route table associated with the subnet, a
-// security group with an ingress and an egress rule, and an instance. It
-// also adds what AWS makes with each VPC: an untagged main route table and
-// an untagged security group named default.
+// security group with the rules of a single-node environment, and an
+// instance. It also adds what AWS makes: with each VPC an untagged main
+// route table and an untagged security group named default, and with each
+// security group an egress rule that allows all traffic.
 func seedSweepEnv(t *testing.T, f *awsfake.Fake, tags []ec2types.Tag) sweepEnv {
 	t.Helper()
 	ctx := t.Context()
@@ -169,12 +170,27 @@ func seedSweepEnv(t *testing.T, f *awsfake.Fake, tags []ec2types.Tag) sweepEnv {
 	})
 	require.NoError(t, err)
 	e.sg = aws.ToString(sg.GroupId)
+	// The ingress rules of createSecurityGroup in pkg/provider/aws/create.go:
+	// SSH and the Kubernetes API from an address range, and all TCP, UDP and
+	// ICMP traffic between members of the group.
+	fromRange := func(port int32) ec2types.IpPermission {
+		return ec2types.IpPermission{
+			IpProtocol: aws.String("tcp"), FromPort: aws.Int32(port), ToPort: aws.Int32(port),
+			IpRanges: []ec2types.IpRange{{CidrIp: aws.String("10.0.0.0/16")}},
+		}
+	}
+	fromSelf := func(protocol string, from, to int32) ec2types.IpPermission {
+		return ec2types.IpPermission{
+			IpProtocol: aws.String(protocol), FromPort: aws.Int32(from), ToPort: aws.Int32(to),
+			UserIdGroupPairs: []ec2types.UserIdGroupPair{{GroupId: aws.String(e.sg)}},
+		}
+	}
 	_, err = f.EC2.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{
 		GroupId: aws.String(e.sg),
-		IpPermissions: []ec2types.IpPermission{{
-			IpProtocol: aws.String("tcp"), FromPort: aws.Int32(22), ToPort: aws.Int32(22),
-			IpRanges: []ec2types.IpRange{{CidrIp: aws.String("10.0.0.0/16")}},
-		}},
+		IpPermissions: []ec2types.IpPermission{
+			fromRange(22), fromRange(443), fromRange(6443),
+			fromSelf("tcp", 0, 65535), fromSelf("udp", 0, 65535), fromSelf("icmp", -1, -1),
+		},
 	})
 	require.NoError(t, err)
 	f.Store.SecurityGroups[e.sg].IpPermissionsEgress = []ec2types.IpPermission{{
@@ -299,12 +315,11 @@ func writeTarget(in any) string {
 }
 
 // fullDelete is the write list of a cleanup that deletes all of e. The
-// subnet's route table association goes with the subnet.
+// subnet's route table association goes with the subnet, and the rules of
+// e's security group name no other group, so none is revoked.
 func fullDelete(e sweepEnv) []string {
 	return []string{
 		"TerminateInstances " + e.instance,
-		"RevokeSecurityGroupIngress " + e.sg,
-		"RevokeSecurityGroupEgress " + e.sg,
 		"DeleteSecurityGroup " + e.sg,
 		"DeleteSubnet " + e.subnet,
 		"DeleteRouteTable " + e.rtb,

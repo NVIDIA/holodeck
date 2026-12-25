@@ -332,7 +332,8 @@ func (c *Cleaner) CleanupVPC(ctx context.Context, vpcID string) error {
 // table and default security group need only the account. Each write
 // then goes only to what passed; a write to anything else, or one AWS
 // denies, stops the cleanup there, and a later run resumes from what is
-// left.
+// left. Only a denied revoke of security group rules is a warning: the
+// delete of the group then shows whether it was needed.
 //
 // It first tears down the EKS clusters in the VPC (teardownEKSClusters).
 // An error there is returned and nothing else is deleted: deleting subnets
@@ -610,60 +611,112 @@ func (c *Cleaner) deleteSecurityGroups(ctx context.Context, vpcID string) error 
 		}
 	}
 
-	// Revoke all ingress/egress rules to break cross-SG references.
-	// Without this, SGs that reference each other (e.g., CP allows traffic
-	// from Worker and vice versa) cannot be deleted due to DependencyViolation.
+	// Revoke the ingress/egress rules that name another SG. Without this, SGs
+	// that reference each other (e.g., CP allows traffic from Worker and vice
+	// versa) cannot be deleted due to DependencyViolation. All other rules
+	// block no delete and are left alone. A failed revoke, also a denied one,
+	// is only logged: the deletes below then decide.
 	for _, sg := range nonDefaultSGs {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("context cancelled during SG rule revocation: %w", err)
 		}
 
-		if len(sg.IpPermissions) > 0 {
+		if perms := rulesNamingOtherGroups(sg.IpPermissions, sg.GroupId); len(perms) > 0 {
 			_, err := c.ec2.RevokeSecurityGroupIngress(ctx, &ec2.RevokeSecurityGroupIngressInput{
 				GroupId:       sg.GroupId,
-				IpPermissions: sg.IpPermissions,
+				IpPermissions: perms,
 			})
-			if stopsCleanup(err) {
+			if isUnverified(err) {
 				return fmt.Errorf("revoke ingress rules of security group %s: %w", safeString(sg.GroupId), err)
 			}
 			if err != nil {
-				c.log.Warning("Failed to revoke ingress rules for %s: %v", safeString(sg.GroupId), err)
+				c.log.Warning("Failed to revoke ingress rules for %s (ec2:RevokeSecurityGroupIngress): %v", safeString(sg.GroupId), err)
 			}
 		}
 
-		if len(sg.IpPermissionsEgress) > 0 {
+		if perms := rulesNamingOtherGroups(sg.IpPermissionsEgress, sg.GroupId); len(perms) > 0 {
 			_, err := c.ec2.RevokeSecurityGroupEgress(ctx, &ec2.RevokeSecurityGroupEgressInput{
 				GroupId:       sg.GroupId,
-				IpPermissions: sg.IpPermissionsEgress,
+				IpPermissions: perms,
 			})
-			if stopsCleanup(err) {
+			if isUnverified(err) {
 				return fmt.Errorf("revoke egress rules of security group %s: %w", safeString(sg.GroupId), err)
 			}
 			if err != nil {
-				c.log.Warning("Failed to revoke egress rules for %s: %v", safeString(sg.GroupId), err)
+				c.log.Warning("Failed to revoke egress rules for %s (ec2:RevokeSecurityGroupEgress): %v", safeString(sg.GroupId), err)
 			}
 		}
 	}
 
-	// Delete non-default security groups
-	for _, sg := range nonDefaultSGs {
-		deleteInput := &ec2.DeleteSecurityGroupInput{
-			GroupId: sg.GroupId,
-		}
-
-		_, err = c.ec2.DeleteSecurityGroup(ctx, deleteInput)
-		if stopsCleanup(err) {
-			return fmt.Errorf("delete security group %s: %w", safeString(sg.GroupId), err)
-		}
-		if err != nil {
-			if !strings.Contains(err.Error(), "InvalidGroup.NotFound") {
-				c.log.Warning("Failed to delete security group %s: %v", safeString(sg.GroupId), err)
-			}
-		}
+	if err := c.deleteEachSecurityGroup(ctx, nonDefaultSGs); err != nil {
+		return err
 	}
 
 	c.log.Info("Deleted %d security groups", len(nonDefaultSGs))
 	return nil
+}
+
+// deleteEachSecurityGroup deletes groups. A group that a rule of another
+// group still names fails with DependencyViolation until that other group is
+// gone, so the groups that failed this way are tried again after each pass
+// that deleted a group. The result does not depend on the order of groups. A
+// group that stays is logged once, with its last error.
+func (c *Cleaner) deleteEachSecurityGroup(ctx context.Context, groups []types.SecurityGroup) error {
+	blocked := map[string]error{}
+	defer func() {
+		for _, sg := range groups {
+			if err := blocked[safeString(sg.GroupId)]; err != nil {
+				c.log.Warning("Failed to delete security group %s: %v", safeString(sg.GroupId), err)
+			}
+		}
+	}()
+
+	remaining := groups
+	for deleted := true; deleted; {
+		deleted = false
+		var again []types.SecurityGroup
+		for _, sg := range remaining {
+			id := safeString(sg.GroupId)
+			_, err := c.ec2.DeleteSecurityGroup(ctx, &ec2.DeleteSecurityGroupInput{GroupId: sg.GroupId})
+			delete(blocked, id)
+			switch {
+			case err == nil:
+				deleted = true
+			case stopsCleanup(err):
+				return fmt.Errorf("delete security group %s: %w", id, err)
+			case strings.Contains(err.Error(), "DependencyViolation"):
+				blocked[id] = err
+				again = append(again, sg)
+			case !strings.Contains(err.Error(), "InvalidGroup.NotFound"):
+				c.log.Warning("Failed to delete security group %s: %v", id, err)
+			}
+		}
+		remaining = again
+	}
+	return nil
+}
+
+// rulesNamingOtherGroups returns the part of perms, rules of security group
+// self, that names another security group. Address ranges, prefix lists and
+// pairs that name self are left out: they do not keep a group from being
+// deleted. perms is not modified.
+func rulesNamingOtherGroups(perms []types.IpPermission, self *string) []types.IpPermission {
+	var out []types.IpPermission
+	for _, p := range perms {
+		var pairs []types.UserIdGroupPair
+		for _, pair := range p.UserIdGroupPairs {
+			if aws.ToString(pair.GroupId) != aws.ToString(self) {
+				pairs = append(pairs, pair)
+			}
+		}
+		if len(pairs) == 0 {
+			continue
+		}
+		p.UserIdGroupPairs = pairs
+		p.IpRanges, p.Ipv6Ranges, p.PrefixListIds = nil, nil, nil
+		out = append(out, p)
+	}
+	return out
 }
 
 func (c *Cleaner) deleteSubnets(ctx context.Context, vpcID string) error {

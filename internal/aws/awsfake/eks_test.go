@@ -609,6 +609,162 @@ func TestFakeEC2StrictRouteTables(t *testing.T) {
 	}
 }
 
+// TestFakeEC2StrictSecurityGroups pins the opt-in dependency checks of
+// security groups and their VPC: a rule that names another group keeps that
+// group, and a group other than the default one keeps the VPC.
+// Mutations: drop the ingress or the egress check -> its row deletes the
+// group -> RED; count a group's own rules -> the "own rule" row is RED; drop
+// the VPC check, or count the default group -> the VPC deletes are RED.
+func TestFakeEC2StrictSecurityGroups(t *testing.T) {
+	naming := func(id string) []ec2types.IpPermission {
+		return []ec2types.IpPermission{{IpProtocol: aws.String("-1"), UserIdGroupPairs: []ec2types.UserIdGroupPair{{GroupId: aws.String(id)}}}}
+	}
+	for _, tc := range []struct {
+		name   string
+		strict bool
+		rules  func(target, other *ec2types.SecurityGroup)
+		kept   bool
+	}{
+		{name: "named by an ingress rule", strict: true, kept: true, rules: func(target, other *ec2types.SecurityGroup) {
+			other.IpPermissions = naming(aws.ToString(target.GroupId))
+		}},
+		{name: "named by an egress rule", strict: true, kept: true, rules: func(target, other *ec2types.SecurityGroup) {
+			other.IpPermissionsEgress = naming(aws.ToString(target.GroupId))
+		}},
+		{name: "own rule", strict: true, rules: func(target, _ *ec2types.SecurityGroup) {
+			target.IpPermissions = naming(aws.ToString(target.GroupId))
+		}},
+		{name: "not strict (the old behaviour)", rules: func(target, other *ec2types.SecurityGroup) {
+			other.IpPermissions = naming(aws.ToString(target.GroupId))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := New()
+			if tc.strict {
+				f.Store.StrictSecurityGroups()
+			}
+			vpc, err := f.EC2.CreateVpc(t.Context(), &ec2.CreateVpcInput{CidrBlock: aws.String("10.0.0.0/16")})
+			require.NoError(t, err)
+			ids := map[string]string{}
+			for _, name := range []string{"default", "target", "other"} {
+				sg, err := f.EC2.CreateSecurityGroup(t.Context(), &ec2.CreateSecurityGroupInput{GroupName: aws.String(name), VpcId: vpc.Vpc.VpcId})
+				require.NoError(t, err)
+				ids[name] = aws.ToString(sg.GroupId)
+			}
+			tc.rules(f.Store.SecurityGroups[ids["target"]], f.Store.SecurityGroups[ids["other"]])
+			vpcInUse := "DependencyViolation: The vpc '" + aws.ToString(vpc.Vpc.VpcId) + "' has dependencies and cannot be deleted"
+			if tc.strict {
+				_, err = f.EC2.DeleteVpc(t.Context(), &ec2.DeleteVpcInput{VpcId: vpc.Vpc.VpcId})
+				require.EqualError(t, err, vpcInUse)
+			}
+
+			_, err = f.EC2.DeleteSecurityGroup(t.Context(), &ec2.DeleteSecurityGroupInput{GroupId: aws.String(ids["target"])})
+			if tc.kept {
+				require.EqualError(t, err, "DependencyViolation: resource "+ids["target"]+" has a dependent object")
+				require.Contains(t, f.Store.SecurityGroups, ids["target"])
+				return
+			}
+			require.NoError(t, err)
+			require.NotContains(t, f.Store.SecurityGroups, ids["target"])
+			_, err = f.EC2.DeleteSecurityGroup(t.Context(), &ec2.DeleteSecurityGroupInput{GroupId: aws.String(ids["other"])})
+			require.NoError(t, err)
+			_, err = f.EC2.DeleteVpc(t.Context(), &ec2.DeleteVpcInput{VpcId: vpc.Vpc.VpcId})
+			require.NoError(t, err)
+			require.Contains(t, f.Store.SecurityGroups, ids["default"])
+		})
+	}
+}
+
+// TestFakeEC2RevokeRemovesNamedRules pins that a revoke removes, in its own
+// direction, only the sources or destinations its request names, and leaves
+// the output of an earlier describe as it was.
+// Mutations: remove every rule whatever the request names -> each row is
+// RED; ignore the protocol or a port -> the "other" rows are RED; filter the
+// slices in place -> the earlier describe changes -> RED.
+func TestFakeEC2RevokeRemovesNamedRules(t *testing.T) {
+	pairs := func(ids ...string) []ec2types.UserIdGroupPair {
+		var out []ec2types.UserIdGroupPair
+		for _, id := range ids {
+			out = append(out, ec2types.UserIdGroupPair{GroupId: aws.String(id)})
+		}
+		return out
+	}
+	perm := func(protocol string, from, to int32) ec2types.IpPermission {
+		return ec2types.IpPermission{IpProtocol: aws.String(protocol), FromPort: aws.Int32(from), ToPort: aws.Int32(to)}
+	}
+	// rules returns a rule with each kind of source, less what drop clears,
+	// and a rule with one source.
+	rules := func(drop func(p *ec2types.IpPermission)) []ec2types.IpPermission {
+		p := perm("tcp", 22, 23)
+		p.IpRanges = []ec2types.IpRange{{CidrIp: aws.String("10.0.0.0/16")}}
+		p.Ipv6Ranges = []ec2types.Ipv6Range{{CidrIpv6: aws.String("2001:db8::/32")}}
+		p.PrefixListIds = []ec2types.PrefixListId{{PrefixListId: aws.String("pl-1")}}
+		p.UserIdGroupPairs = pairs("sg-a", "sg-b")
+		drop(&p)
+		last := perm("udp", 53, 53)
+		last.UserIdGroupPairs = pairs("sg-a")
+		return []ec2types.IpPermission{p, last}
+	}
+	all := func(*ec2types.IpPermission) {}
+	named := func(p ec2types.IpPermission, edit func(p *ec2types.IpPermission)) []ec2types.IpPermission {
+		edit(&p)
+		return []ec2types.IpPermission{p}
+	}
+	groupA := func(p *ec2types.IpPermission) { p.UserIdGroupPairs = pairs("sg-a") }
+	for _, tc := range []struct {
+		name    string
+		revoked []ec2types.IpPermission
+		want    []ec2types.IpPermission
+	}{
+		{name: "nothing", want: rules(all)},
+		{name: "no source", revoked: named(perm("tcp", 22, 23), all), want: rules(all)},
+		{name: "one group", revoked: named(perm("tcp", 22, 23), groupA),
+			want: rules(func(p *ec2types.IpPermission) { p.UserIdGroupPairs = pairs("sg-b") })},
+		{name: "address range", revoked: named(perm("tcp", 22, 23), func(p *ec2types.IpPermission) {
+			p.IpRanges = []ec2types.IpRange{{CidrIp: aws.String("10.0.0.0/16")}}
+		}), want: rules(func(p *ec2types.IpPermission) { p.IpRanges = nil })},
+		{name: "IPv6 range", revoked: named(perm("tcp", 22, 23), func(p *ec2types.IpPermission) {
+			p.Ipv6Ranges = []ec2types.Ipv6Range{{CidrIpv6: aws.String("2001:db8::/32")}}
+		}), want: rules(func(p *ec2types.IpPermission) { p.Ipv6Ranges = nil })},
+		{name: "prefix list", revoked: named(perm("tcp", 22, 23), func(p *ec2types.IpPermission) {
+			p.PrefixListIds = []ec2types.PrefixListId{{PrefixListId: aws.String("pl-1")}}
+		}), want: rules(func(p *ec2types.IpPermission) { p.PrefixListIds = nil })},
+		{name: "last source", revoked: named(perm("udp", 53, 53), groupA), want: rules(all)[:1]},
+		{name: "other protocol", revoked: named(perm("udp", 22, 23), groupA), want: rules(all)},
+		{name: "other first port", revoked: named(perm("tcp", 21, 23), groupA), want: rules(all)},
+		{name: "other last port", revoked: named(perm("tcp", 22, 24), groupA), want: rules(all)},
+	} {
+		for _, direction := range []string{"ingress", "egress"} {
+			t.Run(tc.name+", "+direction, func(t *testing.T) {
+				f := New()
+				f.Store.SecurityGroups["sg-1"] = &ec2types.SecurityGroup{
+					GroupId: aws.String("sg-1"), IpPermissions: rules(all), IpPermissionsEgress: rules(all),
+				}
+				before, err := f.EC2.DescribeSecurityGroups(t.Context(), &ec2.DescribeSecurityGroupsInput{GroupIds: []string{"sg-1"}})
+				require.NoError(t, err)
+				wantIngress, wantEgress := tc.want, rules(all)
+				if direction == "ingress" {
+					_, err = f.EC2.RevokeSecurityGroupIngress(t.Context(), &ec2.RevokeSecurityGroupIngressInput{
+						GroupId: aws.String("sg-1"), IpPermissions: tc.revoked,
+					})
+				} else {
+					wantIngress, wantEgress = rules(all), tc.want
+					_, err = f.EC2.RevokeSecurityGroupEgress(t.Context(), &ec2.RevokeSecurityGroupEgressInput{
+						GroupId: aws.String("sg-1"), IpPermissions: tc.revoked,
+					})
+				}
+				require.NoError(t, err)
+
+				sg := f.Store.SecurityGroups["sg-1"]
+				require.Equal(t, wantIngress, sg.IpPermissions)
+				require.Equal(t, wantEgress, sg.IpPermissionsEgress)
+				require.Equal(t, rules(all), before.SecurityGroups[0].IpPermissions)
+				require.Equal(t, rules(all), before.SecurityGroups[0].IpPermissionsEgress)
+			})
+		}
+	}
+}
+
 // TestFakeEC2NewMethodsNotFound pins the not-found codes of the new EC2
 // methods, in the existing fake's shape.
 func TestFakeEC2NewMethodsNotFound(t *testing.T) {
