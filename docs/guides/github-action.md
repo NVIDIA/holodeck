@@ -378,6 +378,12 @@ IMDSv2, set the instance's metadata hop limit to 2 or more
 With the default of 1, the token response never reaches the container and the
 SDK finds no credentials.
 
+A `credential_process` in an AWS profile also runs inside the container. The
+image has `sh`, `bash`, the Debian base utilities and CA certificates. It has
+no `aws`, `curl`, `git`, `openssl`, `python3`, `ssh` or `wget`, so a helper
+that needs another tool must bring it, for example as a static binary in the
+workspace.
+
 ### Kubeconfig output location
 
 When `kubernetes.install` is `true` in your config, or the provider is `eks`,
