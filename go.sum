@@ -20,8 +20,8 @@ github.com/aws/aws-sdk-go-v2/service/eks v1.105.8 h1:ShO1DFgzMTl9Pz+o31HQ2QllnQ7
 github.com/aws/aws-sdk-go-v2/service/eks v1.105.8/go.mod h1:hRwe+T2YyyUNK2sFC0NeuUL6AOHbaSBczF1uu8tXgJQ=
 github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.42.2 h1:2hXfXKpWM79OUhlOc1sWhGCQjmYXF78129drk1DBTBE=
 github.com/aws/aws-sdk-go-v2/service/elasticloadbalancing v1.42.2/go.mod h1:szA09ohgWw7s3B9wgiGOk2ppDx5yPYFXxwny8v7RThs=
-github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.3 h1:n/JOxF53cGWesGMmvgpDprGA2sW6oDx2cFHa6kikZfw=
-github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.3/go.mod h1:hG6wKC1FJdtVKipImxQ5/imvwhUtfbDXm7kCmyiCWxw=
+github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.68.2 h1:LLYjIFbJEj0qG160jv79AqSzMA6Xw6j4w4nKrQndl08=
+github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.68.2/go.mod h1:zWRi1G8dtU7usz2bdv1maVWuqaFHQVFbN/xcjM7zcE4=
 github.com/aws/aws-sdk-go-v2/service/iam v1.72.2 h1:wVMQm5Rt5HfF+8ljbQOCKvB82bQYNPpL0He4vvMdtIw=
 github.com/aws/aws-sdk-go-v2/service/iam v1.72.2/go.mod h1:pkLrY55/JfLVI4Mc3TYtebi/STHA/SO3ceUgt/szzX4=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.31 h1:N7DGOwXDeJ5kafYVxxDS6QAHn3Oa2vIMco1tbzQrJ40=
