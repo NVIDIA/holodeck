@@ -356,6 +356,24 @@ func TestDialer_AgentReleasedOnFailedDial(t *testing.T) {
 				require.ErrorContains(t, err, "unable to authenticate, attempted methods [none publickey]")
 			},
 		},
+		{
+			// Dial returns at the first rejected host key instead of
+			// running out of attempts.
+			name: "policy rejects the host key",
+			target: func(t *testing.T, f *agentFixture) string {
+				home := t.TempDir() // empty known_hosts: every host is unknown
+				t.Setenv("HOME", home)
+				t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+				return sshtest.NewServer(t, f.pub).Addr()
+			},
+			dial: func(t *testing.T, f *agentFixture, target string) {
+				d := agentDialer(f, RetryPolicy{MaxAttempts: 3, Delay: time.Minute}, 5*time.Second)
+				d.HostKey = HostKeyPolicyStrict
+				client, err := d.Dial(context.Background(), target, nil)
+				assert.Nil(t, client)
+				require.ErrorContains(t, err, "rejected by strict host-key policy")
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -426,6 +444,78 @@ func TestDialer_AgentLivesWithClient(t *testing.T) {
 		_ = client.Close()
 		checkAgentSettled(t, f, "client closed", 0, 0, 0)
 	})
+}
+
+// TestDialer_AgentThroughBastion checks the agent connection of a target dial
+// that runs through a bastion. The bastion hop authenticates with a key file,
+// so each target dial opens exactly one agent connection.
+func TestDialer_AgentThroughBastion(t *testing.T) {
+	keyPath, keyPub := sshtest.GenerateKey(t)
+	_, otherPub := sshtest.GenerateKey(t)
+	bastionTo := func(bastion, target string) *BastionTransport {
+		return &BastionTransport{
+			Bastion:    bastion,
+			TargetHost: target,
+			Dialer: &Dialer{
+				Auth:    AuthConfig{User: "tester", KeyPath: keyPath},
+				HostKey: HostKeyPolicyOff,
+				Retry:   RetryPolicy{MaxAttempts: 1},
+			},
+		}
+	}
+
+	failures := []struct {
+		name string
+		// bastionPub is the client key the bastion accepts.
+		bastionPub ssh.PublicKey
+		wantErr    string
+	}{
+		{name: "bastion hop fails", bastionPub: otherPub, wantErr: "bastion hop-1 dial"},
+		{name: "target rejects the agent key", bastionPub: keyPub, wantErr: "after 1 attempts: ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey]"},
+	}
+	for _, tt := range failures {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAgentFixture(t)
+			bastion := sshtest.NewServer(t, tt.bastionPub, sshtest.WithForwarding())
+			target := sshtest.NewServer(t, otherPub)
+			for batch := 1; batch <= 2; batch++ {
+				for range agentBatch {
+					tr := bastionTo(bastion.Addr(), target.Addr())
+					client, err := agentDialer(f, RetryPolicy{MaxAttempts: 1}, 5*time.Second).Dial(context.Background(), target.Addr(), tr)
+					assert.Nil(t, client)
+					require.ErrorContains(t, err, tt.wantErr)
+					require.NoError(t, tr.Close())
+				}
+				checkAgentSettled(t, f, "after batch "+strconv.Itoa(batch), 0, 0, 0)
+			}
+		})
+	}
+
+	closers := []struct {
+		name  string
+		close func(client *ssh.Client, tr *BastionTransport) error
+	}{
+		{name: "client closes", close: func(client *ssh.Client, _ *BastionTransport) error { return client.Close() }},
+		{name: "bastion connection closes", close: func(_ *ssh.Client, tr *BastionTransport) error { return tr.Close() }},
+	}
+	for _, tt := range closers {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newAgentFixture(t)
+			bastion := sshtest.NewServer(t, keyPub, sshtest.WithForwarding())
+			target := sshtest.NewServer(t, f.pub)
+			tr := bastionTo(bastion.Addr(), target.Addr())
+			defer func() { _ = tr.Close() }()
+
+			client, err := agentDialer(f, RetryPolicy{MaxAttempts: 1}, 5*time.Second).Dial(context.Background(), target.Addr(), tr)
+			require.NoError(t, err)
+			defer func() { _ = client.Close() }()
+			require.Equal(t, 1, bastion.Forwards(), "the target dial must run through the bastion")
+			checkAgentSettled(t, f, "connection open", 1, 1, 1)
+
+			require.NoError(t, tt.close(client, tr))
+			checkAgentSettled(t, f, "connection closed", 0, 0, 0)
+		})
+	}
 }
 
 // TestDialer_AgentLifetimeControls validates the counters: key-only dials
