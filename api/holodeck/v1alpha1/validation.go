@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -151,6 +152,45 @@ func (wp *WorkerPoolSpec) Validate() error {
 		)
 	}
 
+	return wp.ValidateNodePortAllowedCIDRs()
+}
+
+// maxNodePortAllowedCIDRs is the most NodePortAllowedCIDRs entries that fit in
+// the default AWS quota of 60 inbound rules per security group. AWS counts each
+// CIDR and each group reference as one rule. The worker group has 11 rules
+// without the list: SSH 1, kubelet 1, NodePort from the VPC 2, Calico VXLAN,
+// BGP and Typha 2 each, and ICMP 1. Each entry adds 2, one for TCP and one for
+// UDP: 11 + 2*24 = 59.
+const maxNodePortAllowedCIDRs = 24
+
+// ValidateNodePortAllowedCIDRs checks NodePortAllowedCIDRs. An empty list is
+// valid. Each entry must be an IPv4 prefix with no host bits set, listed once.
+// Errors name the field by its path in the environment file.
+func (wp *WorkerPoolSpec) ValidateNodePortAllowedCIDRs() error {
+	const field = "spec.cluster.workers.nodePortAllowedCidrs"
+	if n := len(wp.NodePortAllowedCIDRs); n > maxNodePortAllowedCIDRs {
+		return fmt.Errorf(
+			"%s lists %d CIDRs; at most %d fit in the default AWS quota of 60 inbound rules per security group",
+			field, n, maxNodePortAllowedCIDRs,
+		)
+	}
+	seen := make(map[netip.Prefix]struct{}, len(wp.NodePortAllowedCIDRs))
+	for i, cidr := range wp.NodePortAllowedCIDRs {
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return fmt.Errorf("%s[%d] %q is not a valid CIDR", field, i, cidr)
+		}
+		if !prefix.Addr().Is4() {
+			return fmt.Errorf("%s[%d] %q is not an IPv4 CIDR", field, i, cidr)
+		}
+		if masked := prefix.Masked(); masked != prefix {
+			return fmt.Errorf("%s[%d] %q has host bits set; use %q", field, i, cidr, masked.String())
+		}
+		if _, dup := seen[prefix]; dup {
+			return fmt.Errorf("%s[%d] %q is listed more than once", field, i, cidr)
+		}
+		seen[prefix] = struct{}{}
+	}
 	return nil
 }
 

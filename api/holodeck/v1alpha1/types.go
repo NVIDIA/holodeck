@@ -299,6 +299,15 @@ type WorkerPoolSpec struct {
 	// +optional
 
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// NodePortAllowedCIDRs lists the IPv4 source ranges, in CIDR notation, that
+	// may reach the Kubernetes NodePort range (30000-32767, TCP and UDP) on
+	// worker nodes from outside the cluster VPC. The VPC CIDR is always allowed;
+	// when the list is empty, it is the only source. Use 0.0.0.0/0 only when
+	// the services must be reachable from any address.
+	// +kubebuilder:validation:MaxItems=24
+	// +optional
+	NodePortAllowedCIDRs []string `json:"nodePortAllowedCidrs,omitempty"`
 }
 
 // HAConfig defines high availability configuration for the control plane.
