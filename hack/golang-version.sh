@@ -17,6 +17,8 @@ SCRIPTS_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )"/../hack && pwd )"
 
 DOCKERFILE_ROOT="${SCRIPTS_DIR}/.."
 
-GOLANG_VERSION=$(grep -E "^FROM golang:.*$" ${DOCKERFILE_ROOT}/Dockerfile | grep -oE "[0-9\.]+")
+# Read the tag only: a digest after it (golang:<version>-<suite>@sha256:<hex>)
+# has digits too.
+GOLANG_VERSION=$(sed -nE 's/^FROM golang:([0-9]+(\.[0-9]+)*).*/\1/p' "${DOCKERFILE_ROOT}/Dockerfile")
 
 echo $GOLANG_VERSION
