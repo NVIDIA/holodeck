@@ -25,6 +25,6 @@ class Holodeck < Formula
   end
 
   test do
-    system "#{bin}/holodeck", "--version"
+    system bin/"holodeck", "--version"
   end
 end
