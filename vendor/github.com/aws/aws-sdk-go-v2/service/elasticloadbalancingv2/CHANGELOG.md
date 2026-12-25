@@ -1,3 +1,36 @@
+# v1.68.2 (2026-12-17)
+
+* **Dependency Update**: Bump minimum Go version to 1.25.
+* **Dependency Update**: Update to smithy-go v1.31.2.
+* **Dependency Update**: Updated to the latest SDK module versions
+
+# v1.68.1 (2026-12-15)
+
+* **Dependency Update**: Update to smithy-go v1.31.0.
+* **Dependency Update**: Updated to the latest SDK module versions
+
+# v1.68.0 (2026-12-14)
+
+* **Feature**: Add new cred caching refresh/invalidate behavior for in scope credential providers
+* **Dependency Update**: Update to smithy-go v1.30.0.
+* **Dependency Update**: Update to smithy-go v1.30.1.
+* **Dependency Update**: Updated to the latest SDK module versions
+
+# v1.67.0 (2026-12-10)
+
+* **Feature**: This release adds support for QUIC connection ID encryption on Network Load Balancer target groups. When you create a QUIC target group, you can have your targets encrypt the server ID in QUIC connection IDs using keys that Elastic Load Balancing manages in AWS Secrets Manager.
+
+# v1.66.0 (2026-12-09)
+
+* **Feature**: Build the legacy endpoint partition tables and region regular expressions lazily on first use instead of at package initialization, which reduces startup allocations and binary size.
+* **Feature**: Reduce the size of generated schema code. This does not change client behavior or the exported API.
+* **Documentation**: Update documentation for ELB SslPolicies
+
+# v1.65.4 (2026-12-08)
+
+* **Dependency Update**: Update to smithy-go v1.29.0.
+* **Dependency Update**: Updated to the latest SDK module versions
+
 # v1.65.3 (2026-12-01)
 
 * **Dependency Update**: Updated to the latest SDK module versions

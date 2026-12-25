@@ -4,4942 +4,4263 @@ package schemas
 
 import (
 	smithy "github.com/aws/smithy-go"
-	smithyprelude "github.com/aws/smithy-go/prelude"
 	smithytraits "github.com/aws/smithy-go/traits"
 )
 
-var AddListenerCertificates = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddListenerCertificates",
-}, smithy.ShapeTypeOperation, 0)
-
-var AddTags = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddTags",
-}, smithy.ShapeTypeOperation, 0)
-
-var AddTrustStoreRevocations = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddTrustStoreRevocations",
-}, smithy.ShapeTypeOperation, 0)
-
-var CreateListener = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateListener",
-}, smithy.ShapeTypeOperation, 0)
-
-var CreateLoadBalancer = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateLoadBalancer",
-}, smithy.ShapeTypeOperation, 0)
-
-var CreateRule = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateRule",
-}, smithy.ShapeTypeOperation, 0)
-
-var CreateTargetGroup = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateTargetGroup",
-}, smithy.ShapeTypeOperation, 0)
-
-var CreateTrustStore = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateTrustStore",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeleteListener = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteListener",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeleteLoadBalancer = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteLoadBalancer",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeleteRule = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteRule",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeleteSharedTrustStoreAssociation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteSharedTrustStoreAssociation",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeleteTargetGroup = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteTargetGroup",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeleteTrustStore = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteTrustStore",
-}, smithy.ShapeTypeOperation, 0)
-
-var DeregisterTargets = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeregisterTargets",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeAccountLimits = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeAccountLimits",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeCapacityReservation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeCapacityReservation",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeListenerAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenerAttributes",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeListenerCertificates = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenerCertificates",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeListeners = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListeners",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeLoadBalancerAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeLoadBalancerAttributes",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeLoadBalancers = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeLoadBalancers",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeRules = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeRules",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeSSLPolicies = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeSSLPolicies",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTags = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTags",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTargetGroupAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetGroupAttributes",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTargetGroups = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetGroups",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTargetHealth = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetHealth",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTrustStoreAssociations = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreAssociations",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTrustStoreRevocations = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreRevocations",
-}, smithy.ShapeTypeOperation, 0)
-
-var DescribeTrustStores = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStores",
-}, smithy.ShapeTypeOperation, 0)
-
-var GetResourcePolicy = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetResourcePolicy",
-}, smithy.ShapeTypeOperation, 0)
-
-var GetTrustStoreCaCertificatesBundle = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetTrustStoreCaCertificatesBundle",
-}, smithy.ShapeTypeOperation, 0)
-
-var GetTrustStoreRevocationContent = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetTrustStoreRevocationContent",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyCapacityReservation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyCapacityReservation",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyIpPools = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyIpPools",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyListener = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyListener",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyListenerAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyListenerAttributes",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyLoadBalancerAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyLoadBalancerAttributes",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyRule = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyRule",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyTargetGroup = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTargetGroup",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyTargetGroupAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTargetGroupAttributes",
-}, smithy.ShapeTypeOperation, 0)
-
-var ModifyTrustStore = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTrustStore",
-}, smithy.ShapeTypeOperation, 0)
-
-var RegisterTargets = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RegisterTargets",
-}, smithy.ShapeTypeOperation, 0)
-
-var RemoveListenerCertificates = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveListenerCertificates",
-}, smithy.ShapeTypeOperation, 0)
-
-var RemoveTags = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveTags",
-}, smithy.ShapeTypeOperation, 0)
-
-var RemoveTrustStoreRevocations = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveTrustStoreRevocations",
-}, smithy.ShapeTypeOperation, 0)
-
-var SetIpAddressType = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetIpAddressType",
-}, smithy.ShapeTypeOperation, 0)
-
-var SetRulePriorities = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetRulePriorities",
-}, smithy.ShapeTypeOperation, 0)
-
-var SetSecurityGroups = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetSecurityGroups",
-}, smithy.ShapeTypeOperation, 0)
-
-var SetSubnets = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetSubnets",
-}, smithy.ShapeTypeOperation, 0)
-
-var _ElasticLoadBalancing_v10 = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ElasticLoadBalancing_v10",
-}, smithy.ShapeTypeService, 0, &smithytraits.XMLNamespace{URI: "http://elasticloadbalancing.amazonaws.com/doc/2015-12-01/"})
-
-var ElasticLoadBalancing_v10 = smithy.NewServiceSchema(_ElasticLoadBalancing_v10, "2015-12-01")
-
-var Action = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Action",
-}, smithy.ShapeTypeStructure, 9)
-var Action_Type *smithy.Schema
-
-var Action_TargetGroupArn *smithy.Schema
-
-var Action_AuthenticateOidcConfig *smithy.Schema
-
-var Action_AuthenticateCognitoConfig *smithy.Schema
-
-var Action_Order *smithy.Schema
-
-var Action_RedirectConfig *smithy.Schema
-
-var Action_FixedResponseConfig *smithy.Schema
-
-var Action_ForwardConfig *smithy.Schema
-
-var Action_JwtValidationConfig *smithy.Schema
-
-var _ActionOrder = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ActionOrder",
-}, smithy.ShapeTypeInteger, 0)
-
-var _Actions = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Actions",
-}, smithy.ShapeTypeList, 1)
-var _Actions_member *smithy.Schema
-
-var ActionTypeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ActionTypeEnum",
-}, smithy.ShapeTypeEnum, 6)
-var ActionTypeEnum_FORWARD *smithy.Schema
-
-var ActionTypeEnum_AUTHENTICATE_OIDC *smithy.Schema
-
-var ActionTypeEnum_AUTHENTICATE_COGNITO *smithy.Schema
-
-var ActionTypeEnum_REDIRECT *smithy.Schema
-
-var ActionTypeEnum_FIXED_RESPONSE *smithy.Schema
-
-var ActionTypeEnum_JWT_VALIDATION *smithy.Schema
-
-var AdministrativeOverride = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AdministrativeOverride",
-}, smithy.ShapeTypeStructure, 3)
-var AdministrativeOverride_State *smithy.Schema
-
-var AdministrativeOverride_Reason *smithy.Schema
-
-var AdministrativeOverride_Description *smithy.Schema
-
-var AdvertiseTrustStoreCaNamesEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AdvertiseTrustStoreCaNamesEnum",
-}, smithy.ShapeTypeEnum, 2)
-var AdvertiseTrustStoreCaNamesEnum_on *smithy.Schema
-
-var AdvertiseTrustStoreCaNamesEnum_off *smithy.Schema
-
-var _AllocationId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AllocationId",
-}, smithy.ShapeTypeString, 0)
-
-var AllocationIdNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AllocationIdNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "AllocationIdNotFound",
-		StatusCode: 400})
-var AllocationIdNotFoundException_Message *smithy.Schema
-
-var _AlpnPolicyName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AlpnPolicyName",
-}, smithy.ShapeTypeList, 1)
-var _AlpnPolicyName_member *smithy.Schema
-
-var ALPNPolicyNotSupportedException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ALPNPolicyNotSupportedException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "ALPNPolicyNotFound",
-		StatusCode: 400})
-var ALPNPolicyNotSupportedException_Message *smithy.Schema
-
-var _AlpnPolicyValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AlpnPolicyValue",
-}, smithy.ShapeTypeString, 0)
-
-var AnomalyDetection = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AnomalyDetection",
-}, smithy.ShapeTypeStructure, 2)
-var AnomalyDetection_Result *smithy.Schema
-
-var AnomalyDetection_MitigationInEffect *smithy.Schema
-
-var AnomalyResultEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AnomalyResultEnum",
-}, smithy.ShapeTypeEnum, 2)
-var AnomalyResultEnum_ANOMALOUS *smithy.Schema
-
-var AnomalyResultEnum_NORMAL *smithy.Schema
-
-var _AuthenticateCognitoActionAuthenticationRequestExtraParams = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionAuthenticationRequestExtraParams",
-}, smithy.ShapeTypeMap, 2)
-var _AuthenticateCognitoActionAuthenticationRequestExtraParams_key *smithy.Schema
-
-var _AuthenticateCognitoActionAuthenticationRequestExtraParams_value *smithy.Schema
-
-var _AuthenticateCognitoActionAuthenticationRequestParamName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionAuthenticationRequestParamName",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateCognitoActionAuthenticationRequestParamValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionAuthenticationRequestParamValue",
-}, smithy.ShapeTypeString, 0)
-
-var AuthenticateCognitoActionConditionalBehaviorEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionConditionalBehaviorEnum",
-}, smithy.ShapeTypeEnum, 3)
-var AuthenticateCognitoActionConditionalBehaviorEnum_DENY *smithy.Schema
-
-var AuthenticateCognitoActionConditionalBehaviorEnum_ALLOW *smithy.Schema
-
-var AuthenticateCognitoActionConditionalBehaviorEnum_AUTHENTICATE *smithy.Schema
-
-var AuthenticateCognitoActionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionConfig",
-}, smithy.ShapeTypeStructure, 8)
-var AuthenticateCognitoActionConfig_UserPoolArn *smithy.Schema
-
-var AuthenticateCognitoActionConfig_UserPoolClientId *smithy.Schema
-
-var AuthenticateCognitoActionConfig_UserPoolDomain *smithy.Schema
-
-var AuthenticateCognitoActionConfig_SessionCookieName *smithy.Schema
-
-var AuthenticateCognitoActionConfig_Scope *smithy.Schema
-
-var AuthenticateCognitoActionConfig_SessionTimeout *smithy.Schema
-
-var AuthenticateCognitoActionConfig_AuthenticationRequestExtraParams *smithy.Schema
-
-var AuthenticateCognitoActionConfig_OnUnauthenticatedRequest *smithy.Schema
-
-var _AuthenticateCognitoActionScope = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionScope",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateCognitoActionSessionCookieName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionSessionCookieName",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateCognitoActionSessionTimeout = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionSessionTimeout",
-}, smithy.ShapeTypeLong, 0)
-
-var _AuthenticateCognitoActionUserPoolArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionUserPoolArn",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateCognitoActionUserPoolClientId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionUserPoolClientId",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateCognitoActionUserPoolDomain = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateCognitoActionUserPoolDomain",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionAuthenticationRequestExtraParams = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionAuthenticationRequestExtraParams",
-}, smithy.ShapeTypeMap, 2)
-var _AuthenticateOidcActionAuthenticationRequestExtraParams_key *smithy.Schema
-
-var _AuthenticateOidcActionAuthenticationRequestExtraParams_value *smithy.Schema
-
-var _AuthenticateOidcActionAuthenticationRequestParamName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionAuthenticationRequestParamName",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionAuthenticationRequestParamValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionAuthenticationRequestParamValue",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionAuthorizationEndpoint = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionAuthorizationEndpoint",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionClientId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionClientId",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionClientSecret = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionClientSecret",
-}, smithy.ShapeTypeString, 0)
-
-var AuthenticateOidcActionConditionalBehaviorEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionConditionalBehaviorEnum",
-}, smithy.ShapeTypeEnum, 3)
-var AuthenticateOidcActionConditionalBehaviorEnum_DENY *smithy.Schema
-
-var AuthenticateOidcActionConditionalBehaviorEnum_ALLOW *smithy.Schema
-
-var AuthenticateOidcActionConditionalBehaviorEnum_AUTHENTICATE *smithy.Schema
-
-var AuthenticateOidcActionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionConfig",
-}, smithy.ShapeTypeStructure, 12)
-var AuthenticateOidcActionConfig_Issuer *smithy.Schema
-
-var AuthenticateOidcActionConfig_AuthorizationEndpoint *smithy.Schema
-
-var AuthenticateOidcActionConfig_TokenEndpoint *smithy.Schema
-
-var AuthenticateOidcActionConfig_UserInfoEndpoint *smithy.Schema
-
-var AuthenticateOidcActionConfig_ClientId *smithy.Schema
-
-var AuthenticateOidcActionConfig_ClientSecret *smithy.Schema
-
-var AuthenticateOidcActionConfig_SessionCookieName *smithy.Schema
-
-var AuthenticateOidcActionConfig_Scope *smithy.Schema
-
-var AuthenticateOidcActionConfig_SessionTimeout *smithy.Schema
-
-var AuthenticateOidcActionConfig_AuthenticationRequestExtraParams *smithy.Schema
-
-var AuthenticateOidcActionConfig_OnUnauthenticatedRequest *smithy.Schema
-
-var AuthenticateOidcActionConfig_UseExistingClientSecret *smithy.Schema
-
-var _AuthenticateOidcActionIssuer = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionIssuer",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionScope = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionScope",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionSessionCookieName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionSessionCookieName",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionSessionTimeout = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionSessionTimeout",
-}, smithy.ShapeTypeLong, 0)
-
-var _AuthenticateOidcActionTokenEndpoint = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionTokenEndpoint",
-}, smithy.ShapeTypeString, 0)
-
-var _AuthenticateOidcActionUseExistingClientSecret = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionUseExistingClientSecret",
-}, smithy.ShapeTypeBoolean, 0)
-
-var _AuthenticateOidcActionUserInfoEndpoint = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AuthenticateOidcActionUserInfoEndpoint",
-}, smithy.ShapeTypeString, 0)
-
-var AvailabilityZone = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AvailabilityZone",
-}, smithy.ShapeTypeStructure, 5)
-var AvailabilityZone_ZoneName *smithy.Schema
-
-var AvailabilityZone_SubnetId *smithy.Schema
-
-var AvailabilityZone_OutpostId *smithy.Schema
-
-var AvailabilityZone_LoadBalancerAddresses *smithy.Schema
-
-var AvailabilityZone_SourceNatIpv6Prefixes *smithy.Schema
-
-var AvailabilityZoneNotSupportedException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AvailabilityZoneNotSupportedException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "AvailabilityZoneNotSupported",
-		StatusCode: 400})
-var AvailabilityZoneNotSupportedException_Message *smithy.Schema
-
-var _AvailabilityZones = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AvailabilityZones",
-}, smithy.ShapeTypeList, 1)
-var _AvailabilityZones_member *smithy.Schema
-
-var CaCertificatesBundleNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CaCertificatesBundleNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "CaCertificatesBundleNotFound",
-		StatusCode: 400})
-var CaCertificatesBundleNotFoundException_Message *smithy.Schema
-
-var _CanonicalHostedZoneId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CanonicalHostedZoneId",
-}, smithy.ShapeTypeString, 0)
-
-var CapacityDecreaseRequestsLimitExceededException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityDecreaseRequestsLimitExceededException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "CapacityDecreaseRequestLimitExceeded",
-		StatusCode: 400})
-var CapacityDecreaseRequestsLimitExceededException_Message *smithy.Schema
-
-var CapacityReservationPendingException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityReservationPendingException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "CapacityReservationPending",
-		StatusCode: 400})
-var CapacityReservationPendingException_Message *smithy.Schema
-
-var CapacityReservationStateEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityReservationStateEnum",
-}, smithy.ShapeTypeEnum, 4)
-var CapacityReservationStateEnum_PROVISIONED *smithy.Schema
-
-var CapacityReservationStateEnum_PENDING *smithy.Schema
-
-var CapacityReservationStateEnum_REBALANCING *smithy.Schema
-
-var CapacityReservationStateEnum_FAILED *smithy.Schema
-
-var CapacityReservationStatus = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityReservationStatus",
-}, smithy.ShapeTypeStructure, 2)
-var CapacityReservationStatus_Code *smithy.Schema
-
-var CapacityReservationStatus_Reason *smithy.Schema
-
-var _CapacityUnits = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityUnits",
-}, smithy.ShapeTypeInteger, 0)
-
-var _CapacityUnitsDouble = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityUnitsDouble",
-}, smithy.ShapeTypeDouble, 0)
-
-var CapacityUnitsLimitExceededException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CapacityUnitsLimitExceededException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "CapacityUnitsLimitExceeded",
-		StatusCode: 400})
-var CapacityUnitsLimitExceededException_Message *smithy.Schema
-
-var Certificate = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Certificate",
-}, smithy.ShapeTypeStructure, 2)
-var Certificate_CertificateArn *smithy.Schema
-
-var Certificate_IsDefault *smithy.Schema
-
-var _CertificateArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CertificateArn",
-}, smithy.ShapeTypeString, 0)
-
-var _CertificateList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CertificateList",
-}, smithy.ShapeTypeList, 1)
-var _CertificateList_member *smithy.Schema
-
-var CertificateNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CertificateNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "CertificateNotFound",
-		StatusCode: 400})
-var CertificateNotFoundException_Message *smithy.Schema
-
-var Cipher = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Cipher",
-}, smithy.ShapeTypeStructure, 2)
-var Cipher_Name *smithy.Schema
-
-var Cipher_Priority *smithy.Schema
-
-var _CipherName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CipherName",
-}, smithy.ShapeTypeString, 0)
-
-var _CipherPriority = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CipherPriority",
-}, smithy.ShapeTypeInteger, 0)
-
-var _Ciphers = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Ciphers",
-}, smithy.ShapeTypeList, 1)
-var _Ciphers_member *smithy.Schema
-
-var ClientCertificateIdentityFilter = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ClientCertificateIdentityFilter",
-}, smithy.ShapeTypeStructure, 4)
-var ClientCertificateIdentityFilter_Field *smithy.Schema
-
-var ClientCertificateIdentityFilter_Action *smithy.Schema
-
-var ClientCertificateIdentityFilter_MatchType *smithy.Schema
-
-var ClientCertificateIdentityFilter_Value *smithy.Schema
-
-var ClientCertificateIdentityFilterAction = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ClientCertificateIdentityFilterAction",
-}, smithy.ShapeTypeEnum, 1)
-var ClientCertificateIdentityFilterAction_ACCEPT *smithy.Schema
-
-var ClientCertificateIdentityFilterField = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ClientCertificateIdentityFilterField",
-}, smithy.ShapeTypeEnum, 4)
-var ClientCertificateIdentityFilterField_SUBJECT_CN *smithy.Schema
-
-var ClientCertificateIdentityFilterField_SUBJECT_OU *smithy.Schema
-
-var ClientCertificateIdentityFilterField_SAN_DNS *smithy.Schema
-
-var ClientCertificateIdentityFilterField_SAN_URI *smithy.Schema
-
-var ClientCertificateIdentityFilterMatchType = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ClientCertificateIdentityFilterMatchType",
-}, smithy.ShapeTypeEnum, 2)
-var ClientCertificateIdentityFilterMatchType_EXACT *smithy.Schema
-
-var ClientCertificateIdentityFilterMatchType_PREFIX *smithy.Schema
-
-var _ClientCertificateIdentityFilters = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ClientCertificateIdentityFilters",
-}, smithy.ShapeTypeList, 1)
-var _ClientCertificateIdentityFilters_member *smithy.Schema
-
-var _ClientCertificateIdentityFilterValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ClientCertificateIdentityFilterValue",
-}, smithy.ShapeTypeString, 0)
-
-var _ConditionFieldName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ConditionFieldName",
-}, smithy.ShapeTypeString, 0)
-
-var _CreatedTime = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreatedTime",
-}, smithy.ShapeTypeTimestamp, 0)
-
-var _CustomerOwnedIpv4Pool = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CustomerOwnedIpv4Pool",
-}, smithy.ShapeTypeString, 0)
-
-var _DecreaseRequestsRemaining = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DecreaseRequestsRemaining",
-}, smithy.ShapeTypeInteger, 0)
-
-var _Default = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Default",
-}, smithy.ShapeTypeBoolean, 0)
-
-var DeleteAssociationSameAccountException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteAssociationSameAccountException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "DeleteAssociationSameAccount",
-		StatusCode: 400})
-var DeleteAssociationSameAccountException_Message *smithy.Schema
-
-var DescribeTargetHealthInputIncludeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetHealthInputIncludeEnum",
-}, smithy.ShapeTypeEnum, 2)
-var DescribeTargetHealthInputIncludeEnum_ANOMALY *smithy.Schema
-
-var DescribeTargetHealthInputIncludeEnum_ALL *smithy.Schema
-
-var DescribeTrustStoreRevocation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreRevocation",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeTrustStoreRevocation_TrustStoreArn *smithy.Schema
-
-var DescribeTrustStoreRevocation_RevocationId *smithy.Schema
-
-var DescribeTrustStoreRevocation_RevocationType *smithy.Schema
-
-var DescribeTrustStoreRevocation_NumberOfRevokedEntries *smithy.Schema
-
-var _DescribeTrustStoreRevocationResponse = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreRevocationResponse",
-}, smithy.ShapeTypeList, 1)
-var _DescribeTrustStoreRevocationResponse_member *smithy.Schema
-
-var _Description = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Description",
-}, smithy.ShapeTypeString, 0)
-
-var _DNSName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DNSName",
-}, smithy.ShapeTypeString, 0)
-
-var DuplicateListenerException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DuplicateListenerException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "DuplicateListener",
-		StatusCode: 400})
-var DuplicateListenerException_Message *smithy.Schema
-
-var DuplicateLoadBalancerNameException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DuplicateLoadBalancerNameException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "DuplicateLoadBalancerName",
-		StatusCode: 400})
-var DuplicateLoadBalancerNameException_Message *smithy.Schema
-
-var DuplicateTagKeysException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DuplicateTagKeysException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "DuplicateTagKeys",
-		StatusCode: 400})
-var DuplicateTagKeysException_Message *smithy.Schema
-
-var DuplicateTargetGroupNameException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DuplicateTargetGroupNameException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "DuplicateTargetGroupName",
-		StatusCode: 400})
-var DuplicateTargetGroupNameException_Message *smithy.Schema
-
-var DuplicateTrustStoreNameException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DuplicateTrustStoreNameException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "DuplicateTrustStoreName",
-		StatusCode: 400})
-var DuplicateTrustStoreNameException_Message *smithy.Schema
-
-var EnablePrefixForIpv6SourceNatEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "EnablePrefixForIpv6SourceNatEnum",
-}, smithy.ShapeTypeEnum, 2)
-var EnablePrefixForIpv6SourceNatEnum_ON *smithy.Schema
-
-var EnablePrefixForIpv6SourceNatEnum_OFF *smithy.Schema
-
-var _EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic",
-}, smithy.ShapeTypeString, 0)
-
-var EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum",
-}, smithy.ShapeTypeEnum, 2)
-var EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum_on *smithy.Schema
-
-var EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum_off *smithy.Schema
-
-var _ErrorDescription = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ErrorDescription",
-}, smithy.ShapeTypeString, 0)
-
-var FixedResponseActionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "FixedResponseActionConfig",
-}, smithy.ShapeTypeStructure, 3)
-var FixedResponseActionConfig_MessageBody *smithy.Schema
-
-var FixedResponseActionConfig_StatusCode *smithy.Schema
-
-var FixedResponseActionConfig_ContentType *smithy.Schema
-
-var _FixedResponseActionContentType = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "FixedResponseActionContentType",
-}, smithy.ShapeTypeString, 0)
-
-var _FixedResponseActionMessage = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "FixedResponseActionMessage",
-}, smithy.ShapeTypeString, 0)
-
-var _FixedResponseActionStatusCode = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "FixedResponseActionStatusCode",
-}, smithy.ShapeTypeString, 0)
-
-var ForwardActionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ForwardActionConfig",
-}, smithy.ShapeTypeStructure, 2)
-var ForwardActionConfig_TargetGroups *smithy.Schema
-
-var ForwardActionConfig_TargetGroupStickinessConfig *smithy.Schema
-
-var _GrpcCode = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GrpcCode",
-}, smithy.ShapeTypeString, 0)
-
-var _HealthCheckEnabled = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HealthCheckEnabled",
-}, smithy.ShapeTypeBoolean, 0)
-
-var _HealthCheckIntervalSeconds = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HealthCheckIntervalSeconds",
-}, smithy.ShapeTypeInteger, 0)
-
-var _HealthCheckPort = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HealthCheckPort",
-}, smithy.ShapeTypeString, 0)
-
-var _HealthCheckThresholdCount = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HealthCheckThresholdCount",
-}, smithy.ShapeTypeInteger, 0)
-
-var _HealthCheckTimeoutSeconds = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HealthCheckTimeoutSeconds",
-}, smithy.ShapeTypeInteger, 0)
-
-var HealthUnavailableException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HealthUnavailableException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "server"},
-	&smithytraits.HTTPError{Code: 500},
-	&smithytraits.AWSQueryError{ErrorCode: "HealthUnavailable",
-		StatusCode: 500})
-var HealthUnavailableException_Message *smithy.Schema
-
-var HostHeaderConditionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HostHeaderConditionConfig",
-}, smithy.ShapeTypeStructure, 2)
-var HostHeaderConditionConfig_Values *smithy.Schema
-
-var HostHeaderConditionConfig_RegexValues *smithy.Schema
-
-var HostHeaderRewriteConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HostHeaderRewriteConfig",
-}, smithy.ShapeTypeStructure, 1)
-var HostHeaderRewriteConfig_Rewrites *smithy.Schema
-
-var _HttpCode = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HttpCode",
-}, smithy.ShapeTypeString, 0)
-
-var HttpHeaderConditionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HttpHeaderConditionConfig",
-}, smithy.ShapeTypeStructure, 3)
-var HttpHeaderConditionConfig_HttpHeaderName *smithy.Schema
-
-var HttpHeaderConditionConfig_Values *smithy.Schema
-
-var HttpHeaderConditionConfig_RegexValues *smithy.Schema
-
-var _HttpHeaderConditionName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HttpHeaderConditionName",
-}, smithy.ShapeTypeString, 0)
-
-var HttpRequestMethodConditionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "HttpRequestMethodConditionConfig",
-}, smithy.ShapeTypeStructure, 1)
-var HttpRequestMethodConditionConfig_Values *smithy.Schema
-
-var _IgnoreClientCertificateExpiry = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IgnoreClientCertificateExpiry",
-}, smithy.ShapeTypeBoolean, 0)
-
-var IncompatibleProtocolsException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IncompatibleProtocolsException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "IncompatibleProtocols",
-		StatusCode: 400})
-var IncompatibleProtocolsException_Message *smithy.Schema
-
-var InsufficientCapacityException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InsufficientCapacityException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "server"},
-	&smithytraits.HTTPError{Code: 500},
-	&smithytraits.AWSQueryError{ErrorCode: "InsufficientCapacity",
-		StatusCode: 500})
-var InsufficientCapacityException_Message *smithy.Schema
-
-var InvalidCaCertificatesBundleException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidCaCertificatesBundleException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidCaCertificatesBundle",
-		StatusCode: 400})
-var InvalidCaCertificatesBundleException_Message *smithy.Schema
-
-var InvalidConfigurationRequestException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidConfigurationRequestException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidConfigurationRequest",
-		StatusCode: 400})
-var InvalidConfigurationRequestException_Message *smithy.Schema
-
-var InvalidLoadBalancerActionException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidLoadBalancerActionException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidLoadBalancerAction",
-		StatusCode: 400})
-var InvalidLoadBalancerActionException_Message *smithy.Schema
-
-var InvalidRevocationContentException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidRevocationContentException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidRevocationContent",
-		StatusCode: 400})
-var InvalidRevocationContentException_Message *smithy.Schema
-
-var InvalidSchemeException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidSchemeException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidScheme",
-		StatusCode: 400})
-var InvalidSchemeException_Message *smithy.Schema
-
-var InvalidSecurityGroupException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidSecurityGroupException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidSecurityGroup",
-		StatusCode: 400})
-var InvalidSecurityGroupException_Message *smithy.Schema
-
-var InvalidSubnetException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidSubnetException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidSubnet",
-		StatusCode: 400})
-var InvalidSubnetException_Message *smithy.Schema
-
-var InvalidTargetException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "InvalidTargetException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "InvalidTarget",
-		StatusCode: 400})
-var InvalidTargetException_Message *smithy.Schema
-
-var _IpAddress = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IpAddress",
-}, smithy.ShapeTypeString, 0)
-
-var IpAddressType = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IpAddressType",
-}, smithy.ShapeTypeEnum, 3)
-var IpAddressType_IPV4 *smithy.Schema
-
-var IpAddressType_DUALSTACK *smithy.Schema
-
-var IpAddressType_DUALSTACK_WITHOUT_PUBLIC_IPV4 *smithy.Schema
-
-var _IpamPoolId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IpamPoolId",
-}, smithy.ShapeTypeString, 0)
-
-var IpamPools = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IpamPools",
-}, smithy.ShapeTypeStructure, 1)
-var IpamPools_Ipv4IpamPoolId *smithy.Schema
-
-var _IPv6Address = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IPv6Address",
-}, smithy.ShapeTypeString, 0)
-
-var _IsDefault = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "IsDefault",
-}, smithy.ShapeTypeBoolean, 0)
-
-var JwtValidationActionAdditionalClaim = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionAdditionalClaim",
-}, smithy.ShapeTypeStructure, 3)
-var JwtValidationActionAdditionalClaim_Format *smithy.Schema
-
-var JwtValidationActionAdditionalClaim_Name *smithy.Schema
-
-var JwtValidationActionAdditionalClaim_Values *smithy.Schema
-
-var JwtValidationActionAdditionalClaimFormatEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionAdditionalClaimFormatEnum",
-}, smithy.ShapeTypeEnum, 3)
-var JwtValidationActionAdditionalClaimFormatEnum_SINGLE_STRING *smithy.Schema
-
-var JwtValidationActionAdditionalClaimFormatEnum_STRING_ARRAY *smithy.Schema
-
-var JwtValidationActionAdditionalClaimFormatEnum_SPACE_SEPARATED_VALUES *smithy.Schema
-
-var _JwtValidationActionAdditionalClaimName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionAdditionalClaimName",
-}, smithy.ShapeTypeString, 0)
-
-var _JwtValidationActionAdditionalClaims = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionAdditionalClaims",
-}, smithy.ShapeTypeList, 1)
-var _JwtValidationActionAdditionalClaims_member *smithy.Schema
-
-var _JwtValidationActionAdditionalClaimValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionAdditionalClaimValue",
-}, smithy.ShapeTypeString, 0)
-
-var _JwtValidationActionAdditionalClaimValues = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionAdditionalClaimValues",
-}, smithy.ShapeTypeList, 1)
-var _JwtValidationActionAdditionalClaimValues_member *smithy.Schema
-
-var JwtValidationActionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionConfig",
-}, smithy.ShapeTypeStructure, 3)
-var JwtValidationActionConfig_JwksEndpoint *smithy.Schema
-
-var JwtValidationActionConfig_Issuer *smithy.Schema
-
-var JwtValidationActionConfig_AdditionalClaims *smithy.Schema
-
-var _JwtValidationActionIssuer = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionIssuer",
-}, smithy.ShapeTypeString, 0)
-
-var _JwtValidationActionJwksEndpoint = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "JwtValidationActionJwksEndpoint",
-}, smithy.ShapeTypeString, 0)
-
-var _LastModifiedTime = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LastModifiedTime",
-}, smithy.ShapeTypeTimestamp, 0)
-
-var Limit = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Limit",
-}, smithy.ShapeTypeStructure, 2)
-var Limit_Name *smithy.Schema
-
-var Limit_Max *smithy.Schema
-
-var _Limits = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Limits",
-}, smithy.ShapeTypeList, 1)
-var _Limits_member *smithy.Schema
-
-var Listener = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Listener",
-}, smithy.ShapeTypeStructure, 9)
-var Listener_ListenerArn *smithy.Schema
-
-var Listener_LoadBalancerArn *smithy.Schema
-
-var Listener_Port *smithy.Schema
-
-var Listener_Protocol *smithy.Schema
-
-var Listener_Certificates *smithy.Schema
-
-var Listener_SslPolicy *smithy.Schema
-
-var Listener_DefaultActions *smithy.Schema
-
-var Listener_AlpnPolicy *smithy.Schema
-
-var Listener_MutualAuthentication *smithy.Schema
-
-var _ListenerArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerArn",
-}, smithy.ShapeTypeString, 0)
-
-var _ListenerArns = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerArns",
-}, smithy.ShapeTypeList, 1)
-var _ListenerArns_member *smithy.Schema
-
-var ListenerAttribute = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerAttribute",
-}, smithy.ShapeTypeStructure, 2)
-var ListenerAttribute_Key *smithy.Schema
-
-var ListenerAttribute_Value *smithy.Schema
-
-var _ListenerAttributeKey = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerAttributeKey",
-}, smithy.ShapeTypeString, 0)
-
-var _ListenerAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerAttributes",
-}, smithy.ShapeTypeList, 1)
-var _ListenerAttributes_member *smithy.Schema
-
-var _ListenerAttributeValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerAttributeValue",
-}, smithy.ShapeTypeString, 0)
-
-var ListenerNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListenerNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "ListenerNotFound",
-		StatusCode: 400})
-var ListenerNotFoundException_Message *smithy.Schema
-
-var _Listeners = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Listeners",
-}, smithy.ShapeTypeList, 1)
-var _Listeners_member *smithy.Schema
-
-var _ListOfDescribeTargetHealthIncludeOptions = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListOfDescribeTargetHealthIncludeOptions",
-}, smithy.ShapeTypeList, 1)
-var _ListOfDescribeTargetHealthIncludeOptions_member *smithy.Schema
-
-var _ListOfString = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ListOfString",
-}, smithy.ShapeTypeList, 1)
-var _ListOfString_member *smithy.Schema
-
-var LoadBalancer = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancer",
-}, smithy.ShapeTypeStructure, 16)
-var LoadBalancer_LoadBalancerArn *smithy.Schema
-
-var LoadBalancer_DNSName *smithy.Schema
-
-var LoadBalancer_CanonicalHostedZoneId *smithy.Schema
-
-var LoadBalancer_CreatedTime *smithy.Schema
-
-var LoadBalancer_LoadBalancerName *smithy.Schema
-
-var LoadBalancer_Scheme *smithy.Schema
-
-var LoadBalancer_VpcId *smithy.Schema
-
-var LoadBalancer_State *smithy.Schema
-
-var LoadBalancer_Type *smithy.Schema
-
-var LoadBalancer_AvailabilityZones *smithy.Schema
-
-var LoadBalancer_SecurityGroups *smithy.Schema
-
-var LoadBalancer_IpAddressType *smithy.Schema
-
-var LoadBalancer_CustomerOwnedIpv4Pool *smithy.Schema
-
-var LoadBalancer_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic *smithy.Schema
-
-var LoadBalancer_EnablePrefixForIpv6SourceNat *smithy.Schema
-
-var LoadBalancer_IpamPools *smithy.Schema
-
-var LoadBalancerAddress = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerAddress",
-}, smithy.ShapeTypeStructure, 4)
-var LoadBalancerAddress_IpAddress *smithy.Schema
-
-var LoadBalancerAddress_AllocationId *smithy.Schema
-
-var LoadBalancerAddress_PrivateIPv4Address *smithy.Schema
-
-var LoadBalancerAddress_IPv6Address *smithy.Schema
-
-var _LoadBalancerAddresses = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerAddresses",
-}, smithy.ShapeTypeList, 1)
-var _LoadBalancerAddresses_member *smithy.Schema
-
-var _LoadBalancerArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerArn",
-}, smithy.ShapeTypeString, 0)
-
-var _LoadBalancerArns = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerArns",
-}, smithy.ShapeTypeList, 1)
-var _LoadBalancerArns_member *smithy.Schema
-
-var LoadBalancerAttribute = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerAttribute",
-}, smithy.ShapeTypeStructure, 2)
-var LoadBalancerAttribute_Key *smithy.Schema
-
-var LoadBalancerAttribute_Value *smithy.Schema
-
-var _LoadBalancerAttributeKey = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerAttributeKey",
-}, smithy.ShapeTypeString, 0)
-
-var _LoadBalancerAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerAttributes",
-}, smithy.ShapeTypeList, 1)
-var _LoadBalancerAttributes_member *smithy.Schema
-
-var _LoadBalancerAttributeValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerAttributeValue",
-}, smithy.ShapeTypeString, 0)
-
-var _LoadBalancerName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerName",
-}, smithy.ShapeTypeString, 0)
-
-var _LoadBalancerNames = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerNames",
-}, smithy.ShapeTypeList, 1)
-var _LoadBalancerNames_member *smithy.Schema
-
-var LoadBalancerNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "LoadBalancerNotFound",
-		StatusCode: 400})
-var LoadBalancerNotFoundException_Message *smithy.Schema
-
-var _LoadBalancers = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancers",
-}, smithy.ShapeTypeList, 1)
-var _LoadBalancers_member *smithy.Schema
-
-var LoadBalancerSchemeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerSchemeEnum",
-}, smithy.ShapeTypeEnum, 2)
-var LoadBalancerSchemeEnum_INTERNET_FACING *smithy.Schema
-
-var LoadBalancerSchemeEnum_INTERNAL *smithy.Schema
-
-var LoadBalancerState = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerState",
-}, smithy.ShapeTypeStructure, 2)
-var LoadBalancerState_Code *smithy.Schema
-
-var LoadBalancerState_Reason *smithy.Schema
-
-var LoadBalancerStateEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerStateEnum",
-}, smithy.ShapeTypeEnum, 4)
-var LoadBalancerStateEnum_ACTIVE *smithy.Schema
-
-var LoadBalancerStateEnum_PROVISIONING *smithy.Schema
-
-var LoadBalancerStateEnum_ACTIVE_IMPAIRED *smithy.Schema
-
-var LoadBalancerStateEnum_FAILED *smithy.Schema
-
-var LoadBalancerTypeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "LoadBalancerTypeEnum",
-}, smithy.ShapeTypeEnum, 3)
-var LoadBalancerTypeEnum_APPLICATION *smithy.Schema
-
-var LoadBalancerTypeEnum_NETWORK *smithy.Schema
-
-var LoadBalancerTypeEnum_GATEWAY *smithy.Schema
-
-var _Location = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Location",
-}, smithy.ShapeTypeString, 0)
-
-var _Marker = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Marker",
-}, smithy.ShapeTypeString, 0)
-
-var Matcher = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Matcher",
-}, smithy.ShapeTypeStructure, 2)
-var Matcher_HttpCode *smithy.Schema
-
-var Matcher_GrpcCode *smithy.Schema
-
-var _Max = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Max",
-}, smithy.ShapeTypeString, 0)
-
-var MinimumLoadBalancerCapacity = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "MinimumLoadBalancerCapacity",
-}, smithy.ShapeTypeStructure, 1)
-var MinimumLoadBalancerCapacity_CapacityUnits *smithy.Schema
-
-var MitigationInEffectEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "MitigationInEffectEnum",
-}, smithy.ShapeTypeEnum, 2)
-var MitigationInEffectEnum_YES *smithy.Schema
-
-var MitigationInEffectEnum_NO *smithy.Schema
-
-var _Mode = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Mode",
-}, smithy.ShapeTypeString, 0)
-
-var MutualAuthenticationAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "MutualAuthenticationAttributes",
-}, smithy.ShapeTypeStructure, 6)
-var MutualAuthenticationAttributes_Mode *smithy.Schema
-
-var MutualAuthenticationAttributes_TrustStoreArn *smithy.Schema
-
-var MutualAuthenticationAttributes_IgnoreClientCertificateExpiry *smithy.Schema
-
-var MutualAuthenticationAttributes_TrustStoreAssociationStatus *smithy.Schema
-
-var MutualAuthenticationAttributes_AdvertiseTrustStoreCaNames *smithy.Schema
-
-var MutualAuthenticationAttributes_ClientCertificateIdentityFilters *smithy.Schema
-
-var _Name = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Name",
-}, smithy.ShapeTypeString, 0)
-
-var _NumberOfCaCertificates = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "NumberOfCaCertificates",
-}, smithy.ShapeTypeInteger, 0)
-
-var _NumberOfRevokedEntries = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "NumberOfRevokedEntries",
-}, smithy.ShapeTypeLong, 0)
-
-var OperationNotPermittedException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "OperationNotPermittedException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "OperationNotPermitted",
-		StatusCode: 400})
-var OperationNotPermittedException_Message *smithy.Schema
-
-var _OutpostId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "OutpostId",
-}, smithy.ShapeTypeString, 0)
-
-var _PageSize = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "PageSize",
-}, smithy.ShapeTypeInteger, 0)
-
-var _Path = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Path",
-}, smithy.ShapeTypeString, 0)
-
-var PathPatternConditionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "PathPatternConditionConfig",
-}, smithy.ShapeTypeStructure, 2)
-var PathPatternConditionConfig_Values *smithy.Schema
-
-var PathPatternConditionConfig_RegexValues *smithy.Schema
-
-var _Policy = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Policy",
-}, smithy.ShapeTypeString, 0)
-
-var _Port = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Port",
-}, smithy.ShapeTypeInteger, 0)
-
-var PriorityInUseException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "PriorityInUseException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "PriorityInUse",
-		StatusCode: 400})
-var PriorityInUseException_Message *smithy.Schema
-
-var PriorRequestNotCompleteException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "PriorRequestNotCompleteException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 429},
-	&smithytraits.AWSQueryError{ErrorCode: "PriorRequestNotComplete",
-		StatusCode: 429})
-var PriorRequestNotCompleteException_Message *smithy.Schema
-
-var _PrivateIPv4Address = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "PrivateIPv4Address",
-}, smithy.ShapeTypeString, 0)
-
-var ProtocolEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ProtocolEnum",
-}, smithy.ShapeTypeEnum, 9)
-var ProtocolEnum_HTTP *smithy.Schema
-
-var ProtocolEnum_HTTPS *smithy.Schema
-
-var ProtocolEnum_TCP *smithy.Schema
-
-var ProtocolEnum_TLS *smithy.Schema
-
-var ProtocolEnum_UDP *smithy.Schema
-
-var ProtocolEnum_TCP_UDP *smithy.Schema
-
-var ProtocolEnum_GENEVE *smithy.Schema
-
-var ProtocolEnum_QUIC *smithy.Schema
-
-var ProtocolEnum_TCP_QUIC *smithy.Schema
-
-var _ProtocolVersion = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ProtocolVersion",
-}, smithy.ShapeTypeString, 0)
-
-var QueryStringConditionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "QueryStringConditionConfig",
-}, smithy.ShapeTypeStructure, 1)
-var QueryStringConditionConfig_Values *smithy.Schema
-
-var QueryStringKeyValuePair = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "QueryStringKeyValuePair",
-}, smithy.ShapeTypeStructure, 2)
-var QueryStringKeyValuePair_Key *smithy.Schema
-
-var QueryStringKeyValuePair_Value *smithy.Schema
-
-var _QueryStringKeyValuePairList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "QueryStringKeyValuePairList",
-}, smithy.ShapeTypeList, 1)
-var _QueryStringKeyValuePairList_member *smithy.Schema
-
-var _QuicServerId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "QuicServerId",
-}, smithy.ShapeTypeString, 0)
-
-var RedirectActionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionConfig",
-}, smithy.ShapeTypeStructure, 6)
-var RedirectActionConfig_Protocol *smithy.Schema
-
-var RedirectActionConfig_Port *smithy.Schema
-
-var RedirectActionConfig_Host *smithy.Schema
-
-var RedirectActionConfig_Path *smithy.Schema
-
-var RedirectActionConfig_Query *smithy.Schema
-
-var RedirectActionConfig_StatusCode *smithy.Schema
-
-var _RedirectActionHost = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionHost",
-}, smithy.ShapeTypeString, 0)
-
-var _RedirectActionPath = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionPath",
-}, smithy.ShapeTypeString, 0)
-
-var _RedirectActionPort = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionPort",
-}, smithy.ShapeTypeString, 0)
-
-var _RedirectActionProtocol = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionProtocol",
-}, smithy.ShapeTypeString, 0)
-
-var _RedirectActionQuery = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionQuery",
-}, smithy.ShapeTypeString, 0)
-
-var RedirectActionStatusCodeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RedirectActionStatusCodeEnum",
-}, smithy.ShapeTypeEnum, 2)
-var RedirectActionStatusCodeEnum_HTTP_301 *smithy.Schema
-
-var RedirectActionStatusCodeEnum_HTTP_302 *smithy.Schema
-
-var RemoveIpamPoolEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveIpamPoolEnum",
-}, smithy.ShapeTypeEnum, 1)
-var RemoveIpamPoolEnum_ipv4 *smithy.Schema
-
-var _RemoveIpamPools = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveIpamPools",
-}, smithy.ShapeTypeList, 1)
-var _RemoveIpamPools_member *smithy.Schema
-
-var _ResetCapacityReservation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ResetCapacityReservation",
-}, smithy.ShapeTypeBoolean, 0)
-
-var _ResetTransforms = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ResetTransforms",
-}, smithy.ShapeTypeBoolean, 0)
-
-var _ResourceArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ResourceArn",
-}, smithy.ShapeTypeString, 0)
-
-var _ResourceArns = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ResourceArns",
-}, smithy.ShapeTypeList, 1)
-var _ResourceArns_member *smithy.Schema
-
-var ResourceInUseException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ResourceInUseException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "ResourceInUse",
-		StatusCode: 400})
-var ResourceInUseException_Message *smithy.Schema
-
-var ResourceNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ResourceNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "ResourceNotFound",
-		StatusCode: 400})
-var ResourceNotFoundException_Message *smithy.Schema
-
-var RevocationContent = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationContent",
-}, smithy.ShapeTypeStructure, 4)
-var RevocationContent_S3Bucket *smithy.Schema
-
-var RevocationContent_S3Key *smithy.Schema
-
-var RevocationContent_S3ObjectVersion *smithy.Schema
-
-var RevocationContent_RevocationType *smithy.Schema
-
-var RevocationContentNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationContentNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "RevocationContentNotFound",
-		StatusCode: 400})
-var RevocationContentNotFoundException_Message *smithy.Schema
-
-var _RevocationContents = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationContents",
-}, smithy.ShapeTypeList, 1)
-var _RevocationContents_member *smithy.Schema
-
-var _RevocationId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationId",
-}, smithy.ShapeTypeLong, 0)
-
-var RevocationIdNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationIdNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "RevocationIdNotFound",
-		StatusCode: 400})
-var RevocationIdNotFoundException_Message *smithy.Schema
-
-var _RevocationIds = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationIds",
-}, smithy.ShapeTypeList, 1)
-var _RevocationIds_member *smithy.Schema
-
-var RevocationType = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RevocationType",
-}, smithy.ShapeTypeEnum, 1)
-var RevocationType_CRL *smithy.Schema
-
-var RewriteConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RewriteConfig",
-}, smithy.ShapeTypeStructure, 2)
-var RewriteConfig_Regex *smithy.Schema
-
-var RewriteConfig_Replace *smithy.Schema
-
-var _RewriteConfigList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RewriteConfigList",
-}, smithy.ShapeTypeList, 1)
-var _RewriteConfigList_member *smithy.Schema
-
-var Rule = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Rule",
-}, smithy.ShapeTypeStructure, 6)
-var Rule_RuleArn *smithy.Schema
-
-var Rule_Priority *smithy.Schema
-
-var Rule_Conditions *smithy.Schema
-
-var Rule_Actions *smithy.Schema
-
-var Rule_IsDefault *smithy.Schema
-
-var Rule_Transforms *smithy.Schema
-
-var _RuleArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleArn",
-}, smithy.ShapeTypeString, 0)
-
-var _RuleArns = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleArns",
-}, smithy.ShapeTypeList, 1)
-var _RuleArns_member *smithy.Schema
-
-var RuleCondition = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleCondition",
-}, smithy.ShapeTypeStructure, 9)
-var RuleCondition_Field *smithy.Schema
-
-var RuleCondition_Values *smithy.Schema
-
-var RuleCondition_HostHeaderConfig *smithy.Schema
-
-var RuleCondition_PathPatternConfig *smithy.Schema
-
-var RuleCondition_HttpHeaderConfig *smithy.Schema
-
-var RuleCondition_QueryStringConfig *smithy.Schema
-
-var RuleCondition_HttpRequestMethodConfig *smithy.Schema
-
-var RuleCondition_SourceIpConfig *smithy.Schema
-
-var RuleCondition_RegexValues *smithy.Schema
-
-var _RuleConditionList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleConditionList",
-}, smithy.ShapeTypeList, 1)
-var _RuleConditionList_member *smithy.Schema
-
-var RuleNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "RuleNotFound",
-		StatusCode: 400})
-var RuleNotFoundException_Message *smithy.Schema
-
-var _RulePriority = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RulePriority",
-}, smithy.ShapeTypeInteger, 0)
-
-var _RulePriorityList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RulePriorityList",
-}, smithy.ShapeTypeList, 1)
-var _RulePriorityList_member *smithy.Schema
-
-var RulePriorityPair = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RulePriorityPair",
-}, smithy.ShapeTypeStructure, 2)
-var RulePriorityPair_RuleArn *smithy.Schema
-
-var RulePriorityPair_Priority *smithy.Schema
-
-var _Rules = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Rules",
-}, smithy.ShapeTypeList, 1)
-var _Rules_member *smithy.Schema
-
-var RuleTransform = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleTransform",
-}, smithy.ShapeTypeStructure, 3)
-var RuleTransform_Type *smithy.Schema
-
-var RuleTransform_HostHeaderRewriteConfig *smithy.Schema
-
-var RuleTransform_UrlRewriteConfig *smithy.Schema
-
-var _RuleTransformList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RuleTransformList",
-}, smithy.ShapeTypeList, 1)
-var _RuleTransformList_member *smithy.Schema
-
-var _S3Bucket = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "S3Bucket",
-}, smithy.ShapeTypeString, 0)
-
-var _S3Key = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "S3Key",
-}, smithy.ShapeTypeString, 0)
-
-var _S3ObjectVersion = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "S3ObjectVersion",
-}, smithy.ShapeTypeString, 0)
-
-var _SecurityGroupId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SecurityGroupId",
-}, smithy.ShapeTypeString, 0)
-
-var _SecurityGroups = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SecurityGroups",
-}, smithy.ShapeTypeList, 1)
-var _SecurityGroups_member *smithy.Schema
-
-var SourceIpAddressTypeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SourceIpAddressTypeEnum",
-}, smithy.ShapeTypeEnum, 2)
-var SourceIpAddressTypeEnum_IPV4 *smithy.Schema
-
-var SourceIpAddressTypeEnum_IPV6 *smithy.Schema
-
-var SourceIpConditionConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SourceIpConditionConfig",
-}, smithy.ShapeTypeStructure, 2)
-var SourceIpConditionConfig_Values *smithy.Schema
-
-var SourceIpConditionConfig_IpAddressType *smithy.Schema
-
-var _SourceNatIpv6Prefix = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SourceNatIpv6Prefix",
-}, smithy.ShapeTypeString, 0)
-
-var _SourceNatIpv6Prefixes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SourceNatIpv6Prefixes",
-}, smithy.ShapeTypeList, 1)
-var _SourceNatIpv6Prefixes_member *smithy.Schema
-
-var _SslPolicies = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SslPolicies",
-}, smithy.ShapeTypeList, 1)
-var _SslPolicies_member *smithy.Schema
-
-var SslPolicy = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SslPolicy",
-}, smithy.ShapeTypeStructure, 4)
-var SslPolicy_SslProtocols *smithy.Schema
-
-var SslPolicy_Ciphers *smithy.Schema
-
-var SslPolicy_Name *smithy.Schema
-
-var SslPolicy_SupportedLoadBalancerTypes *smithy.Schema
-
-var _SslPolicyName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SslPolicyName",
-}, smithy.ShapeTypeString, 0)
-
-var _SslPolicyNames = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SslPolicyNames",
-}, smithy.ShapeTypeList, 1)
-var _SslPolicyNames_member *smithy.Schema
-
-var SSLPolicyNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SSLPolicyNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "SSLPolicyNotFound",
-		StatusCode: 400})
-var SSLPolicyNotFoundException_Message *smithy.Schema
-
-var _SslProtocol = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SslProtocol",
-}, smithy.ShapeTypeString, 0)
-
-var _SslProtocols = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SslProtocols",
-}, smithy.ShapeTypeList, 1)
-var _SslProtocols_member *smithy.Schema
-
-var _StateReason = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "StateReason",
-}, smithy.ShapeTypeString, 0)
-
-var _String = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "String",
-}, smithy.ShapeTypeString, 0)
-
-var _StringValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "StringValue",
-}, smithy.ShapeTypeString, 0)
-
-var _SubnetId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SubnetId",
-}, smithy.ShapeTypeString, 0)
-
-var SubnetMapping = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SubnetMapping",
-}, smithy.ShapeTypeStructure, 5)
-var SubnetMapping_SubnetId *smithy.Schema
-
-var SubnetMapping_AllocationId *smithy.Schema
-
-var SubnetMapping_PrivateIPv4Address *smithy.Schema
-
-var SubnetMapping_IPv6Address *smithy.Schema
-
-var SubnetMapping_SourceNatIpv6Prefix *smithy.Schema
-
-var _SubnetMappings = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SubnetMappings",
-}, smithy.ShapeTypeList, 1)
-var _SubnetMappings_member *smithy.Schema
-
-var SubnetNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SubnetNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "SubnetNotFound",
-		StatusCode: 400})
-var SubnetNotFoundException_Message *smithy.Schema
-
-var _Subnets = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Subnets",
-}, smithy.ShapeTypeList, 1)
-var _Subnets_member *smithy.Schema
-
-var Tag = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "Tag",
-}, smithy.ShapeTypeStructure, 2)
-var Tag_Key *smithy.Schema
-
-var Tag_Value *smithy.Schema
-
-var TagDescription = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TagDescription",
-}, smithy.ShapeTypeStructure, 2)
-var TagDescription_ResourceArn *smithy.Schema
-
-var TagDescription_Tags *smithy.Schema
-
-var _TagDescriptions = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TagDescriptions",
-}, smithy.ShapeTypeList, 1)
-var _TagDescriptions_member *smithy.Schema
-
-var _TagKey = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TagKey",
-}, smithy.ShapeTypeString, 0)
-
-var _TagKeys = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TagKeys",
-}, smithy.ShapeTypeList, 1)
-var _TagKeys_member *smithy.Schema
-
-var _TagList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TagList",
-}, smithy.ShapeTypeList, 1)
-var _TagList_member *smithy.Schema
-
-var _TagValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TagValue",
-}, smithy.ShapeTypeString, 0)
-
-var TargetAdministrativeOverrideReasonEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetAdministrativeOverrideReasonEnum",
-}, smithy.ShapeTypeEnum, 4)
-var TargetAdministrativeOverrideReasonEnum_INTERNAL_ERROR *smithy.Schema
-
-var TargetAdministrativeOverrideReasonEnum_NO_OVERRIDE_ENGAGED *smithy.Schema
-
-var TargetAdministrativeOverrideReasonEnum_ZONAL_SHIFT_ENGAGED *smithy.Schema
-
-var TargetAdministrativeOverrideReasonEnum_ZONAL_SHIFT_DELEGATED_TO_DNS *smithy.Schema
-
-var TargetAdministrativeOverrideStateEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetAdministrativeOverrideStateEnum",
-}, smithy.ShapeTypeEnum, 4)
-var TargetAdministrativeOverrideStateEnum_UNKNOWN *smithy.Schema
-
-var TargetAdministrativeOverrideStateEnum_NO_OVERRIDE *smithy.Schema
-
-var TargetAdministrativeOverrideStateEnum_ZONAL_SHIFT_ACTIVE *smithy.Schema
-
-var TargetAdministrativeOverrideStateEnum_ZONAL_SHIFT_DELEGATED_TO_DNS *smithy.Schema
-
-var _TargetControlPort = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetControlPort",
-}, smithy.ShapeTypeInteger, 0)
-
-var TargetDescription = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetDescription",
-}, smithy.ShapeTypeStructure, 4)
-var TargetDescription_Id *smithy.Schema
-
-var TargetDescription_Port *smithy.Schema
-
-var TargetDescription_AvailabilityZone *smithy.Schema
-
-var TargetDescription_QuicServerId *smithy.Schema
-
-var _TargetDescriptions = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetDescriptions",
-}, smithy.ShapeTypeList, 1)
-var _TargetDescriptions_member *smithy.Schema
-
-var TargetGroup = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroup",
-}, smithy.ShapeTypeStructure, 19)
-var TargetGroup_TargetGroupArn *smithy.Schema
-
-var TargetGroup_TargetGroupName *smithy.Schema
-
-var TargetGroup_Protocol *smithy.Schema
-
-var TargetGroup_Port *smithy.Schema
-
-var TargetGroup_VpcId *smithy.Schema
-
-var TargetGroup_HealthCheckProtocol *smithy.Schema
-
-var TargetGroup_HealthCheckPort *smithy.Schema
-
-var TargetGroup_HealthCheckEnabled *smithy.Schema
-
-var TargetGroup_HealthCheckIntervalSeconds *smithy.Schema
-
-var TargetGroup_HealthCheckTimeoutSeconds *smithy.Schema
-
-var TargetGroup_HealthyThresholdCount *smithy.Schema
-
-var TargetGroup_UnhealthyThresholdCount *smithy.Schema
-
-var TargetGroup_HealthCheckPath *smithy.Schema
-
-var TargetGroup_Matcher *smithy.Schema
-
-var TargetGroup_LoadBalancerArns *smithy.Schema
-
-var TargetGroup_TargetType *smithy.Schema
-
-var TargetGroup_ProtocolVersion *smithy.Schema
-
-var TargetGroup_IpAddressType *smithy.Schema
-
-var TargetGroup_TargetControlPort *smithy.Schema
-
-var _TargetGroupArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupArn",
-}, smithy.ShapeTypeString, 0)
-
-var _TargetGroupArns = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupArns",
-}, smithy.ShapeTypeList, 1)
-var _TargetGroupArns_member *smithy.Schema
-
-var TargetGroupAssociationLimitException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupAssociationLimitException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TargetGroupAssociationLimit",
-		StatusCode: 400})
-var TargetGroupAssociationLimitException_Message *smithy.Schema
-
-var TargetGroupAttribute = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupAttribute",
-}, smithy.ShapeTypeStructure, 2)
-var TargetGroupAttribute_Key *smithy.Schema
-
-var TargetGroupAttribute_Value *smithy.Schema
-
-var _TargetGroupAttributeKey = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupAttributeKey",
-}, smithy.ShapeTypeString, 0)
-
-var _TargetGroupAttributes = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupAttributes",
-}, smithy.ShapeTypeList, 1)
-var _TargetGroupAttributes_member *smithy.Schema
-
-var _TargetGroupAttributeValue = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupAttributeValue",
-}, smithy.ShapeTypeString, 0)
-
-var TargetGroupIpAddressTypeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupIpAddressTypeEnum",
-}, smithy.ShapeTypeEnum, 2)
-var TargetGroupIpAddressTypeEnum_IPV4 *smithy.Schema
-
-var TargetGroupIpAddressTypeEnum_IPV6 *smithy.Schema
-
-var _TargetGroupList = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupList",
-}, smithy.ShapeTypeList, 1)
-var _TargetGroupList_member *smithy.Schema
-
-var _TargetGroupName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupName",
-}, smithy.ShapeTypeString, 0)
-
-var _TargetGroupNames = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupNames",
-}, smithy.ShapeTypeList, 1)
-var _TargetGroupNames_member *smithy.Schema
-
-var TargetGroupNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TargetGroupNotFound",
-		StatusCode: 400})
-var TargetGroupNotFoundException_Message *smithy.Schema
-
-var _TargetGroups = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroups",
-}, smithy.ShapeTypeList, 1)
-var _TargetGroups_member *smithy.Schema
-
-var TargetGroupStickinessConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupStickinessConfig",
-}, smithy.ShapeTypeStructure, 2)
-var TargetGroupStickinessConfig_Enabled *smithy.Schema
-
-var TargetGroupStickinessConfig_DurationSeconds *smithy.Schema
-
-var _TargetGroupStickinessDurationSeconds = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupStickinessDurationSeconds",
-}, smithy.ShapeTypeInteger, 0)
-
-var _TargetGroupStickinessEnabled = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupStickinessEnabled",
-}, smithy.ShapeTypeBoolean, 0)
-
-var TargetGroupTuple = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupTuple",
-}, smithy.ShapeTypeStructure, 2)
-var TargetGroupTuple_TargetGroupArn *smithy.Schema
-
-var TargetGroupTuple_Weight *smithy.Schema
-
-var _TargetGroupWeight = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetGroupWeight",
-}, smithy.ShapeTypeInteger, 0)
-
-var TargetHealth = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetHealth",
-}, smithy.ShapeTypeStructure, 3)
-var TargetHealth_State *smithy.Schema
-
-var TargetHealth_Reason *smithy.Schema
-
-var TargetHealth_Description *smithy.Schema
-
-var TargetHealthDescription = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetHealthDescription",
-}, smithy.ShapeTypeStructure, 5)
-var TargetHealthDescription_Target *smithy.Schema
-
-var TargetHealthDescription_HealthCheckPort *smithy.Schema
-
-var TargetHealthDescription_TargetHealth *smithy.Schema
-
-var TargetHealthDescription_AnomalyDetection *smithy.Schema
-
-var TargetHealthDescription_AdministrativeOverride *smithy.Schema
-
-var _TargetHealthDescriptions = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetHealthDescriptions",
-}, smithy.ShapeTypeList, 1)
-var _TargetHealthDescriptions_member *smithy.Schema
-
-var TargetHealthReasonEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetHealthReasonEnum",
-}, smithy.ShapeTypeEnum, 12)
-var TargetHealthReasonEnum_REGISTRATION_IN_PROGRESS *smithy.Schema
-
-var TargetHealthReasonEnum_INITIAL_HEALTH_CHECKING *smithy.Schema
-
-var TargetHealthReasonEnum_RESPONSE_CODE_MISMATCH *smithy.Schema
-
-var TargetHealthReasonEnum_TIMEOUT *smithy.Schema
-
-var TargetHealthReasonEnum_FAILED_HEALTH_CHECKS *smithy.Schema
-
-var TargetHealthReasonEnum_NOT_REGISTERED *smithy.Schema
-
-var TargetHealthReasonEnum_NOT_IN_USE *smithy.Schema
-
-var TargetHealthReasonEnum_DEREGISTRATION_IN_PROGRESS *smithy.Schema
-
-var TargetHealthReasonEnum_INVALID_STATE *smithy.Schema
-
-var TargetHealthReasonEnum_IP_UNUSABLE *smithy.Schema
-
-var TargetHealthReasonEnum_HEALTH_CHECK_DISABLED *smithy.Schema
-
-var TargetHealthReasonEnum_INTERNAL_ERROR *smithy.Schema
-
-var TargetHealthStateEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetHealthStateEnum",
-}, smithy.ShapeTypeEnum, 7)
-var TargetHealthStateEnum_INITIAL *smithy.Schema
-
-var TargetHealthStateEnum_HEALTHY *smithy.Schema
-
-var TargetHealthStateEnum_UNHEALTHY *smithy.Schema
-
-var TargetHealthStateEnum_UNHEALTHY_DRAINING *smithy.Schema
-
-var TargetHealthStateEnum_UNUSED *smithy.Schema
-
-var TargetHealthStateEnum_DRAINING *smithy.Schema
-
-var TargetHealthStateEnum_UNAVAILABLE *smithy.Schema
-
-var _TargetId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetId",
-}, smithy.ShapeTypeString, 0)
-
-var TargetTypeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TargetTypeEnum",
-}, smithy.ShapeTypeEnum, 4)
-var TargetTypeEnum_INSTANCE *smithy.Schema
-
-var TargetTypeEnum_IP *smithy.Schema
-
-var TargetTypeEnum_LAMBDA *smithy.Schema
-
-var TargetTypeEnum_ALB *smithy.Schema
-
-var TooManyActionsException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyActionsException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyActions",
-		StatusCode: 400})
-var TooManyActionsException_Message *smithy.Schema
-
-var TooManyCertificatesException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyCertificatesException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyCertificates",
-		StatusCode: 400})
-var TooManyCertificatesException_Message *smithy.Schema
-
-var TooManyListenersException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyListenersException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyListeners",
-		StatusCode: 400})
-var TooManyListenersException_Message *smithy.Schema
-
-var TooManyLoadBalancersException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyLoadBalancersException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyLoadBalancers",
-		StatusCode: 400})
-var TooManyLoadBalancersException_Message *smithy.Schema
-
-var TooManyRegistrationsForTargetIdException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyRegistrationsForTargetIdException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyRegistrationsForTargetId",
-		StatusCode: 400})
-var TooManyRegistrationsForTargetIdException_Message *smithy.Schema
-
-var TooManyRulesException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyRulesException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyRules",
-		StatusCode: 400})
-var TooManyRulesException_Message *smithy.Schema
-
-var TooManyTagsException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyTagsException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyTags",
-		StatusCode: 400})
-var TooManyTagsException_Message *smithy.Schema
-
-var TooManyTargetGroupsException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyTargetGroupsException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyTargetGroups",
-		StatusCode: 400})
-var TooManyTargetGroupsException_Message *smithy.Schema
-
-var TooManyTargetsException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyTargetsException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyTargets",
-		StatusCode: 400})
-var TooManyTargetsException_Message *smithy.Schema
-
-var TooManyTrustStoreRevocationEntriesException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyTrustStoreRevocationEntriesException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyTrustStoreRevocationEntries",
-		StatusCode: 400})
-var TooManyTrustStoreRevocationEntriesException_Message *smithy.Schema
-
-var TooManyTrustStoresException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyTrustStoresException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyTrustStores",
-		StatusCode: 400})
-var TooManyTrustStoresException_Message *smithy.Schema
-
-var TooManyUniqueTargetGroupsPerLoadBalancerException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TooManyUniqueTargetGroupsPerLoadBalancerException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TooManyUniqueTargetGroupsPerLoadBalancer",
-		StatusCode: 400})
-var TooManyUniqueTargetGroupsPerLoadBalancerException_Message *smithy.Schema
-
-var _TotalRevokedEntries = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TotalRevokedEntries",
-}, smithy.ShapeTypeLong, 0)
-
-var TransformTypeEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TransformTypeEnum",
-}, smithy.ShapeTypeEnum, 2)
-var TransformTypeEnum_HOST_HEADER_REWRITE *smithy.Schema
-
-var TransformTypeEnum_URL_REWRITE *smithy.Schema
-
-var TrustStore = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStore",
-}, smithy.ShapeTypeStructure, 5)
-var TrustStore_Name *smithy.Schema
-
-var TrustStore_TrustStoreArn *smithy.Schema
-
-var TrustStore_Status *smithy.Schema
-
-var TrustStore_NumberOfCaCertificates *smithy.Schema
-
-var TrustStore_TotalRevokedEntries *smithy.Schema
-
-var _TrustStoreArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreArn",
-}, smithy.ShapeTypeString, 0)
-
-var _TrustStoreArns = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreArns",
-}, smithy.ShapeTypeList, 1)
-var _TrustStoreArns_member *smithy.Schema
-
-var TrustStoreAssociation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreAssociation",
-}, smithy.ShapeTypeStructure, 1)
-var TrustStoreAssociation_ResourceArn *smithy.Schema
-
-var TrustStoreAssociationNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreAssociationNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "AssociationNotFound",
-		StatusCode: 400})
-var TrustStoreAssociationNotFoundException_Message *smithy.Schema
-
-var _TrustStoreAssociationResourceArn = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreAssociationResourceArn",
-}, smithy.ShapeTypeString, 0)
-
-var _TrustStoreAssociations = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreAssociations",
-}, smithy.ShapeTypeList, 1)
-var _TrustStoreAssociations_member *smithy.Schema
-
-var TrustStoreAssociationStatusEnum = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreAssociationStatusEnum",
-}, smithy.ShapeTypeEnum, 2)
-var TrustStoreAssociationStatusEnum_ACTIVE *smithy.Schema
-
-var TrustStoreAssociationStatusEnum_REMOVED *smithy.Schema
-
-var TrustStoreInUseException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreInUseException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TrustStoreInUse",
-		StatusCode: 400})
-var TrustStoreInUseException_Message *smithy.Schema
-
-var _TrustStoreName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreName",
-}, smithy.ShapeTypeString, 0)
-
-var _TrustStoreNames = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreNames",
-}, smithy.ShapeTypeList, 1)
-var _TrustStoreNames_member *smithy.Schema
-
-var TrustStoreNotFoundException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreNotFoundException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TrustStoreNotFound",
-		StatusCode: 400})
-var TrustStoreNotFoundException_Message *smithy.Schema
-
-var TrustStoreNotReadyException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreNotReadyException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "TrustStoreNotReady",
-		StatusCode: 400})
-var TrustStoreNotReadyException_Message *smithy.Schema
-
-var TrustStoreRevocation = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreRevocation",
-}, smithy.ShapeTypeStructure, 4)
-var TrustStoreRevocation_TrustStoreArn *smithy.Schema
-
-var TrustStoreRevocation_RevocationId *smithy.Schema
-
-var TrustStoreRevocation_RevocationType *smithy.Schema
-
-var TrustStoreRevocation_NumberOfRevokedEntries *smithy.Schema
-
-var _TrustStoreRevocations = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreRevocations",
-}, smithy.ShapeTypeList, 1)
-var _TrustStoreRevocations_member *smithy.Schema
-
-var _TrustStores = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStores",
-}, smithy.ShapeTypeList, 1)
-var _TrustStores_member *smithy.Schema
-
-var TrustStoreStatus = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "TrustStoreStatus",
-}, smithy.ShapeTypeEnum, 2)
-var TrustStoreStatus_ACTIVE *smithy.Schema
-
-var TrustStoreStatus_CREATING *smithy.Schema
-
-var UnsupportedProtocolException = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "UnsupportedProtocolException",
-}, smithy.ShapeTypeStructure, 1, &smithytraits.Error{Type: "client"},
-	&smithytraits.HTTPError{Code: 400},
-	&smithytraits.AWSQueryError{ErrorCode: "UnsupportedProtocol",
-		StatusCode: 400})
-var UnsupportedProtocolException_Message *smithy.Schema
-
-var UrlRewriteConfig = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "UrlRewriteConfig",
-}, smithy.ShapeTypeStructure, 1)
-var UrlRewriteConfig_Rewrites *smithy.Schema
-
-var _VpcId = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "VpcId",
-}, smithy.ShapeTypeString, 0)
-
-var ZonalCapacityReservationState = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ZonalCapacityReservationState",
-}, smithy.ShapeTypeStructure, 3)
-var ZonalCapacityReservationState_State *smithy.Schema
-
-var ZonalCapacityReservationState_AvailabilityZone *smithy.Schema
-
-var ZonalCapacityReservationState_EffectiveCapacityUnits *smithy.Schema
-
-var _ZonalCapacityReservationStates = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ZonalCapacityReservationStates",
-}, smithy.ShapeTypeList, 1)
-var _ZonalCapacityReservationStates_member *smithy.Schema
-
-var _ZoneName = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ZoneName",
-}, smithy.ShapeTypeString, 0)
-
-var AddListenerCertificatesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddListenerCertificatesInput",
-}, smithy.ShapeTypeStructure, 2)
-var AddListenerCertificatesInput_ListenerArn *smithy.Schema
-
-var AddListenerCertificatesInput_Certificates *smithy.Schema
-
-var AddListenerCertificatesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddListenerCertificatesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var AddListenerCertificatesOutput_Certificates *smithy.Schema
-
-var AddTagsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddTagsInput",
-}, smithy.ShapeTypeStructure, 2)
-var AddTagsInput_ResourceArns *smithy.Schema
-
-var AddTagsInput_Tags *smithy.Schema
-
-var AddTagsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddTagsOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var AddTrustStoreRevocationsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddTrustStoreRevocationsInput",
-}, smithy.ShapeTypeStructure, 2)
-var AddTrustStoreRevocationsInput_TrustStoreArn *smithy.Schema
-
-var AddTrustStoreRevocationsInput_RevocationContents *smithy.Schema
-
-var AddTrustStoreRevocationsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "AddTrustStoreRevocationsOutput",
-}, smithy.ShapeTypeStructure, 1)
-var AddTrustStoreRevocationsOutput_TrustStoreRevocations *smithy.Schema
-
-var CreateListenerInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateListenerInput",
-}, smithy.ShapeTypeStructure, 9)
-var CreateListenerInput_LoadBalancerArn *smithy.Schema
-
-var CreateListenerInput_Protocol *smithy.Schema
-
-var CreateListenerInput_Port *smithy.Schema
-
-var CreateListenerInput_SslPolicy *smithy.Schema
-
-var CreateListenerInput_Certificates *smithy.Schema
-
-var CreateListenerInput_DefaultActions *smithy.Schema
-
-var CreateListenerInput_AlpnPolicy *smithy.Schema
-
-var CreateListenerInput_Tags *smithy.Schema
-
-var CreateListenerInput_MutualAuthentication *smithy.Schema
-
-var CreateListenerOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateListenerOutput",
-}, smithy.ShapeTypeStructure, 1)
-var CreateListenerOutput_Listeners *smithy.Schema
-
-var CreateLoadBalancerInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateLoadBalancerInput",
-}, smithy.ShapeTypeStructure, 11)
-var CreateLoadBalancerInput_Name *smithy.Schema
-
-var CreateLoadBalancerInput_Subnets *smithy.Schema
-
-var CreateLoadBalancerInput_SubnetMappings *smithy.Schema
-
-var CreateLoadBalancerInput_SecurityGroups *smithy.Schema
-
-var CreateLoadBalancerInput_Scheme *smithy.Schema
-
-var CreateLoadBalancerInput_Tags *smithy.Schema
-
-var CreateLoadBalancerInput_Type *smithy.Schema
-
-var CreateLoadBalancerInput_IpAddressType *smithy.Schema
-
-var CreateLoadBalancerInput_CustomerOwnedIpv4Pool *smithy.Schema
-
-var CreateLoadBalancerInput_EnablePrefixForIpv6SourceNat *smithy.Schema
-
-var CreateLoadBalancerInput_IpamPools *smithy.Schema
-
-var CreateLoadBalancerOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateLoadBalancerOutput",
-}, smithy.ShapeTypeStructure, 1)
-var CreateLoadBalancerOutput_LoadBalancers *smithy.Schema
-
-var CreateRuleInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateRuleInput",
-}, smithy.ShapeTypeStructure, 6)
-var CreateRuleInput_ListenerArn *smithy.Schema
-
-var CreateRuleInput_Conditions *smithy.Schema
-
-var CreateRuleInput_Priority *smithy.Schema
-
-var CreateRuleInput_Actions *smithy.Schema
-
-var CreateRuleInput_Tags *smithy.Schema
-
-var CreateRuleInput_Transforms *smithy.Schema
-
-var CreateRuleOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateRuleOutput",
-}, smithy.ShapeTypeStructure, 1)
-var CreateRuleOutput_Rules *smithy.Schema
-
-var CreateTargetGroupInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateTargetGroupInput",
-}, smithy.ShapeTypeStructure, 18)
-var CreateTargetGroupInput_Name *smithy.Schema
-
-var CreateTargetGroupInput_Protocol *smithy.Schema
-
-var CreateTargetGroupInput_ProtocolVersion *smithy.Schema
-
-var CreateTargetGroupInput_Port *smithy.Schema
-
-var CreateTargetGroupInput_VpcId *smithy.Schema
-
-var CreateTargetGroupInput_HealthCheckProtocol *smithy.Schema
-
-var CreateTargetGroupInput_HealthCheckPort *smithy.Schema
-
-var CreateTargetGroupInput_HealthCheckEnabled *smithy.Schema
-
-var CreateTargetGroupInput_HealthCheckPath *smithy.Schema
-
-var CreateTargetGroupInput_HealthCheckIntervalSeconds *smithy.Schema
-
-var CreateTargetGroupInput_HealthCheckTimeoutSeconds *smithy.Schema
-
-var CreateTargetGroupInput_HealthyThresholdCount *smithy.Schema
-
-var CreateTargetGroupInput_UnhealthyThresholdCount *smithy.Schema
-
-var CreateTargetGroupInput_Matcher *smithy.Schema
-
-var CreateTargetGroupInput_TargetType *smithy.Schema
-
-var CreateTargetGroupInput_Tags *smithy.Schema
-
-var CreateTargetGroupInput_IpAddressType *smithy.Schema
-
-var CreateTargetGroupInput_TargetControlPort *smithy.Schema
-
-var CreateTargetGroupOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateTargetGroupOutput",
-}, smithy.ShapeTypeStructure, 1)
-var CreateTargetGroupOutput_TargetGroups *smithy.Schema
-
-var CreateTrustStoreInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateTrustStoreInput",
-}, smithy.ShapeTypeStructure, 5)
-var CreateTrustStoreInput_Name *smithy.Schema
-
-var CreateTrustStoreInput_CaCertificatesBundleS3Bucket *smithy.Schema
-
-var CreateTrustStoreInput_CaCertificatesBundleS3Key *smithy.Schema
-
-var CreateTrustStoreInput_CaCertificatesBundleS3ObjectVersion *smithy.Schema
-
-var CreateTrustStoreInput_Tags *smithy.Schema
-
-var CreateTrustStoreOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "CreateTrustStoreOutput",
-}, smithy.ShapeTypeStructure, 1)
-var CreateTrustStoreOutput_TrustStores *smithy.Schema
-
-var DeleteListenerInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteListenerInput",
-}, smithy.ShapeTypeStructure, 1)
-var DeleteListenerInput_ListenerArn *smithy.Schema
-
-var DeleteListenerOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteListenerOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DeleteLoadBalancerInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteLoadBalancerInput",
-}, smithy.ShapeTypeStructure, 1)
-var DeleteLoadBalancerInput_LoadBalancerArn *smithy.Schema
-
-var DeleteLoadBalancerOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteLoadBalancerOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DeleteRuleInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteRuleInput",
-}, smithy.ShapeTypeStructure, 1)
-var DeleteRuleInput_RuleArn *smithy.Schema
-
-var DeleteRuleOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteRuleOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DeleteSharedTrustStoreAssociationInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteSharedTrustStoreAssociationInput",
-}, smithy.ShapeTypeStructure, 2)
-var DeleteSharedTrustStoreAssociationInput_TrustStoreArn *smithy.Schema
-
-var DeleteSharedTrustStoreAssociationInput_ResourceArn *smithy.Schema
-
-var DeleteSharedTrustStoreAssociationOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteSharedTrustStoreAssociationOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DeleteTargetGroupInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteTargetGroupInput",
-}, smithy.ShapeTypeStructure, 1)
-var DeleteTargetGroupInput_TargetGroupArn *smithy.Schema
-
-var DeleteTargetGroupOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteTargetGroupOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DeleteTrustStoreInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteTrustStoreInput",
-}, smithy.ShapeTypeStructure, 1)
-var DeleteTrustStoreInput_TrustStoreArn *smithy.Schema
-
-var DeleteTrustStoreOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeleteTrustStoreOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DeregisterTargetsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeregisterTargetsInput",
-}, smithy.ShapeTypeStructure, 2)
-var DeregisterTargetsInput_TargetGroupArn *smithy.Schema
-
-var DeregisterTargetsInput_Targets *smithy.Schema
-
-var DeregisterTargetsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DeregisterTargetsOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var DescribeAccountLimitsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeAccountLimitsInput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeAccountLimitsInput_Marker *smithy.Schema
-
-var DescribeAccountLimitsInput_PageSize *smithy.Schema
-
-var DescribeAccountLimitsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeAccountLimitsOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeAccountLimitsOutput_Limits *smithy.Schema
-
-var DescribeAccountLimitsOutput_NextMarker *smithy.Schema
-
-var DescribeCapacityReservationInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeCapacityReservationInput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeCapacityReservationInput_LoadBalancerArn *smithy.Schema
-
-var DescribeCapacityReservationOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeCapacityReservationOutput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeCapacityReservationOutput_LastModifiedTime *smithy.Schema
-
-var DescribeCapacityReservationOutput_DecreaseRequestsRemaining *smithy.Schema
-
-var DescribeCapacityReservationOutput_MinimumLoadBalancerCapacity *smithy.Schema
-
-var DescribeCapacityReservationOutput_CapacityReservationState *smithy.Schema
-
-var DescribeListenerAttributesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenerAttributesInput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeListenerAttributesInput_ListenerArn *smithy.Schema
-
-var DescribeListenerAttributesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenerAttributesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeListenerAttributesOutput_Attributes *smithy.Schema
-
-var DescribeListenerCertificatesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenerCertificatesInput",
-}, smithy.ShapeTypeStructure, 3)
-var DescribeListenerCertificatesInput_ListenerArn *smithy.Schema
-
-var DescribeListenerCertificatesInput_Marker *smithy.Schema
-
-var DescribeListenerCertificatesInput_PageSize *smithy.Schema
-
-var DescribeListenerCertificatesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenerCertificatesOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeListenerCertificatesOutput_Certificates *smithy.Schema
-
-var DescribeListenerCertificatesOutput_NextMarker *smithy.Schema
-
-var DescribeListenersInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenersInput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeListenersInput_LoadBalancerArn *smithy.Schema
-
-var DescribeListenersInput_ListenerArns *smithy.Schema
-
-var DescribeListenersInput_Marker *smithy.Schema
-
-var DescribeListenersInput_PageSize *smithy.Schema
-
-var DescribeListenersOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeListenersOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeListenersOutput_Listeners *smithy.Schema
-
-var DescribeListenersOutput_NextMarker *smithy.Schema
-
-var DescribeLoadBalancerAttributesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeLoadBalancerAttributesInput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeLoadBalancerAttributesInput_LoadBalancerArn *smithy.Schema
-
-var DescribeLoadBalancerAttributesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeLoadBalancerAttributesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeLoadBalancerAttributesOutput_Attributes *smithy.Schema
-
-var DescribeLoadBalancersInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeLoadBalancersInput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeLoadBalancersInput_LoadBalancerArns *smithy.Schema
-
-var DescribeLoadBalancersInput_Names *smithy.Schema
-
-var DescribeLoadBalancersInput_Marker *smithy.Schema
-
-var DescribeLoadBalancersInput_PageSize *smithy.Schema
-
-var DescribeLoadBalancersOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeLoadBalancersOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeLoadBalancersOutput_LoadBalancers *smithy.Schema
-
-var DescribeLoadBalancersOutput_NextMarker *smithy.Schema
-
-var DescribeRulesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeRulesInput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeRulesInput_ListenerArn *smithy.Schema
-
-var DescribeRulesInput_RuleArns *smithy.Schema
-
-var DescribeRulesInput_Marker *smithy.Schema
-
-var DescribeRulesInput_PageSize *smithy.Schema
-
-var DescribeRulesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeRulesOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeRulesOutput_Rules *smithy.Schema
-
-var DescribeRulesOutput_NextMarker *smithy.Schema
-
-var DescribeSSLPoliciesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeSSLPoliciesInput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeSSLPoliciesInput_Names *smithy.Schema
-
-var DescribeSSLPoliciesInput_Marker *smithy.Schema
-
-var DescribeSSLPoliciesInput_PageSize *smithy.Schema
-
-var DescribeSSLPoliciesInput_LoadBalancerType *smithy.Schema
-
-var DescribeSSLPoliciesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeSSLPoliciesOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeSSLPoliciesOutput_SslPolicies *smithy.Schema
-
-var DescribeSSLPoliciesOutput_NextMarker *smithy.Schema
-
-var DescribeTagsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTagsInput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeTagsInput_ResourceArns *smithy.Schema
-
-var DescribeTagsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTagsOutput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeTagsOutput_TagDescriptions *smithy.Schema
-
-var DescribeTargetGroupAttributesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetGroupAttributesInput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeTargetGroupAttributesInput_TargetGroupArn *smithy.Schema
-
-var DescribeTargetGroupAttributesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetGroupAttributesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeTargetGroupAttributesOutput_Attributes *smithy.Schema
-
-var DescribeTargetGroupsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetGroupsInput",
-}, smithy.ShapeTypeStructure, 5)
-var DescribeTargetGroupsInput_LoadBalancerArn *smithy.Schema
-
-var DescribeTargetGroupsInput_TargetGroupArns *smithy.Schema
-
-var DescribeTargetGroupsInput_Names *smithy.Schema
-
-var DescribeTargetGroupsInput_Marker *smithy.Schema
-
-var DescribeTargetGroupsInput_PageSize *smithy.Schema
-
-var DescribeTargetGroupsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetGroupsOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeTargetGroupsOutput_TargetGroups *smithy.Schema
-
-var DescribeTargetGroupsOutput_NextMarker *smithy.Schema
-
-var DescribeTargetHealthInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetHealthInput",
-}, smithy.ShapeTypeStructure, 3)
-var DescribeTargetHealthInput_TargetGroupArn *smithy.Schema
-
-var DescribeTargetHealthInput_Targets *smithy.Schema
-
-var DescribeTargetHealthInput_Include *smithy.Schema
-
-var DescribeTargetHealthOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTargetHealthOutput",
-}, smithy.ShapeTypeStructure, 1)
-var DescribeTargetHealthOutput_TargetHealthDescriptions *smithy.Schema
-
-var DescribeTrustStoreAssociationsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreAssociationsInput",
-}, smithy.ShapeTypeStructure, 3)
-var DescribeTrustStoreAssociationsInput_TrustStoreArn *smithy.Schema
-
-var DescribeTrustStoreAssociationsInput_Marker *smithy.Schema
-
-var DescribeTrustStoreAssociationsInput_PageSize *smithy.Schema
-
-var DescribeTrustStoreAssociationsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreAssociationsOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeTrustStoreAssociationsOutput_TrustStoreAssociations *smithy.Schema
-
-var DescribeTrustStoreAssociationsOutput_NextMarker *smithy.Schema
-
-var DescribeTrustStoreRevocationsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreRevocationsInput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeTrustStoreRevocationsInput_TrustStoreArn *smithy.Schema
-
-var DescribeTrustStoreRevocationsInput_RevocationIds *smithy.Schema
-
-var DescribeTrustStoreRevocationsInput_Marker *smithy.Schema
-
-var DescribeTrustStoreRevocationsInput_PageSize *smithy.Schema
-
-var DescribeTrustStoreRevocationsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoreRevocationsOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeTrustStoreRevocationsOutput_TrustStoreRevocations *smithy.Schema
-
-var DescribeTrustStoreRevocationsOutput_NextMarker *smithy.Schema
-
-var DescribeTrustStoresInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoresInput",
-}, smithy.ShapeTypeStructure, 4)
-var DescribeTrustStoresInput_TrustStoreArns *smithy.Schema
-
-var DescribeTrustStoresInput_Names *smithy.Schema
-
-var DescribeTrustStoresInput_Marker *smithy.Schema
-
-var DescribeTrustStoresInput_PageSize *smithy.Schema
-
-var DescribeTrustStoresOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "DescribeTrustStoresOutput",
-}, smithy.ShapeTypeStructure, 2)
-var DescribeTrustStoresOutput_TrustStores *smithy.Schema
-
-var DescribeTrustStoresOutput_NextMarker *smithy.Schema
-
-var GetResourcePolicyInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetResourcePolicyInput",
-}, smithy.ShapeTypeStructure, 1)
-var GetResourcePolicyInput_ResourceArn *smithy.Schema
-
-var GetResourcePolicyOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetResourcePolicyOutput",
-}, smithy.ShapeTypeStructure, 1)
-var GetResourcePolicyOutput_Policy *smithy.Schema
-
-var GetTrustStoreCaCertificatesBundleInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetTrustStoreCaCertificatesBundleInput",
-}, smithy.ShapeTypeStructure, 1)
-var GetTrustStoreCaCertificatesBundleInput_TrustStoreArn *smithy.Schema
-
-var GetTrustStoreCaCertificatesBundleOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetTrustStoreCaCertificatesBundleOutput",
-}, smithy.ShapeTypeStructure, 1)
-var GetTrustStoreCaCertificatesBundleOutput_Location *smithy.Schema
-
-var GetTrustStoreRevocationContentInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetTrustStoreRevocationContentInput",
-}, smithy.ShapeTypeStructure, 2)
-var GetTrustStoreRevocationContentInput_TrustStoreArn *smithy.Schema
-
-var GetTrustStoreRevocationContentInput_RevocationId *smithy.Schema
-
-var GetTrustStoreRevocationContentOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "GetTrustStoreRevocationContentOutput",
-}, smithy.ShapeTypeStructure, 1)
-var GetTrustStoreRevocationContentOutput_Location *smithy.Schema
-
-var ModifyCapacityReservationInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyCapacityReservationInput",
-}, smithy.ShapeTypeStructure, 3)
-var ModifyCapacityReservationInput_LoadBalancerArn *smithy.Schema
-
-var ModifyCapacityReservationInput_MinimumLoadBalancerCapacity *smithy.Schema
-
-var ModifyCapacityReservationInput_ResetCapacityReservation *smithy.Schema
-
-var ModifyCapacityReservationOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyCapacityReservationOutput",
-}, smithy.ShapeTypeStructure, 4)
-var ModifyCapacityReservationOutput_LastModifiedTime *smithy.Schema
-
-var ModifyCapacityReservationOutput_DecreaseRequestsRemaining *smithy.Schema
-
-var ModifyCapacityReservationOutput_MinimumLoadBalancerCapacity *smithy.Schema
-
-var ModifyCapacityReservationOutput_CapacityReservationState *smithy.Schema
-
-var ModifyIpPoolsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyIpPoolsInput",
-}, smithy.ShapeTypeStructure, 3)
-var ModifyIpPoolsInput_LoadBalancerArn *smithy.Schema
-
-var ModifyIpPoolsInput_IpamPools *smithy.Schema
-
-var ModifyIpPoolsInput_RemoveIpamPools *smithy.Schema
-
-var ModifyIpPoolsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyIpPoolsOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyIpPoolsOutput_IpamPools *smithy.Schema
-
-var ModifyListenerAttributesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyListenerAttributesInput",
-}, smithy.ShapeTypeStructure, 2)
-var ModifyListenerAttributesInput_ListenerArn *smithy.Schema
-
-var ModifyListenerAttributesInput_Attributes *smithy.Schema
-
-var ModifyListenerAttributesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyListenerAttributesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyListenerAttributesOutput_Attributes *smithy.Schema
-
-var ModifyListenerInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyListenerInput",
-}, smithy.ShapeTypeStructure, 8)
-var ModifyListenerInput_ListenerArn *smithy.Schema
-
-var ModifyListenerInput_Port *smithy.Schema
-
-var ModifyListenerInput_Protocol *smithy.Schema
-
-var ModifyListenerInput_SslPolicy *smithy.Schema
-
-var ModifyListenerInput_Certificates *smithy.Schema
-
-var ModifyListenerInput_DefaultActions *smithy.Schema
-
-var ModifyListenerInput_AlpnPolicy *smithy.Schema
-
-var ModifyListenerInput_MutualAuthentication *smithy.Schema
-
-var ModifyListenerOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyListenerOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyListenerOutput_Listeners *smithy.Schema
-
-var ModifyLoadBalancerAttributesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyLoadBalancerAttributesInput",
-}, smithy.ShapeTypeStructure, 2)
-var ModifyLoadBalancerAttributesInput_LoadBalancerArn *smithy.Schema
-
-var ModifyLoadBalancerAttributesInput_Attributes *smithy.Schema
-
-var ModifyLoadBalancerAttributesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyLoadBalancerAttributesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyLoadBalancerAttributesOutput_Attributes *smithy.Schema
-
-var ModifyRuleInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyRuleInput",
-}, smithy.ShapeTypeStructure, 5)
-var ModifyRuleInput_RuleArn *smithy.Schema
-
-var ModifyRuleInput_Conditions *smithy.Schema
-
-var ModifyRuleInput_Actions *smithy.Schema
-
-var ModifyRuleInput_Transforms *smithy.Schema
-
-var ModifyRuleInput_ResetTransforms *smithy.Schema
-
-var ModifyRuleOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyRuleOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyRuleOutput_Rules *smithy.Schema
-
-var ModifyTargetGroupAttributesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTargetGroupAttributesInput",
-}, smithy.ShapeTypeStructure, 2)
-var ModifyTargetGroupAttributesInput_TargetGroupArn *smithy.Schema
-
-var ModifyTargetGroupAttributesInput_Attributes *smithy.Schema
-
-var ModifyTargetGroupAttributesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTargetGroupAttributesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyTargetGroupAttributesOutput_Attributes *smithy.Schema
-
-var ModifyTargetGroupInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTargetGroupInput",
-}, smithy.ShapeTypeStructure, 10)
-var ModifyTargetGroupInput_TargetGroupArn *smithy.Schema
-
-var ModifyTargetGroupInput_HealthCheckProtocol *smithy.Schema
-
-var ModifyTargetGroupInput_HealthCheckPort *smithy.Schema
-
-var ModifyTargetGroupInput_HealthCheckPath *smithy.Schema
-
-var ModifyTargetGroupInput_HealthCheckEnabled *smithy.Schema
-
-var ModifyTargetGroupInput_HealthCheckIntervalSeconds *smithy.Schema
-
-var ModifyTargetGroupInput_HealthCheckTimeoutSeconds *smithy.Schema
-
-var ModifyTargetGroupInput_HealthyThresholdCount *smithy.Schema
-
-var ModifyTargetGroupInput_UnhealthyThresholdCount *smithy.Schema
-
-var ModifyTargetGroupInput_Matcher *smithy.Schema
-
-var ModifyTargetGroupOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTargetGroupOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyTargetGroupOutput_TargetGroups *smithy.Schema
-
-var ModifyTrustStoreInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTrustStoreInput",
-}, smithy.ShapeTypeStructure, 4)
-var ModifyTrustStoreInput_TrustStoreArn *smithy.Schema
-
-var ModifyTrustStoreInput_CaCertificatesBundleS3Bucket *smithy.Schema
-
-var ModifyTrustStoreInput_CaCertificatesBundleS3Key *smithy.Schema
-
-var ModifyTrustStoreInput_CaCertificatesBundleS3ObjectVersion *smithy.Schema
-
-var ModifyTrustStoreOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "ModifyTrustStoreOutput",
-}, smithy.ShapeTypeStructure, 1)
-var ModifyTrustStoreOutput_TrustStores *smithy.Schema
-
-var RegisterTargetsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RegisterTargetsInput",
-}, smithy.ShapeTypeStructure, 2)
-var RegisterTargetsInput_TargetGroupArn *smithy.Schema
-
-var RegisterTargetsInput_Targets *smithy.Schema
-
-var RegisterTargetsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RegisterTargetsOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var RemoveListenerCertificatesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveListenerCertificatesInput",
-}, smithy.ShapeTypeStructure, 2)
-var RemoveListenerCertificatesInput_ListenerArn *smithy.Schema
-
-var RemoveListenerCertificatesInput_Certificates *smithy.Schema
-
-var RemoveListenerCertificatesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveListenerCertificatesOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var RemoveTagsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveTagsInput",
-}, smithy.ShapeTypeStructure, 2)
-var RemoveTagsInput_ResourceArns *smithy.Schema
-
-var RemoveTagsInput_TagKeys *smithy.Schema
-
-var RemoveTagsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveTagsOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var RemoveTrustStoreRevocationsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveTrustStoreRevocationsInput",
-}, smithy.ShapeTypeStructure, 2)
-var RemoveTrustStoreRevocationsInput_TrustStoreArn *smithy.Schema
-
-var RemoveTrustStoreRevocationsInput_RevocationIds *smithy.Schema
-
-var RemoveTrustStoreRevocationsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "RemoveTrustStoreRevocationsOutput",
-}, smithy.ShapeTypeStructure, 0)
-
-var SetIpAddressTypeInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetIpAddressTypeInput",
-}, smithy.ShapeTypeStructure, 2)
-var SetIpAddressTypeInput_LoadBalancerArn *smithy.Schema
-
-var SetIpAddressTypeInput_IpAddressType *smithy.Schema
-
-var SetIpAddressTypeOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetIpAddressTypeOutput",
-}, smithy.ShapeTypeStructure, 1)
-var SetIpAddressTypeOutput_IpAddressType *smithy.Schema
-
-var SetRulePrioritiesInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetRulePrioritiesInput",
-}, smithy.ShapeTypeStructure, 1)
-var SetRulePrioritiesInput_RulePriorities *smithy.Schema
-
-var SetRulePrioritiesOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetRulePrioritiesOutput",
-}, smithy.ShapeTypeStructure, 1)
-var SetRulePrioritiesOutput_Rules *smithy.Schema
-
-var SetSecurityGroupsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetSecurityGroupsInput",
-}, smithy.ShapeTypeStructure, 3)
-var SetSecurityGroupsInput_LoadBalancerArn *smithy.Schema
-
-var SetSecurityGroupsInput_SecurityGroups *smithy.Schema
-
-var SetSecurityGroupsInput_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic *smithy.Schema
-
-var SetSecurityGroupsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetSecurityGroupsOutput",
-}, smithy.ShapeTypeStructure, 2)
-var SetSecurityGroupsOutput_SecurityGroupIds *smithy.Schema
-
-var SetSecurityGroupsOutput_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic *smithy.Schema
-
-var SetSubnetsInput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetSubnetsInput",
-}, smithy.ShapeTypeStructure, 5)
-var SetSubnetsInput_LoadBalancerArn *smithy.Schema
-
-var SetSubnetsInput_Subnets *smithy.Schema
-
-var SetSubnetsInput_SubnetMappings *smithy.Schema
-
-var SetSubnetsInput_IpAddressType *smithy.Schema
-
-var SetSubnetsInput_EnablePrefixForIpv6SourceNat *smithy.Schema
-
-var SetSubnetsOutput = smithy.NewSchema(smithy.ShapeID{
-	Namespace: "com.amazonaws.elasticloadbalancingv2",
-	Name:      "SetSubnetsOutput",
-}, smithy.ShapeTypeStructure, 3)
-var SetSubnetsOutput_AvailabilityZones *smithy.Schema
-
-var SetSubnetsOutput_IpAddressType *smithy.Schema
-
-var SetSubnetsOutput_EnablePrefixForIpv6SourceNat *smithy.Schema
-
-// Initialize schema members after all schemas are declared to avoid
-// initialization cycles
-func init() {
-	ActionTypeEnum_FORWARD = ActionTypeEnum.AddMember("FORWARD", smithyprelude.Unit)
-
-	ActionTypeEnum_AUTHENTICATE_OIDC = ActionTypeEnum.AddMember("AUTHENTICATE_OIDC", smithyprelude.Unit)
-
-	ActionTypeEnum_AUTHENTICATE_COGNITO = ActionTypeEnum.AddMember("AUTHENTICATE_COGNITO", smithyprelude.Unit)
-
-	ActionTypeEnum_REDIRECT = ActionTypeEnum.AddMember("REDIRECT", smithyprelude.Unit)
-
-	ActionTypeEnum_FIXED_RESPONSE = ActionTypeEnum.AddMember("FIXED_RESPONSE", smithyprelude.Unit)
-
-	ActionTypeEnum_JWT_VALIDATION = ActionTypeEnum.AddMember("JWT_VALIDATION", smithyprelude.Unit)
-
-	_AuthenticateOidcActionAuthenticationRequestExtraParams_key = _AuthenticateOidcActionAuthenticationRequestExtraParams.AddMember("key", _AuthenticateOidcActionAuthenticationRequestParamName)
-
-	_AuthenticateOidcActionAuthenticationRequestExtraParams_value = _AuthenticateOidcActionAuthenticationRequestExtraParams.AddMember("value", _AuthenticateOidcActionAuthenticationRequestParamValue)
-
-	AuthenticateOidcActionConditionalBehaviorEnum_DENY = AuthenticateOidcActionConditionalBehaviorEnum.AddMember("DENY", smithyprelude.Unit)
-
-	AuthenticateOidcActionConditionalBehaviorEnum_ALLOW = AuthenticateOidcActionConditionalBehaviorEnum.AddMember("ALLOW", smithyprelude.Unit)
-
-	AuthenticateOidcActionConditionalBehaviorEnum_AUTHENTICATE = AuthenticateOidcActionConditionalBehaviorEnum.AddMember("AUTHENTICATE", smithyprelude.Unit)
-
-	AuthenticateOidcActionConfig_Issuer = AuthenticateOidcActionConfig.AddMember("Issuer", _AuthenticateOidcActionIssuer)
-
-	AuthenticateOidcActionConfig_AuthorizationEndpoint = AuthenticateOidcActionConfig.AddMember("AuthorizationEndpoint", _AuthenticateOidcActionAuthorizationEndpoint)
-
-	AuthenticateOidcActionConfig_TokenEndpoint = AuthenticateOidcActionConfig.AddMember("TokenEndpoint", _AuthenticateOidcActionTokenEndpoint)
-
-	AuthenticateOidcActionConfig_UserInfoEndpoint = AuthenticateOidcActionConfig.AddMember("UserInfoEndpoint", _AuthenticateOidcActionUserInfoEndpoint)
-
-	AuthenticateOidcActionConfig_ClientId = AuthenticateOidcActionConfig.AddMember("ClientId", _AuthenticateOidcActionClientId)
-
-	AuthenticateOidcActionConfig_ClientSecret = AuthenticateOidcActionConfig.AddMember("ClientSecret", _AuthenticateOidcActionClientSecret)
-
-	AuthenticateOidcActionConfig_SessionCookieName = AuthenticateOidcActionConfig.AddMember("SessionCookieName", _AuthenticateOidcActionSessionCookieName)
-
-	AuthenticateOidcActionConfig_Scope = AuthenticateOidcActionConfig.AddMember("Scope", _AuthenticateOidcActionScope)
-
-	AuthenticateOidcActionConfig_SessionTimeout = AuthenticateOidcActionConfig.AddMember("SessionTimeout", _AuthenticateOidcActionSessionTimeout)
-
-	AuthenticateOidcActionConfig_AuthenticationRequestExtraParams = AuthenticateOidcActionConfig.AddMember("AuthenticationRequestExtraParams", _AuthenticateOidcActionAuthenticationRequestExtraParams)
-
-	AuthenticateOidcActionConfig_OnUnauthenticatedRequest = AuthenticateOidcActionConfig.AddMember("OnUnauthenticatedRequest", AuthenticateOidcActionConditionalBehaviorEnum)
-
-	AuthenticateOidcActionConfig_UseExistingClientSecret = AuthenticateOidcActionConfig.AddMember("UseExistingClientSecret", _AuthenticateOidcActionUseExistingClientSecret)
-
-	_AuthenticateCognitoActionAuthenticationRequestExtraParams_key = _AuthenticateCognitoActionAuthenticationRequestExtraParams.AddMember("key", _AuthenticateCognitoActionAuthenticationRequestParamName)
-
-	_AuthenticateCognitoActionAuthenticationRequestExtraParams_value = _AuthenticateCognitoActionAuthenticationRequestExtraParams.AddMember("value", _AuthenticateCognitoActionAuthenticationRequestParamValue)
-
-	AuthenticateCognitoActionConditionalBehaviorEnum_DENY = AuthenticateCognitoActionConditionalBehaviorEnum.AddMember("DENY", smithyprelude.Unit)
-
-	AuthenticateCognitoActionConditionalBehaviorEnum_ALLOW = AuthenticateCognitoActionConditionalBehaviorEnum.AddMember("ALLOW", smithyprelude.Unit)
-
-	AuthenticateCognitoActionConditionalBehaviorEnum_AUTHENTICATE = AuthenticateCognitoActionConditionalBehaviorEnum.AddMember("AUTHENTICATE", smithyprelude.Unit)
-
-	AuthenticateCognitoActionConfig_UserPoolArn = AuthenticateCognitoActionConfig.AddMember("UserPoolArn", _AuthenticateCognitoActionUserPoolArn)
-
-	AuthenticateCognitoActionConfig_UserPoolClientId = AuthenticateCognitoActionConfig.AddMember("UserPoolClientId", _AuthenticateCognitoActionUserPoolClientId)
-
-	AuthenticateCognitoActionConfig_UserPoolDomain = AuthenticateCognitoActionConfig.AddMember("UserPoolDomain", _AuthenticateCognitoActionUserPoolDomain)
-
-	AuthenticateCognitoActionConfig_SessionCookieName = AuthenticateCognitoActionConfig.AddMember("SessionCookieName", _AuthenticateCognitoActionSessionCookieName)
-
-	AuthenticateCognitoActionConfig_Scope = AuthenticateCognitoActionConfig.AddMember("Scope", _AuthenticateCognitoActionScope)
-
-	AuthenticateCognitoActionConfig_SessionTimeout = AuthenticateCognitoActionConfig.AddMember("SessionTimeout", _AuthenticateCognitoActionSessionTimeout)
-
-	AuthenticateCognitoActionConfig_AuthenticationRequestExtraParams = AuthenticateCognitoActionConfig.AddMember("AuthenticationRequestExtraParams", _AuthenticateCognitoActionAuthenticationRequestExtraParams)
-
-	AuthenticateCognitoActionConfig_OnUnauthenticatedRequest = AuthenticateCognitoActionConfig.AddMember("OnUnauthenticatedRequest", AuthenticateCognitoActionConditionalBehaviorEnum)
-
-	RedirectActionStatusCodeEnum_HTTP_301 = RedirectActionStatusCodeEnum.AddMember("HTTP_301", smithyprelude.Unit)
-
-	RedirectActionStatusCodeEnum_HTTP_302 = RedirectActionStatusCodeEnum.AddMember("HTTP_302", smithyprelude.Unit)
-
-	RedirectActionConfig_Protocol = RedirectActionConfig.AddMember("Protocol", _RedirectActionProtocol)
-
-	RedirectActionConfig_Port = RedirectActionConfig.AddMember("Port", _RedirectActionPort)
-
-	RedirectActionConfig_Host = RedirectActionConfig.AddMember("Host", _RedirectActionHost)
-
-	RedirectActionConfig_Path = RedirectActionConfig.AddMember("Path", _RedirectActionPath)
-
-	RedirectActionConfig_Query = RedirectActionConfig.AddMember("Query", _RedirectActionQuery)
-
-	RedirectActionConfig_StatusCode = RedirectActionConfig.AddMember("StatusCode", RedirectActionStatusCodeEnum)
-
-	FixedResponseActionConfig_MessageBody = FixedResponseActionConfig.AddMember("MessageBody", _FixedResponseActionMessage)
-
-	FixedResponseActionConfig_StatusCode = FixedResponseActionConfig.AddMember("StatusCode", _FixedResponseActionStatusCode)
-
-	FixedResponseActionConfig_ContentType = FixedResponseActionConfig.AddMember("ContentType", _FixedResponseActionContentType)
-
-	TargetGroupTuple_TargetGroupArn = TargetGroupTuple.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	TargetGroupTuple_Weight = TargetGroupTuple.AddMember("Weight", _TargetGroupWeight)
-
-	_TargetGroupList_member = _TargetGroupList.AddMember("member", TargetGroupTuple)
-
-	TargetGroupStickinessConfig_Enabled = TargetGroupStickinessConfig.AddMember("Enabled", _TargetGroupStickinessEnabled)
-
-	TargetGroupStickinessConfig_DurationSeconds = TargetGroupStickinessConfig.AddMember("DurationSeconds", _TargetGroupStickinessDurationSeconds)
-
-	ForwardActionConfig_TargetGroups = ForwardActionConfig.AddMember("TargetGroups", _TargetGroupList)
-
-	ForwardActionConfig_TargetGroupStickinessConfig = ForwardActionConfig.AddMember("TargetGroupStickinessConfig", TargetGroupStickinessConfig)
-
-	JwtValidationActionAdditionalClaimFormatEnum_SINGLE_STRING = JwtValidationActionAdditionalClaimFormatEnum.AddMember("SINGLE_STRING", smithyprelude.Unit)
-
-	JwtValidationActionAdditionalClaimFormatEnum_STRING_ARRAY = JwtValidationActionAdditionalClaimFormatEnum.AddMember("STRING_ARRAY", smithyprelude.Unit)
-
-	JwtValidationActionAdditionalClaimFormatEnum_SPACE_SEPARATED_VALUES = JwtValidationActionAdditionalClaimFormatEnum.AddMember("SPACE_SEPARATED_VALUES", smithyprelude.Unit)
-
-	_JwtValidationActionAdditionalClaimValues_member = _JwtValidationActionAdditionalClaimValues.AddMember("member", _JwtValidationActionAdditionalClaimValue)
-
-	JwtValidationActionAdditionalClaim_Format = JwtValidationActionAdditionalClaim.AddMember("Format", JwtValidationActionAdditionalClaimFormatEnum)
-
-	JwtValidationActionAdditionalClaim_Name = JwtValidationActionAdditionalClaim.AddMember("Name", _JwtValidationActionAdditionalClaimName)
-
-	JwtValidationActionAdditionalClaim_Values = JwtValidationActionAdditionalClaim.AddMember("Values", _JwtValidationActionAdditionalClaimValues)
-
-	_JwtValidationActionAdditionalClaims_member = _JwtValidationActionAdditionalClaims.AddMember("member", JwtValidationActionAdditionalClaim)
-
-	JwtValidationActionConfig_JwksEndpoint = JwtValidationActionConfig.AddMember("JwksEndpoint", _JwtValidationActionJwksEndpoint)
-
-	JwtValidationActionConfig_Issuer = JwtValidationActionConfig.AddMember("Issuer", _JwtValidationActionIssuer)
-
-	JwtValidationActionConfig_AdditionalClaims = JwtValidationActionConfig.AddMember("AdditionalClaims", _JwtValidationActionAdditionalClaims)
-
-	Action_Type = Action.AddMember("Type", ActionTypeEnum)
-
-	Action_TargetGroupArn = Action.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	Action_AuthenticateOidcConfig = Action.AddMember("AuthenticateOidcConfig", AuthenticateOidcActionConfig)
-
-	Action_AuthenticateCognitoConfig = Action.AddMember("AuthenticateCognitoConfig", AuthenticateCognitoActionConfig)
-
-	Action_Order = Action.AddMember("Order", _ActionOrder)
-
-	Action_RedirectConfig = Action.AddMember("RedirectConfig", RedirectActionConfig)
-
-	Action_FixedResponseConfig = Action.AddMember("FixedResponseConfig", FixedResponseActionConfig)
-
-	Action_ForwardConfig = Action.AddMember("ForwardConfig", ForwardActionConfig)
-
-	Action_JwtValidationConfig = Action.AddMember("JwtValidationConfig", JwtValidationActionConfig)
-
-	_Actions_member = _Actions.AddMember("member", Action)
-
-	TargetAdministrativeOverrideStateEnum_UNKNOWN = TargetAdministrativeOverrideStateEnum.AddMember("UNKNOWN", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideStateEnum_NO_OVERRIDE = TargetAdministrativeOverrideStateEnum.AddMember("NO_OVERRIDE", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideStateEnum_ZONAL_SHIFT_ACTIVE = TargetAdministrativeOverrideStateEnum.AddMember("ZONAL_SHIFT_ACTIVE", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideStateEnum_ZONAL_SHIFT_DELEGATED_TO_DNS = TargetAdministrativeOverrideStateEnum.AddMember("ZONAL_SHIFT_DELEGATED_TO_DNS", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideReasonEnum_INTERNAL_ERROR = TargetAdministrativeOverrideReasonEnum.AddMember("INTERNAL_ERROR", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideReasonEnum_NO_OVERRIDE_ENGAGED = TargetAdministrativeOverrideReasonEnum.AddMember("NO_OVERRIDE_ENGAGED", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideReasonEnum_ZONAL_SHIFT_ENGAGED = TargetAdministrativeOverrideReasonEnum.AddMember("ZONAL_SHIFT_ENGAGED", smithyprelude.Unit)
-
-	TargetAdministrativeOverrideReasonEnum_ZONAL_SHIFT_DELEGATED_TO_DNS = TargetAdministrativeOverrideReasonEnum.AddMember("ZONAL_SHIFT_DELEGATED_TO_DNS", smithyprelude.Unit)
-
-	AdministrativeOverride_State = AdministrativeOverride.AddMember("State", TargetAdministrativeOverrideStateEnum)
-
-	AdministrativeOverride_Reason = AdministrativeOverride.AddMember("Reason", TargetAdministrativeOverrideReasonEnum)
-
-	AdministrativeOverride_Description = AdministrativeOverride.AddMember("Description", _Description)
-
-	AdvertiseTrustStoreCaNamesEnum_on = AdvertiseTrustStoreCaNamesEnum.AddMember("on", smithyprelude.Unit)
-
-	AdvertiseTrustStoreCaNamesEnum_off = AdvertiseTrustStoreCaNamesEnum.AddMember("off", smithyprelude.Unit)
-
-	AllocationIdNotFoundException_Message = AllocationIdNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_AlpnPolicyName_member = _AlpnPolicyName.AddMember("member", _AlpnPolicyValue)
-
-	ALPNPolicyNotSupportedException_Message = ALPNPolicyNotSupportedException.AddMember("Message", _ErrorDescription)
-
-	AnomalyResultEnum_ANOMALOUS = AnomalyResultEnum.AddMember("ANOMALOUS", smithyprelude.Unit)
-
-	AnomalyResultEnum_NORMAL = AnomalyResultEnum.AddMember("NORMAL", smithyprelude.Unit)
-
-	MitigationInEffectEnum_YES = MitigationInEffectEnum.AddMember("YES", smithyprelude.Unit)
-
-	MitigationInEffectEnum_NO = MitigationInEffectEnum.AddMember("NO", smithyprelude.Unit)
-
-	AnomalyDetection_Result = AnomalyDetection.AddMember("Result", AnomalyResultEnum)
-
-	AnomalyDetection_MitigationInEffect = AnomalyDetection.AddMember("MitigationInEffect", MitigationInEffectEnum)
-
-	LoadBalancerAddress_IpAddress = LoadBalancerAddress.AddMember("IpAddress", _IpAddress)
-
-	LoadBalancerAddress_AllocationId = LoadBalancerAddress.AddMember("AllocationId", _AllocationId)
-
-	LoadBalancerAddress_PrivateIPv4Address = LoadBalancerAddress.AddMember("PrivateIPv4Address", _PrivateIPv4Address)
-
-	LoadBalancerAddress_IPv6Address = LoadBalancerAddress.AddMember("IPv6Address", _IPv6Address)
-
-	_LoadBalancerAddresses_member = _LoadBalancerAddresses.AddMember("member", LoadBalancerAddress)
-
-	_SourceNatIpv6Prefixes_member = _SourceNatIpv6Prefixes.AddMember("member", _SourceNatIpv6Prefix)
-
-	AvailabilityZone_ZoneName = AvailabilityZone.AddMember("ZoneName", _ZoneName)
-
-	AvailabilityZone_SubnetId = AvailabilityZone.AddMember("SubnetId", _SubnetId)
-
-	AvailabilityZone_OutpostId = AvailabilityZone.AddMember("OutpostId", _OutpostId)
-
-	AvailabilityZone_LoadBalancerAddresses = AvailabilityZone.AddMember("LoadBalancerAddresses", _LoadBalancerAddresses)
-
-	AvailabilityZone_SourceNatIpv6Prefixes = AvailabilityZone.AddMember("SourceNatIpv6Prefixes", _SourceNatIpv6Prefixes)
-
-	AvailabilityZoneNotSupportedException_Message = AvailabilityZoneNotSupportedException.AddMember("Message", _ErrorDescription)
-
-	_AvailabilityZones_member = _AvailabilityZones.AddMember("member", AvailabilityZone)
-
-	CaCertificatesBundleNotFoundException_Message = CaCertificatesBundleNotFoundException.AddMember("Message", _ErrorDescription)
-
-	CapacityDecreaseRequestsLimitExceededException_Message = CapacityDecreaseRequestsLimitExceededException.AddMember("Message", _ErrorDescription)
-
-	CapacityReservationPendingException_Message = CapacityReservationPendingException.AddMember("Message", _ErrorDescription)
-
-	CapacityReservationStateEnum_PROVISIONED = CapacityReservationStateEnum.AddMember("PROVISIONED", smithyprelude.Unit)
-
-	CapacityReservationStateEnum_PENDING = CapacityReservationStateEnum.AddMember("PENDING", smithyprelude.Unit)
-
-	CapacityReservationStateEnum_REBALANCING = CapacityReservationStateEnum.AddMember("REBALANCING", smithyprelude.Unit)
-
-	CapacityReservationStateEnum_FAILED = CapacityReservationStateEnum.AddMember("FAILED", smithyprelude.Unit)
-
-	CapacityReservationStatus_Code = CapacityReservationStatus.AddMember("Code", CapacityReservationStateEnum)
-
-	CapacityReservationStatus_Reason = CapacityReservationStatus.AddMember("Reason", _StateReason)
-
-	CapacityUnitsLimitExceededException_Message = CapacityUnitsLimitExceededException.AddMember("Message", _ErrorDescription)
-
-	Certificate_CertificateArn = Certificate.AddMember("CertificateArn", _CertificateArn)
-
-	Certificate_IsDefault = Certificate.AddMember("IsDefault", _Default)
-
-	_CertificateList_member = _CertificateList.AddMember("member", Certificate)
-
-	CertificateNotFoundException_Message = CertificateNotFoundException.AddMember("Message", _ErrorDescription)
-
-	Cipher_Name = Cipher.AddMember("Name", _CipherName)
-
-	Cipher_Priority = Cipher.AddMember("Priority", _CipherPriority)
-
-	_Ciphers_member = _Ciphers.AddMember("member", Cipher)
-
-	ClientCertificateIdentityFilterField_SUBJECT_CN = ClientCertificateIdentityFilterField.AddMember("SUBJECT_CN", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilterField_SUBJECT_OU = ClientCertificateIdentityFilterField.AddMember("SUBJECT_OU", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilterField_SAN_DNS = ClientCertificateIdentityFilterField.AddMember("SAN_DNS", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilterField_SAN_URI = ClientCertificateIdentityFilterField.AddMember("SAN_URI", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilterAction_ACCEPT = ClientCertificateIdentityFilterAction.AddMember("ACCEPT", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilterMatchType_EXACT = ClientCertificateIdentityFilterMatchType.AddMember("EXACT", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilterMatchType_PREFIX = ClientCertificateIdentityFilterMatchType.AddMember("PREFIX", smithyprelude.Unit)
-
-	ClientCertificateIdentityFilter_Field = ClientCertificateIdentityFilter.AddMember("Field", ClientCertificateIdentityFilterField)
-
-	ClientCertificateIdentityFilter_Action = ClientCertificateIdentityFilter.AddMember("Action", ClientCertificateIdentityFilterAction)
-
-	ClientCertificateIdentityFilter_MatchType = ClientCertificateIdentityFilter.AddMember("MatchType", ClientCertificateIdentityFilterMatchType)
-
-	ClientCertificateIdentityFilter_Value = ClientCertificateIdentityFilter.AddMember("Value", _ClientCertificateIdentityFilterValue)
-
-	_ClientCertificateIdentityFilters_member = _ClientCertificateIdentityFilters.AddMember("member", ClientCertificateIdentityFilter)
-
-	DeleteAssociationSameAccountException_Message = DeleteAssociationSameAccountException.AddMember("Message", _ErrorDescription)
-
-	DescribeTargetHealthInputIncludeEnum_ANOMALY = DescribeTargetHealthInputIncludeEnum.AddMember("ANOMALY", smithyprelude.Unit)
-
-	DescribeTargetHealthInputIncludeEnum_ALL = DescribeTargetHealthInputIncludeEnum.AddMember("ALL", smithyprelude.Unit)
-
-	RevocationType_CRL = RevocationType.AddMember("CRL", smithyprelude.Unit)
-
-	DescribeTrustStoreRevocation_TrustStoreArn = DescribeTrustStoreRevocation.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	DescribeTrustStoreRevocation_RevocationId = DescribeTrustStoreRevocation.AddMember("RevocationId", _RevocationId)
-
-	DescribeTrustStoreRevocation_RevocationType = DescribeTrustStoreRevocation.AddMember("RevocationType", RevocationType)
-
-	DescribeTrustStoreRevocation_NumberOfRevokedEntries = DescribeTrustStoreRevocation.AddMember("NumberOfRevokedEntries", _NumberOfRevokedEntries)
-
-	_DescribeTrustStoreRevocationResponse_member = _DescribeTrustStoreRevocationResponse.AddMember("member", DescribeTrustStoreRevocation)
-
-	DuplicateListenerException_Message = DuplicateListenerException.AddMember("Message", _ErrorDescription)
-
-	DuplicateLoadBalancerNameException_Message = DuplicateLoadBalancerNameException.AddMember("Message", _ErrorDescription)
-
-	DuplicateTagKeysException_Message = DuplicateTagKeysException.AddMember("Message", _ErrorDescription)
-
-	DuplicateTargetGroupNameException_Message = DuplicateTargetGroupNameException.AddMember("Message", _ErrorDescription)
-
-	DuplicateTrustStoreNameException_Message = DuplicateTrustStoreNameException.AddMember("Message", _ErrorDescription)
-
-	EnablePrefixForIpv6SourceNatEnum_ON = EnablePrefixForIpv6SourceNatEnum.AddMember("ON", smithyprelude.Unit)
-
-	EnablePrefixForIpv6SourceNatEnum_OFF = EnablePrefixForIpv6SourceNatEnum.AddMember("OFF", smithyprelude.Unit)
-
-	EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum_on = EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum.AddMember("on", smithyprelude.Unit)
-
-	EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum_off = EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum.AddMember("off", smithyprelude.Unit)
-
-	HealthUnavailableException_Message = HealthUnavailableException.AddMember("Message", _ErrorDescription)
-
-	_ListOfString_member = _ListOfString.AddMember("member", _StringValue)
-
-	HostHeaderConditionConfig_Values = HostHeaderConditionConfig.AddMember("Values", _ListOfString)
-
-	HostHeaderConditionConfig_RegexValues = HostHeaderConditionConfig.AddMember("RegexValues", _ListOfString)
-
-	RewriteConfig_Regex = RewriteConfig.AddMember("Regex", _StringValue)
-
-	RewriteConfig_Replace = RewriteConfig.AddMember("Replace", _StringValue)
-
-	_RewriteConfigList_member = _RewriteConfigList.AddMember("member", RewriteConfig)
-
-	HostHeaderRewriteConfig_Rewrites = HostHeaderRewriteConfig.AddMember("Rewrites", _RewriteConfigList)
-
-	HttpHeaderConditionConfig_HttpHeaderName = HttpHeaderConditionConfig.AddMember("HttpHeaderName", _HttpHeaderConditionName)
-
-	HttpHeaderConditionConfig_Values = HttpHeaderConditionConfig.AddMember("Values", _ListOfString)
-
-	HttpHeaderConditionConfig_RegexValues = HttpHeaderConditionConfig.AddMember("RegexValues", _ListOfString)
-
-	HttpRequestMethodConditionConfig_Values = HttpRequestMethodConditionConfig.AddMember("Values", _ListOfString)
-
-	IncompatibleProtocolsException_Message = IncompatibleProtocolsException.AddMember("Message", _ErrorDescription)
-
-	InsufficientCapacityException_Message = InsufficientCapacityException.AddMember("Message", _ErrorDescription)
-
-	InvalidCaCertificatesBundleException_Message = InvalidCaCertificatesBundleException.AddMember("Message", _ErrorDescription)
-
-	InvalidConfigurationRequestException_Message = InvalidConfigurationRequestException.AddMember("Message", _ErrorDescription)
-
-	InvalidLoadBalancerActionException_Message = InvalidLoadBalancerActionException.AddMember("Message", _ErrorDescription)
-
-	InvalidRevocationContentException_Message = InvalidRevocationContentException.AddMember("Message", _ErrorDescription)
-
-	InvalidSchemeException_Message = InvalidSchemeException.AddMember("Message", _ErrorDescription)
-
-	InvalidSecurityGroupException_Message = InvalidSecurityGroupException.AddMember("Message", _ErrorDescription)
-
-	InvalidSubnetException_Message = InvalidSubnetException.AddMember("Message", _ErrorDescription)
-
-	InvalidTargetException_Message = InvalidTargetException.AddMember("Message", _ErrorDescription)
-
-	IpAddressType_IPV4 = IpAddressType.AddMember("IPV4", smithyprelude.Unit)
-
-	IpAddressType_DUALSTACK = IpAddressType.AddMember("DUALSTACK", smithyprelude.Unit)
-
-	IpAddressType_DUALSTACK_WITHOUT_PUBLIC_IPV4 = IpAddressType.AddMember("DUALSTACK_WITHOUT_PUBLIC_IPV4", smithyprelude.Unit)
-
-	IpamPools_Ipv4IpamPoolId = IpamPools.AddMember("Ipv4IpamPoolId", _IpamPoolId)
-
-	Limit_Name = Limit.AddMember("Name", _Name)
-
-	Limit_Max = Limit.AddMember("Max", _Max)
-
-	_Limits_member = _Limits.AddMember("member", Limit)
-
-	ProtocolEnum_HTTP = ProtocolEnum.AddMember("HTTP", smithyprelude.Unit)
-
-	ProtocolEnum_HTTPS = ProtocolEnum.AddMember("HTTPS", smithyprelude.Unit)
-
-	ProtocolEnum_TCP = ProtocolEnum.AddMember("TCP", smithyprelude.Unit)
-
-	ProtocolEnum_TLS = ProtocolEnum.AddMember("TLS", smithyprelude.Unit)
-
-	ProtocolEnum_UDP = ProtocolEnum.AddMember("UDP", smithyprelude.Unit)
-
-	ProtocolEnum_TCP_UDP = ProtocolEnum.AddMember("TCP_UDP", smithyprelude.Unit)
-
-	ProtocolEnum_GENEVE = ProtocolEnum.AddMember("GENEVE", smithyprelude.Unit)
-
-	ProtocolEnum_QUIC = ProtocolEnum.AddMember("QUIC", smithyprelude.Unit)
-
-	ProtocolEnum_TCP_QUIC = ProtocolEnum.AddMember("TCP_QUIC", smithyprelude.Unit)
-
-	TrustStoreAssociationStatusEnum_ACTIVE = TrustStoreAssociationStatusEnum.AddMember("ACTIVE", smithyprelude.Unit)
-
-	TrustStoreAssociationStatusEnum_REMOVED = TrustStoreAssociationStatusEnum.AddMember("REMOVED", smithyprelude.Unit)
-
-	MutualAuthenticationAttributes_Mode = MutualAuthenticationAttributes.AddMember("Mode", _Mode)
-
-	MutualAuthenticationAttributes_TrustStoreArn = MutualAuthenticationAttributes.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	MutualAuthenticationAttributes_IgnoreClientCertificateExpiry = MutualAuthenticationAttributes.AddMember("IgnoreClientCertificateExpiry", _IgnoreClientCertificateExpiry)
-
-	MutualAuthenticationAttributes_TrustStoreAssociationStatus = MutualAuthenticationAttributes.AddMember("TrustStoreAssociationStatus", TrustStoreAssociationStatusEnum)
-
-	MutualAuthenticationAttributes_AdvertiseTrustStoreCaNames = MutualAuthenticationAttributes.AddMember("AdvertiseTrustStoreCaNames", AdvertiseTrustStoreCaNamesEnum)
-
-	MutualAuthenticationAttributes_ClientCertificateIdentityFilters = MutualAuthenticationAttributes.AddMember("ClientCertificateIdentityFilters", _ClientCertificateIdentityFilters)
-
-	Listener_ListenerArn = Listener.AddMember("ListenerArn", _ListenerArn)
-
-	Listener_LoadBalancerArn = Listener.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	Listener_Port = Listener.AddMember("Port", _Port)
-
-	Listener_Protocol = Listener.AddMember("Protocol", ProtocolEnum)
-
-	Listener_Certificates = Listener.AddMember("Certificates", _CertificateList)
-
-	Listener_SslPolicy = Listener.AddMember("SslPolicy", _SslPolicyName)
-
-	Listener_DefaultActions = Listener.AddMember("DefaultActions", _Actions)
-
-	Listener_AlpnPolicy = Listener.AddMember("AlpnPolicy", _AlpnPolicyName)
-
-	Listener_MutualAuthentication = Listener.AddMember("MutualAuthentication", MutualAuthenticationAttributes)
-
-	_ListenerArns_member = _ListenerArns.AddMember("member", _ListenerArn)
-
-	ListenerAttribute_Key = ListenerAttribute.AddMember("Key", _ListenerAttributeKey)
-
-	ListenerAttribute_Value = ListenerAttribute.AddMember("Value", _ListenerAttributeValue)
-
-	_ListenerAttributes_member = _ListenerAttributes.AddMember("member", ListenerAttribute)
-
-	ListenerNotFoundException_Message = ListenerNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_Listeners_member = _Listeners.AddMember("member", Listener)
-
-	_ListOfDescribeTargetHealthIncludeOptions_member = _ListOfDescribeTargetHealthIncludeOptions.AddMember("member", DescribeTargetHealthInputIncludeEnum)
-
-	LoadBalancerSchemeEnum_INTERNET_FACING = LoadBalancerSchemeEnum.AddMember("INTERNET_FACING", smithyprelude.Unit)
-
-	LoadBalancerSchemeEnum_INTERNAL = LoadBalancerSchemeEnum.AddMember("INTERNAL", smithyprelude.Unit)
-
-	LoadBalancerStateEnum_ACTIVE = LoadBalancerStateEnum.AddMember("ACTIVE", smithyprelude.Unit)
-
-	LoadBalancerStateEnum_PROVISIONING = LoadBalancerStateEnum.AddMember("PROVISIONING", smithyprelude.Unit)
-
-	LoadBalancerStateEnum_ACTIVE_IMPAIRED = LoadBalancerStateEnum.AddMember("ACTIVE_IMPAIRED", smithyprelude.Unit)
-
-	LoadBalancerStateEnum_FAILED = LoadBalancerStateEnum.AddMember("FAILED", smithyprelude.Unit)
-
-	LoadBalancerState_Code = LoadBalancerState.AddMember("Code", LoadBalancerStateEnum)
-
-	LoadBalancerState_Reason = LoadBalancerState.AddMember("Reason", _StateReason)
-
-	LoadBalancerTypeEnum_APPLICATION = LoadBalancerTypeEnum.AddMember("APPLICATION", smithyprelude.Unit)
-
-	LoadBalancerTypeEnum_NETWORK = LoadBalancerTypeEnum.AddMember("NETWORK", smithyprelude.Unit)
-
-	LoadBalancerTypeEnum_GATEWAY = LoadBalancerTypeEnum.AddMember("GATEWAY", smithyprelude.Unit)
-
-	_SecurityGroups_member = _SecurityGroups.AddMember("member", _SecurityGroupId)
-
-	LoadBalancer_LoadBalancerArn = LoadBalancer.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	LoadBalancer_DNSName = LoadBalancer.AddMember("DNSName", _DNSName)
-
-	LoadBalancer_CanonicalHostedZoneId = LoadBalancer.AddMember("CanonicalHostedZoneId", _CanonicalHostedZoneId)
-
-	LoadBalancer_CreatedTime = LoadBalancer.AddMember("CreatedTime", _CreatedTime)
-
-	LoadBalancer_LoadBalancerName = LoadBalancer.AddMember("LoadBalancerName", _LoadBalancerName)
-
-	LoadBalancer_Scheme = LoadBalancer.AddMember("Scheme", LoadBalancerSchemeEnum)
-
-	LoadBalancer_VpcId = LoadBalancer.AddMember("VpcId", _VpcId)
-
-	LoadBalancer_State = LoadBalancer.AddMember("State", LoadBalancerState)
-
-	LoadBalancer_Type = LoadBalancer.AddMember("Type", LoadBalancerTypeEnum)
-
-	LoadBalancer_AvailabilityZones = LoadBalancer.AddMember("AvailabilityZones", _AvailabilityZones)
-
-	LoadBalancer_SecurityGroups = LoadBalancer.AddMember("SecurityGroups", _SecurityGroups)
-
-	LoadBalancer_IpAddressType = LoadBalancer.AddMember("IpAddressType", IpAddressType)
-
-	LoadBalancer_CustomerOwnedIpv4Pool = LoadBalancer.AddMember("CustomerOwnedIpv4Pool", _CustomerOwnedIpv4Pool)
-
-	LoadBalancer_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = LoadBalancer.AddMember("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic", _EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic)
-
-	LoadBalancer_EnablePrefixForIpv6SourceNat = LoadBalancer.AddMember("EnablePrefixForIpv6SourceNat", EnablePrefixForIpv6SourceNatEnum)
-
-	LoadBalancer_IpamPools = LoadBalancer.AddMember("IpamPools", IpamPools)
-
-	_LoadBalancerArns_member = _LoadBalancerArns.AddMember("member", _LoadBalancerArn)
-
-	LoadBalancerAttribute_Key = LoadBalancerAttribute.AddMember("Key", _LoadBalancerAttributeKey)
-
-	LoadBalancerAttribute_Value = LoadBalancerAttribute.AddMember("Value", _LoadBalancerAttributeValue)
-
-	_LoadBalancerAttributes_member = _LoadBalancerAttributes.AddMember("member", LoadBalancerAttribute)
-
-	_LoadBalancerNames_member = _LoadBalancerNames.AddMember("member", _LoadBalancerName)
-
-	LoadBalancerNotFoundException_Message = LoadBalancerNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_LoadBalancers_member = _LoadBalancers.AddMember("member", LoadBalancer)
-
-	Matcher_HttpCode = Matcher.AddMember("HttpCode", _HttpCode)
-
-	Matcher_GrpcCode = Matcher.AddMember("GrpcCode", _GrpcCode)
-
-	MinimumLoadBalancerCapacity_CapacityUnits = MinimumLoadBalancerCapacity.AddMember("CapacityUnits", _CapacityUnits)
-
-	OperationNotPermittedException_Message = OperationNotPermittedException.AddMember("Message", _ErrorDescription)
-
-	PathPatternConditionConfig_Values = PathPatternConditionConfig.AddMember("Values", _ListOfString)
-
-	PathPatternConditionConfig_RegexValues = PathPatternConditionConfig.AddMember("RegexValues", _ListOfString)
-
-	PriorityInUseException_Message = PriorityInUseException.AddMember("Message", _ErrorDescription)
-
-	PriorRequestNotCompleteException_Message = PriorRequestNotCompleteException.AddMember("Message", _ErrorDescription)
-
-	QueryStringKeyValuePair_Key = QueryStringKeyValuePair.AddMember("Key", _StringValue)
-
-	QueryStringKeyValuePair_Value = QueryStringKeyValuePair.AddMember("Value", _StringValue)
-
-	_QueryStringKeyValuePairList_member = _QueryStringKeyValuePairList.AddMember("member", QueryStringKeyValuePair)
-
-	QueryStringConditionConfig_Values = QueryStringConditionConfig.AddMember("Values", _QueryStringKeyValuePairList)
-
-	RemoveIpamPoolEnum_ipv4 = RemoveIpamPoolEnum.AddMember("ipv4", smithyprelude.Unit)
-
-	_RemoveIpamPools_member = _RemoveIpamPools.AddMember("member", RemoveIpamPoolEnum)
-
-	_ResourceArns_member = _ResourceArns.AddMember("member", _ResourceArn)
-
-	ResourceInUseException_Message = ResourceInUseException.AddMember("Message", _ErrorDescription)
-
-	ResourceNotFoundException_Message = ResourceNotFoundException.AddMember("Message", _ErrorDescription)
-
-	RevocationContent_S3Bucket = RevocationContent.AddMember("S3Bucket", _S3Bucket)
-
-	RevocationContent_S3Key = RevocationContent.AddMember("S3Key", _S3Key)
-
-	RevocationContent_S3ObjectVersion = RevocationContent.AddMember("S3ObjectVersion", _S3ObjectVersion)
-
-	RevocationContent_RevocationType = RevocationContent.AddMember("RevocationType", RevocationType)
-
-	RevocationContentNotFoundException_Message = RevocationContentNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_RevocationContents_member = _RevocationContents.AddMember("member", RevocationContent)
-
-	RevocationIdNotFoundException_Message = RevocationIdNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_RevocationIds_member = _RevocationIds.AddMember("member", _RevocationId)
-
-	SourceIpAddressTypeEnum_IPV4 = SourceIpAddressTypeEnum.AddMember("IPV4", smithyprelude.Unit)
-
-	SourceIpAddressTypeEnum_IPV6 = SourceIpAddressTypeEnum.AddMember("IPV6", smithyprelude.Unit)
-
-	SourceIpConditionConfig_Values = SourceIpConditionConfig.AddMember("Values", _ListOfString)
-
-	SourceIpConditionConfig_IpAddressType = SourceIpConditionConfig.AddMember("IpAddressType", SourceIpAddressTypeEnum)
-
-	RuleCondition_Field = RuleCondition.AddMember("Field", _ConditionFieldName)
-
-	RuleCondition_Values = RuleCondition.AddMember("Values", _ListOfString)
-
-	RuleCondition_HostHeaderConfig = RuleCondition.AddMember("HostHeaderConfig", HostHeaderConditionConfig)
-
-	RuleCondition_PathPatternConfig = RuleCondition.AddMember("PathPatternConfig", PathPatternConditionConfig)
-
-	RuleCondition_HttpHeaderConfig = RuleCondition.AddMember("HttpHeaderConfig", HttpHeaderConditionConfig)
-
-	RuleCondition_QueryStringConfig = RuleCondition.AddMember("QueryStringConfig", QueryStringConditionConfig)
-
-	RuleCondition_HttpRequestMethodConfig = RuleCondition.AddMember("HttpRequestMethodConfig", HttpRequestMethodConditionConfig)
-
-	RuleCondition_SourceIpConfig = RuleCondition.AddMember("SourceIpConfig", SourceIpConditionConfig)
-
-	RuleCondition_RegexValues = RuleCondition.AddMember("RegexValues", _ListOfString)
-
-	_RuleConditionList_member = _RuleConditionList.AddMember("member", RuleCondition)
-
-	TransformTypeEnum_HOST_HEADER_REWRITE = TransformTypeEnum.AddMember("HOST_HEADER_REWRITE", smithyprelude.Unit)
-
-	TransformTypeEnum_URL_REWRITE = TransformTypeEnum.AddMember("URL_REWRITE", smithyprelude.Unit)
-
-	UrlRewriteConfig_Rewrites = UrlRewriteConfig.AddMember("Rewrites", _RewriteConfigList)
-
-	RuleTransform_Type = RuleTransform.AddMember("Type", TransformTypeEnum)
-
-	RuleTransform_HostHeaderRewriteConfig = RuleTransform.AddMember("HostHeaderRewriteConfig", HostHeaderRewriteConfig)
-
-	RuleTransform_UrlRewriteConfig = RuleTransform.AddMember("UrlRewriteConfig", UrlRewriteConfig)
-
-	_RuleTransformList_member = _RuleTransformList.AddMember("member", RuleTransform)
-
-	Rule_RuleArn = Rule.AddMember("RuleArn", _RuleArn)
-
-	Rule_Priority = Rule.AddMember("Priority", _String)
-
-	Rule_Conditions = Rule.AddMember("Conditions", _RuleConditionList)
-
-	Rule_Actions = Rule.AddMember("Actions", _Actions)
-
-	Rule_IsDefault = Rule.AddMember("IsDefault", _IsDefault)
-
-	Rule_Transforms = Rule.AddMember("Transforms", _RuleTransformList)
-
-	_RuleArns_member = _RuleArns.AddMember("member", _RuleArn)
-
-	RuleNotFoundException_Message = RuleNotFoundException.AddMember("Message", _ErrorDescription)
-
-	RulePriorityPair_RuleArn = RulePriorityPair.AddMember("RuleArn", _RuleArn)
-
-	RulePriorityPair_Priority = RulePriorityPair.AddMember("Priority", _RulePriority)
-
-	_RulePriorityList_member = _RulePriorityList.AddMember("member", RulePriorityPair)
-
-	_Rules_member = _Rules.AddMember("member", Rule)
-
-	_SslProtocols_member = _SslProtocols.AddMember("member", _SslProtocol)
-
-	SslPolicy_SslProtocols = SslPolicy.AddMember("SslProtocols", _SslProtocols)
-
-	SslPolicy_Ciphers = SslPolicy.AddMember("Ciphers", _Ciphers)
-
-	SslPolicy_Name = SslPolicy.AddMember("Name", _SslPolicyName)
-
-	SslPolicy_SupportedLoadBalancerTypes = SslPolicy.AddMember("SupportedLoadBalancerTypes", _ListOfString)
-
-	_SslPolicies_member = _SslPolicies.AddMember("member", SslPolicy)
-
-	_SslPolicyNames_member = _SslPolicyNames.AddMember("member", _SslPolicyName)
-
-	SSLPolicyNotFoundException_Message = SSLPolicyNotFoundException.AddMember("Message", _ErrorDescription)
-
-	SubnetMapping_SubnetId = SubnetMapping.AddMember("SubnetId", _SubnetId)
-
-	SubnetMapping_AllocationId = SubnetMapping.AddMember("AllocationId", _AllocationId)
-
-	SubnetMapping_PrivateIPv4Address = SubnetMapping.AddMember("PrivateIPv4Address", _PrivateIPv4Address)
-
-	SubnetMapping_IPv6Address = SubnetMapping.AddMember("IPv6Address", _IPv6Address)
-
-	SubnetMapping_SourceNatIpv6Prefix = SubnetMapping.AddMember("SourceNatIpv6Prefix", _SourceNatIpv6Prefix)
-
-	_SubnetMappings_member = _SubnetMappings.AddMember("member", SubnetMapping)
-
-	SubnetNotFoundException_Message = SubnetNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_Subnets_member = _Subnets.AddMember("member", _SubnetId)
-
-	Tag_Key = Tag.AddMember("Key", _TagKey)
-
-	Tag_Value = Tag.AddMember("Value", _TagValue)
-
-	_TagList_member = _TagList.AddMember("member", Tag)
-
-	TagDescription_ResourceArn = TagDescription.AddMember("ResourceArn", _ResourceArn)
-
-	TagDescription_Tags = TagDescription.AddMember("Tags", _TagList)
-
-	_TagDescriptions_member = _TagDescriptions.AddMember("member", TagDescription)
-
-	_TagKeys_member = _TagKeys.AddMember("member", _TagKey)
-
-	TargetDescription_Id = TargetDescription.AddMember("Id", _TargetId)
-
-	TargetDescription_Port = TargetDescription.AddMember("Port", _Port)
-
-	TargetDescription_AvailabilityZone = TargetDescription.AddMember("AvailabilityZone", _ZoneName)
-
-	TargetDescription_QuicServerId = TargetDescription.AddMember("QuicServerId", _QuicServerId)
-
-	_TargetDescriptions_member = _TargetDescriptions.AddMember("member", TargetDescription)
-
-	TargetTypeEnum_INSTANCE = TargetTypeEnum.AddMember("INSTANCE", smithyprelude.Unit)
-
-	TargetTypeEnum_IP = TargetTypeEnum.AddMember("IP", smithyprelude.Unit)
-
-	TargetTypeEnum_LAMBDA = TargetTypeEnum.AddMember("LAMBDA", smithyprelude.Unit)
-
-	TargetTypeEnum_ALB = TargetTypeEnum.AddMember("ALB", smithyprelude.Unit)
-
-	TargetGroupIpAddressTypeEnum_IPV4 = TargetGroupIpAddressTypeEnum.AddMember("IPV4", smithyprelude.Unit)
-
-	TargetGroupIpAddressTypeEnum_IPV6 = TargetGroupIpAddressTypeEnum.AddMember("IPV6", smithyprelude.Unit)
-
-	TargetGroup_TargetGroupArn = TargetGroup.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	TargetGroup_TargetGroupName = TargetGroup.AddMember("TargetGroupName", _TargetGroupName)
-
-	TargetGroup_Protocol = TargetGroup.AddMember("Protocol", ProtocolEnum)
-
-	TargetGroup_Port = TargetGroup.AddMember("Port", _Port)
-
-	TargetGroup_VpcId = TargetGroup.AddMember("VpcId", _VpcId)
-
-	TargetGroup_HealthCheckProtocol = TargetGroup.AddMember("HealthCheckProtocol", ProtocolEnum)
-
-	TargetGroup_HealthCheckPort = TargetGroup.AddMember("HealthCheckPort", _HealthCheckPort)
-
-	TargetGroup_HealthCheckEnabled = TargetGroup.AddMember("HealthCheckEnabled", _HealthCheckEnabled)
-
-	TargetGroup_HealthCheckIntervalSeconds = TargetGroup.AddMember("HealthCheckIntervalSeconds", _HealthCheckIntervalSeconds)
-
-	TargetGroup_HealthCheckTimeoutSeconds = TargetGroup.AddMember("HealthCheckTimeoutSeconds", _HealthCheckTimeoutSeconds)
-
-	TargetGroup_HealthyThresholdCount = TargetGroup.AddMember("HealthyThresholdCount", _HealthCheckThresholdCount)
-
-	TargetGroup_UnhealthyThresholdCount = TargetGroup.AddMember("UnhealthyThresholdCount", _HealthCheckThresholdCount)
-
-	TargetGroup_HealthCheckPath = TargetGroup.AddMember("HealthCheckPath", _Path)
-
-	TargetGroup_Matcher = TargetGroup.AddMember("Matcher", Matcher)
-
-	TargetGroup_LoadBalancerArns = TargetGroup.AddMember("LoadBalancerArns", _LoadBalancerArns)
-
-	TargetGroup_TargetType = TargetGroup.AddMember("TargetType", TargetTypeEnum)
-
-	TargetGroup_ProtocolVersion = TargetGroup.AddMember("ProtocolVersion", _ProtocolVersion)
-
-	TargetGroup_IpAddressType = TargetGroup.AddMember("IpAddressType", TargetGroupIpAddressTypeEnum)
-
-	TargetGroup_TargetControlPort = TargetGroup.AddMember("TargetControlPort", _TargetControlPort)
-
-	_TargetGroupArns_member = _TargetGroupArns.AddMember("member", _TargetGroupArn)
-
-	TargetGroupAssociationLimitException_Message = TargetGroupAssociationLimitException.AddMember("Message", _ErrorDescription)
-
-	TargetGroupAttribute_Key = TargetGroupAttribute.AddMember("Key", _TargetGroupAttributeKey)
-
-	TargetGroupAttribute_Value = TargetGroupAttribute.AddMember("Value", _TargetGroupAttributeValue)
-
-	_TargetGroupAttributes_member = _TargetGroupAttributes.AddMember("member", TargetGroupAttribute)
-
-	_TargetGroupNames_member = _TargetGroupNames.AddMember("member", _TargetGroupName)
-
-	TargetGroupNotFoundException_Message = TargetGroupNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_TargetGroups_member = _TargetGroups.AddMember("member", TargetGroup)
-
-	TargetHealthStateEnum_INITIAL = TargetHealthStateEnum.AddMember("INITIAL", smithyprelude.Unit)
-
-	TargetHealthStateEnum_HEALTHY = TargetHealthStateEnum.AddMember("HEALTHY", smithyprelude.Unit)
-
-	TargetHealthStateEnum_UNHEALTHY = TargetHealthStateEnum.AddMember("UNHEALTHY", smithyprelude.Unit)
-
-	TargetHealthStateEnum_UNHEALTHY_DRAINING = TargetHealthStateEnum.AddMember("UNHEALTHY_DRAINING", smithyprelude.Unit)
-
-	TargetHealthStateEnum_UNUSED = TargetHealthStateEnum.AddMember("UNUSED", smithyprelude.Unit)
-
-	TargetHealthStateEnum_DRAINING = TargetHealthStateEnum.AddMember("DRAINING", smithyprelude.Unit)
-
-	TargetHealthStateEnum_UNAVAILABLE = TargetHealthStateEnum.AddMember("UNAVAILABLE", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_REGISTRATION_IN_PROGRESS = TargetHealthReasonEnum.AddMember("REGISTRATION_IN_PROGRESS", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_INITIAL_HEALTH_CHECKING = TargetHealthReasonEnum.AddMember("INITIAL_HEALTH_CHECKING", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_RESPONSE_CODE_MISMATCH = TargetHealthReasonEnum.AddMember("RESPONSE_CODE_MISMATCH", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_TIMEOUT = TargetHealthReasonEnum.AddMember("TIMEOUT", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_FAILED_HEALTH_CHECKS = TargetHealthReasonEnum.AddMember("FAILED_HEALTH_CHECKS", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_NOT_REGISTERED = TargetHealthReasonEnum.AddMember("NOT_REGISTERED", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_NOT_IN_USE = TargetHealthReasonEnum.AddMember("NOT_IN_USE", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_DEREGISTRATION_IN_PROGRESS = TargetHealthReasonEnum.AddMember("DEREGISTRATION_IN_PROGRESS", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_INVALID_STATE = TargetHealthReasonEnum.AddMember("INVALID_STATE", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_IP_UNUSABLE = TargetHealthReasonEnum.AddMember("IP_UNUSABLE", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_HEALTH_CHECK_DISABLED = TargetHealthReasonEnum.AddMember("HEALTH_CHECK_DISABLED", smithyprelude.Unit)
-
-	TargetHealthReasonEnum_INTERNAL_ERROR = TargetHealthReasonEnum.AddMember("INTERNAL_ERROR", smithyprelude.Unit)
-
-	TargetHealth_State = TargetHealth.AddMember("State", TargetHealthStateEnum)
-
-	TargetHealth_Reason = TargetHealth.AddMember("Reason", TargetHealthReasonEnum)
-
-	TargetHealth_Description = TargetHealth.AddMember("Description", _Description)
-
-	TargetHealthDescription_Target = TargetHealthDescription.AddMember("Target", TargetDescription)
-
-	TargetHealthDescription_HealthCheckPort = TargetHealthDescription.AddMember("HealthCheckPort", _HealthCheckPort)
-
-	TargetHealthDescription_TargetHealth = TargetHealthDescription.AddMember("TargetHealth", TargetHealth)
-
-	TargetHealthDescription_AnomalyDetection = TargetHealthDescription.AddMember("AnomalyDetection", AnomalyDetection)
-
-	TargetHealthDescription_AdministrativeOverride = TargetHealthDescription.AddMember("AdministrativeOverride", AdministrativeOverride)
-
-	_TargetHealthDescriptions_member = _TargetHealthDescriptions.AddMember("member", TargetHealthDescription)
-
-	TooManyActionsException_Message = TooManyActionsException.AddMember("Message", _ErrorDescription)
-
-	TooManyCertificatesException_Message = TooManyCertificatesException.AddMember("Message", _ErrorDescription)
-
-	TooManyListenersException_Message = TooManyListenersException.AddMember("Message", _ErrorDescription)
-
-	TooManyLoadBalancersException_Message = TooManyLoadBalancersException.AddMember("Message", _ErrorDescription)
-
-	TooManyRegistrationsForTargetIdException_Message = TooManyRegistrationsForTargetIdException.AddMember("Message", _ErrorDescription)
-
-	TooManyRulesException_Message = TooManyRulesException.AddMember("Message", _ErrorDescription)
-
-	TooManyTagsException_Message = TooManyTagsException.AddMember("Message", _ErrorDescription)
-
-	TooManyTargetGroupsException_Message = TooManyTargetGroupsException.AddMember("Message", _ErrorDescription)
-
-	TooManyTargetsException_Message = TooManyTargetsException.AddMember("Message", _ErrorDescription)
-
-	TooManyTrustStoreRevocationEntriesException_Message = TooManyTrustStoreRevocationEntriesException.AddMember("Message", _ErrorDescription)
-
-	TooManyTrustStoresException_Message = TooManyTrustStoresException.AddMember("Message", _ErrorDescription)
-
-	TooManyUniqueTargetGroupsPerLoadBalancerException_Message = TooManyUniqueTargetGroupsPerLoadBalancerException.AddMember("Message", _ErrorDescription)
-
-	TrustStoreStatus_ACTIVE = TrustStoreStatus.AddMember("ACTIVE", smithyprelude.Unit)
-
-	TrustStoreStatus_CREATING = TrustStoreStatus.AddMember("CREATING", smithyprelude.Unit)
-
-	TrustStore_Name = TrustStore.AddMember("Name", _TrustStoreName)
-
-	TrustStore_TrustStoreArn = TrustStore.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	TrustStore_Status = TrustStore.AddMember("Status", TrustStoreStatus)
-
-	TrustStore_NumberOfCaCertificates = TrustStore.AddMember("NumberOfCaCertificates", _NumberOfCaCertificates)
-
-	TrustStore_TotalRevokedEntries = TrustStore.AddMember("TotalRevokedEntries", _TotalRevokedEntries)
-
-	_TrustStoreArns_member = _TrustStoreArns.AddMember("member", _TrustStoreArn)
-
-	TrustStoreAssociation_ResourceArn = TrustStoreAssociation.AddMember("ResourceArn", _TrustStoreAssociationResourceArn)
-
-	TrustStoreAssociationNotFoundException_Message = TrustStoreAssociationNotFoundException.AddMember("Message", _ErrorDescription)
-
-	_TrustStoreAssociations_member = _TrustStoreAssociations.AddMember("member", TrustStoreAssociation)
-
-	TrustStoreInUseException_Message = TrustStoreInUseException.AddMember("Message", _ErrorDescription)
-
-	_TrustStoreNames_member = _TrustStoreNames.AddMember("member", _TrustStoreName)
-
-	TrustStoreNotFoundException_Message = TrustStoreNotFoundException.AddMember("Message", _ErrorDescription)
-
-	TrustStoreNotReadyException_Message = TrustStoreNotReadyException.AddMember("Message", _ErrorDescription)
-
-	TrustStoreRevocation_TrustStoreArn = TrustStoreRevocation.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	TrustStoreRevocation_RevocationId = TrustStoreRevocation.AddMember("RevocationId", _RevocationId)
-
-	TrustStoreRevocation_RevocationType = TrustStoreRevocation.AddMember("RevocationType", RevocationType)
-
-	TrustStoreRevocation_NumberOfRevokedEntries = TrustStoreRevocation.AddMember("NumberOfRevokedEntries", _NumberOfRevokedEntries)
-
-	_TrustStoreRevocations_member = _TrustStoreRevocations.AddMember("member", TrustStoreRevocation)
-
-	_TrustStores_member = _TrustStores.AddMember("member", TrustStore)
-
-	UnsupportedProtocolException_Message = UnsupportedProtocolException.AddMember("Message", _ErrorDescription)
-
-	ZonalCapacityReservationState_State = ZonalCapacityReservationState.AddMember("State", CapacityReservationStatus)
-
-	ZonalCapacityReservationState_AvailabilityZone = ZonalCapacityReservationState.AddMember("AvailabilityZone", _ZoneName)
-
-	ZonalCapacityReservationState_EffectiveCapacityUnits = ZonalCapacityReservationState.AddMember("EffectiveCapacityUnits", _CapacityUnitsDouble)
-
-	_ZonalCapacityReservationStates_member = _ZonalCapacityReservationStates.AddMember("member", ZonalCapacityReservationState)
-
-	AddListenerCertificatesInput_ListenerArn = AddListenerCertificatesInput.AddMember("ListenerArn", _ListenerArn)
-
-	AddListenerCertificatesInput_Certificates = AddListenerCertificatesInput.AddMember("Certificates", _CertificateList)
-
-	AddListenerCertificatesOutput_Certificates = AddListenerCertificatesOutput.AddMember("Certificates", _CertificateList)
-
-	AddTagsInput_ResourceArns = AddTagsInput.AddMember("ResourceArns", _ResourceArns)
-
-	AddTagsInput_Tags = AddTagsInput.AddMember("Tags", _TagList)
-
-	AddTrustStoreRevocationsInput_TrustStoreArn = AddTrustStoreRevocationsInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	AddTrustStoreRevocationsInput_RevocationContents = AddTrustStoreRevocationsInput.AddMember("RevocationContents", _RevocationContents)
-
-	AddTrustStoreRevocationsOutput_TrustStoreRevocations = AddTrustStoreRevocationsOutput.AddMember("TrustStoreRevocations", _TrustStoreRevocations)
-
-	CreateListenerInput_LoadBalancerArn = CreateListenerInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	CreateListenerInput_Protocol = CreateListenerInput.AddMember("Protocol", ProtocolEnum)
-
-	CreateListenerInput_Port = CreateListenerInput.AddMember("Port", _Port)
-
-	CreateListenerInput_SslPolicy = CreateListenerInput.AddMember("SslPolicy", _SslPolicyName)
-
-	CreateListenerInput_Certificates = CreateListenerInput.AddMember("Certificates", _CertificateList)
-
-	CreateListenerInput_DefaultActions = CreateListenerInput.AddMember("DefaultActions", _Actions)
-
-	CreateListenerInput_AlpnPolicy = CreateListenerInput.AddMember("AlpnPolicy", _AlpnPolicyName)
-
-	CreateListenerInput_Tags = CreateListenerInput.AddMember("Tags", _TagList)
-
-	CreateListenerInput_MutualAuthentication = CreateListenerInput.AddMember("MutualAuthentication", MutualAuthenticationAttributes)
-
-	CreateListenerOutput_Listeners = CreateListenerOutput.AddMember("Listeners", _Listeners)
-
-	CreateLoadBalancerInput_Name = CreateLoadBalancerInput.AddMember("Name", _LoadBalancerName)
-
-	CreateLoadBalancerInput_Subnets = CreateLoadBalancerInput.AddMember("Subnets", _Subnets)
-
-	CreateLoadBalancerInput_SubnetMappings = CreateLoadBalancerInput.AddMember("SubnetMappings", _SubnetMappings)
-
-	CreateLoadBalancerInput_SecurityGroups = CreateLoadBalancerInput.AddMember("SecurityGroups", _SecurityGroups)
-
-	CreateLoadBalancerInput_Scheme = CreateLoadBalancerInput.AddMember("Scheme", LoadBalancerSchemeEnum)
-
-	CreateLoadBalancerInput_Tags = CreateLoadBalancerInput.AddMember("Tags", _TagList)
-
-	CreateLoadBalancerInput_Type = CreateLoadBalancerInput.AddMember("Type", LoadBalancerTypeEnum)
-
-	CreateLoadBalancerInput_IpAddressType = CreateLoadBalancerInput.AddMember("IpAddressType", IpAddressType)
-
-	CreateLoadBalancerInput_CustomerOwnedIpv4Pool = CreateLoadBalancerInput.AddMember("CustomerOwnedIpv4Pool", _CustomerOwnedIpv4Pool)
-
-	CreateLoadBalancerInput_EnablePrefixForIpv6SourceNat = CreateLoadBalancerInput.AddMember("EnablePrefixForIpv6SourceNat", EnablePrefixForIpv6SourceNatEnum)
-
-	CreateLoadBalancerInput_IpamPools = CreateLoadBalancerInput.AddMember("IpamPools", IpamPools)
-
-	CreateLoadBalancerOutput_LoadBalancers = CreateLoadBalancerOutput.AddMember("LoadBalancers", _LoadBalancers)
-
-	CreateRuleInput_ListenerArn = CreateRuleInput.AddMember("ListenerArn", _ListenerArn)
-
-	CreateRuleInput_Conditions = CreateRuleInput.AddMember("Conditions", _RuleConditionList)
-
-	CreateRuleInput_Priority = CreateRuleInput.AddMember("Priority", _RulePriority)
-
-	CreateRuleInput_Actions = CreateRuleInput.AddMember("Actions", _Actions)
-
-	CreateRuleInput_Tags = CreateRuleInput.AddMember("Tags", _TagList)
-
-	CreateRuleInput_Transforms = CreateRuleInput.AddMember("Transforms", _RuleTransformList)
-
-	CreateRuleOutput_Rules = CreateRuleOutput.AddMember("Rules", _Rules)
-
-	CreateTargetGroupInput_Name = CreateTargetGroupInput.AddMember("Name", _TargetGroupName)
-
-	CreateTargetGroupInput_Protocol = CreateTargetGroupInput.AddMember("Protocol", ProtocolEnum)
-
-	CreateTargetGroupInput_ProtocolVersion = CreateTargetGroupInput.AddMember("ProtocolVersion", _ProtocolVersion)
-
-	CreateTargetGroupInput_Port = CreateTargetGroupInput.AddMember("Port", _Port)
-
-	CreateTargetGroupInput_VpcId = CreateTargetGroupInput.AddMember("VpcId", _VpcId)
-
-	CreateTargetGroupInput_HealthCheckProtocol = CreateTargetGroupInput.AddMember("HealthCheckProtocol", ProtocolEnum)
-
-	CreateTargetGroupInput_HealthCheckPort = CreateTargetGroupInput.AddMember("HealthCheckPort", _HealthCheckPort)
-
-	CreateTargetGroupInput_HealthCheckEnabled = CreateTargetGroupInput.AddMember("HealthCheckEnabled", _HealthCheckEnabled)
-
-	CreateTargetGroupInput_HealthCheckPath = CreateTargetGroupInput.AddMember("HealthCheckPath", _Path)
-
-	CreateTargetGroupInput_HealthCheckIntervalSeconds = CreateTargetGroupInput.AddMember("HealthCheckIntervalSeconds", _HealthCheckIntervalSeconds)
-
-	CreateTargetGroupInput_HealthCheckTimeoutSeconds = CreateTargetGroupInput.AddMember("HealthCheckTimeoutSeconds", _HealthCheckTimeoutSeconds)
-
-	CreateTargetGroupInput_HealthyThresholdCount = CreateTargetGroupInput.AddMember("HealthyThresholdCount", _HealthCheckThresholdCount)
-
-	CreateTargetGroupInput_UnhealthyThresholdCount = CreateTargetGroupInput.AddMember("UnhealthyThresholdCount", _HealthCheckThresholdCount)
-
-	CreateTargetGroupInput_Matcher = CreateTargetGroupInput.AddMember("Matcher", Matcher)
-
-	CreateTargetGroupInput_TargetType = CreateTargetGroupInput.AddMember("TargetType", TargetTypeEnum)
-
-	CreateTargetGroupInput_Tags = CreateTargetGroupInput.AddMember("Tags", _TagList)
-
-	CreateTargetGroupInput_IpAddressType = CreateTargetGroupInput.AddMember("IpAddressType", TargetGroupIpAddressTypeEnum)
-
-	CreateTargetGroupInput_TargetControlPort = CreateTargetGroupInput.AddMember("TargetControlPort", _TargetControlPort)
-
-	CreateTargetGroupOutput_TargetGroups = CreateTargetGroupOutput.AddMember("TargetGroups", _TargetGroups)
-
-	CreateTrustStoreInput_Name = CreateTrustStoreInput.AddMember("Name", _TrustStoreName)
-
-	CreateTrustStoreInput_CaCertificatesBundleS3Bucket = CreateTrustStoreInput.AddMember("CaCertificatesBundleS3Bucket", _S3Bucket)
-
-	CreateTrustStoreInput_CaCertificatesBundleS3Key = CreateTrustStoreInput.AddMember("CaCertificatesBundleS3Key", _S3Key)
-
-	CreateTrustStoreInput_CaCertificatesBundleS3ObjectVersion = CreateTrustStoreInput.AddMember("CaCertificatesBundleS3ObjectVersion", _S3ObjectVersion)
-
-	CreateTrustStoreInput_Tags = CreateTrustStoreInput.AddMember("Tags", _TagList)
-
-	CreateTrustStoreOutput_TrustStores = CreateTrustStoreOutput.AddMember("TrustStores", _TrustStores)
-
-	DeleteListenerInput_ListenerArn = DeleteListenerInput.AddMember("ListenerArn", _ListenerArn)
-
-	DeleteLoadBalancerInput_LoadBalancerArn = DeleteLoadBalancerInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	DeleteRuleInput_RuleArn = DeleteRuleInput.AddMember("RuleArn", _RuleArn)
-
-	DeleteSharedTrustStoreAssociationInput_TrustStoreArn = DeleteSharedTrustStoreAssociationInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	DeleteSharedTrustStoreAssociationInput_ResourceArn = DeleteSharedTrustStoreAssociationInput.AddMember("ResourceArn", _ResourceArn)
-
-	DeleteTargetGroupInput_TargetGroupArn = DeleteTargetGroupInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	DeleteTrustStoreInput_TrustStoreArn = DeleteTrustStoreInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	DeregisterTargetsInput_TargetGroupArn = DeregisterTargetsInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	DeregisterTargetsInput_Targets = DeregisterTargetsInput.AddMember("Targets", _TargetDescriptions)
-
-	DescribeAccountLimitsInput_Marker = DescribeAccountLimitsInput.AddMember("Marker", _Marker)
-
-	DescribeAccountLimitsInput_PageSize = DescribeAccountLimitsInput.AddMember("PageSize", _PageSize)
-
-	DescribeAccountLimitsOutput_Limits = DescribeAccountLimitsOutput.AddMember("Limits", _Limits)
-
-	DescribeAccountLimitsOutput_NextMarker = DescribeAccountLimitsOutput.AddMember("NextMarker", _Marker)
-
-	DescribeCapacityReservationInput_LoadBalancerArn = DescribeCapacityReservationInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	DescribeCapacityReservationOutput_LastModifiedTime = DescribeCapacityReservationOutput.AddMember("LastModifiedTime", _LastModifiedTime)
-
-	DescribeCapacityReservationOutput_DecreaseRequestsRemaining = DescribeCapacityReservationOutput.AddMember("DecreaseRequestsRemaining", _DecreaseRequestsRemaining)
-
-	DescribeCapacityReservationOutput_MinimumLoadBalancerCapacity = DescribeCapacityReservationOutput.AddMember("MinimumLoadBalancerCapacity", MinimumLoadBalancerCapacity)
-
-	DescribeCapacityReservationOutput_CapacityReservationState = DescribeCapacityReservationOutput.AddMember("CapacityReservationState", _ZonalCapacityReservationStates)
-
-	DescribeListenerAttributesInput_ListenerArn = DescribeListenerAttributesInput.AddMember("ListenerArn", _ListenerArn)
-
-	DescribeListenerAttributesOutput_Attributes = DescribeListenerAttributesOutput.AddMember("Attributes", _ListenerAttributes)
-
-	DescribeListenerCertificatesInput_ListenerArn = DescribeListenerCertificatesInput.AddMember("ListenerArn", _ListenerArn)
-
-	DescribeListenerCertificatesInput_Marker = DescribeListenerCertificatesInput.AddMember("Marker", _Marker)
-
-	DescribeListenerCertificatesInput_PageSize = DescribeListenerCertificatesInput.AddMember("PageSize", _PageSize)
-
-	DescribeListenerCertificatesOutput_Certificates = DescribeListenerCertificatesOutput.AddMember("Certificates", _CertificateList)
-
-	DescribeListenerCertificatesOutput_NextMarker = DescribeListenerCertificatesOutput.AddMember("NextMarker", _Marker)
-
-	DescribeListenersInput_LoadBalancerArn = DescribeListenersInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	DescribeListenersInput_ListenerArns = DescribeListenersInput.AddMember("ListenerArns", _ListenerArns)
-
-	DescribeListenersInput_Marker = DescribeListenersInput.AddMember("Marker", _Marker)
-
-	DescribeListenersInput_PageSize = DescribeListenersInput.AddMember("PageSize", _PageSize)
-
-	DescribeListenersOutput_Listeners = DescribeListenersOutput.AddMember("Listeners", _Listeners)
-
-	DescribeListenersOutput_NextMarker = DescribeListenersOutput.AddMember("NextMarker", _Marker)
-
-	DescribeLoadBalancerAttributesInput_LoadBalancerArn = DescribeLoadBalancerAttributesInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	DescribeLoadBalancerAttributesOutput_Attributes = DescribeLoadBalancerAttributesOutput.AddMember("Attributes", _LoadBalancerAttributes)
-
-	DescribeLoadBalancersInput_LoadBalancerArns = DescribeLoadBalancersInput.AddMember("LoadBalancerArns", _LoadBalancerArns)
-
-	DescribeLoadBalancersInput_Names = DescribeLoadBalancersInput.AddMember("Names", _LoadBalancerNames)
-
-	DescribeLoadBalancersInput_Marker = DescribeLoadBalancersInput.AddMember("Marker", _Marker)
-
-	DescribeLoadBalancersInput_PageSize = DescribeLoadBalancersInput.AddMember("PageSize", _PageSize)
-
-	DescribeLoadBalancersOutput_LoadBalancers = DescribeLoadBalancersOutput.AddMember("LoadBalancers", _LoadBalancers)
-
-	DescribeLoadBalancersOutput_NextMarker = DescribeLoadBalancersOutput.AddMember("NextMarker", _Marker)
-
-	DescribeRulesInput_ListenerArn = DescribeRulesInput.AddMember("ListenerArn", _ListenerArn)
-
-	DescribeRulesInput_RuleArns = DescribeRulesInput.AddMember("RuleArns", _RuleArns)
-
-	DescribeRulesInput_Marker = DescribeRulesInput.AddMember("Marker", _Marker)
-
-	DescribeRulesInput_PageSize = DescribeRulesInput.AddMember("PageSize", _PageSize)
-
-	DescribeRulesOutput_Rules = DescribeRulesOutput.AddMember("Rules", _Rules)
-
-	DescribeRulesOutput_NextMarker = DescribeRulesOutput.AddMember("NextMarker", _Marker)
-
-	DescribeSSLPoliciesInput_Names = DescribeSSLPoliciesInput.AddMember("Names", _SslPolicyNames)
-
-	DescribeSSLPoliciesInput_Marker = DescribeSSLPoliciesInput.AddMember("Marker", _Marker)
-
-	DescribeSSLPoliciesInput_PageSize = DescribeSSLPoliciesInput.AddMember("PageSize", _PageSize)
-
-	DescribeSSLPoliciesInput_LoadBalancerType = DescribeSSLPoliciesInput.AddMember("LoadBalancerType", LoadBalancerTypeEnum)
-
-	DescribeSSLPoliciesOutput_SslPolicies = DescribeSSLPoliciesOutput.AddMember("SslPolicies", _SslPolicies)
-
-	DescribeSSLPoliciesOutput_NextMarker = DescribeSSLPoliciesOutput.AddMember("NextMarker", _Marker)
-
-	DescribeTagsInput_ResourceArns = DescribeTagsInput.AddMember("ResourceArns", _ResourceArns)
-
-	DescribeTagsOutput_TagDescriptions = DescribeTagsOutput.AddMember("TagDescriptions", _TagDescriptions)
-
-	DescribeTargetGroupAttributesInput_TargetGroupArn = DescribeTargetGroupAttributesInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	DescribeTargetGroupAttributesOutput_Attributes = DescribeTargetGroupAttributesOutput.AddMember("Attributes", _TargetGroupAttributes)
-
-	DescribeTargetGroupsInput_LoadBalancerArn = DescribeTargetGroupsInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	DescribeTargetGroupsInput_TargetGroupArns = DescribeTargetGroupsInput.AddMember("TargetGroupArns", _TargetGroupArns)
-
-	DescribeTargetGroupsInput_Names = DescribeTargetGroupsInput.AddMember("Names", _TargetGroupNames)
-
-	DescribeTargetGroupsInput_Marker = DescribeTargetGroupsInput.AddMember("Marker", _Marker)
-
-	DescribeTargetGroupsInput_PageSize = DescribeTargetGroupsInput.AddMember("PageSize", _PageSize)
-
-	DescribeTargetGroupsOutput_TargetGroups = DescribeTargetGroupsOutput.AddMember("TargetGroups", _TargetGroups)
-
-	DescribeTargetGroupsOutput_NextMarker = DescribeTargetGroupsOutput.AddMember("NextMarker", _Marker)
-
-	DescribeTargetHealthInput_TargetGroupArn = DescribeTargetHealthInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	DescribeTargetHealthInput_Targets = DescribeTargetHealthInput.AddMember("Targets", _TargetDescriptions)
-
-	DescribeTargetHealthInput_Include = DescribeTargetHealthInput.AddMember("Include", _ListOfDescribeTargetHealthIncludeOptions)
-
-	DescribeTargetHealthOutput_TargetHealthDescriptions = DescribeTargetHealthOutput.AddMember("TargetHealthDescriptions", _TargetHealthDescriptions)
-
-	DescribeTrustStoreAssociationsInput_TrustStoreArn = DescribeTrustStoreAssociationsInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	DescribeTrustStoreAssociationsInput_Marker = DescribeTrustStoreAssociationsInput.AddMember("Marker", _Marker)
-
-	DescribeTrustStoreAssociationsInput_PageSize = DescribeTrustStoreAssociationsInput.AddMember("PageSize", _PageSize)
-
-	DescribeTrustStoreAssociationsOutput_TrustStoreAssociations = DescribeTrustStoreAssociationsOutput.AddMember("TrustStoreAssociations", _TrustStoreAssociations)
-
-	DescribeTrustStoreAssociationsOutput_NextMarker = DescribeTrustStoreAssociationsOutput.AddMember("NextMarker", _Marker)
-
-	DescribeTrustStoreRevocationsInput_TrustStoreArn = DescribeTrustStoreRevocationsInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	DescribeTrustStoreRevocationsInput_RevocationIds = DescribeTrustStoreRevocationsInput.AddMember("RevocationIds", _RevocationIds)
-
-	DescribeTrustStoreRevocationsInput_Marker = DescribeTrustStoreRevocationsInput.AddMember("Marker", _Marker)
-
-	DescribeTrustStoreRevocationsInput_PageSize = DescribeTrustStoreRevocationsInput.AddMember("PageSize", _PageSize)
-
-	DescribeTrustStoreRevocationsOutput_TrustStoreRevocations = DescribeTrustStoreRevocationsOutput.AddMember("TrustStoreRevocations", _DescribeTrustStoreRevocationResponse)
-
-	DescribeTrustStoreRevocationsOutput_NextMarker = DescribeTrustStoreRevocationsOutput.AddMember("NextMarker", _Marker)
-
-	DescribeTrustStoresInput_TrustStoreArns = DescribeTrustStoresInput.AddMember("TrustStoreArns", _TrustStoreArns)
-
-	DescribeTrustStoresInput_Names = DescribeTrustStoresInput.AddMember("Names", _TrustStoreNames)
-
-	DescribeTrustStoresInput_Marker = DescribeTrustStoresInput.AddMember("Marker", _Marker)
-
-	DescribeTrustStoresInput_PageSize = DescribeTrustStoresInput.AddMember("PageSize", _PageSize)
-
-	DescribeTrustStoresOutput_TrustStores = DescribeTrustStoresOutput.AddMember("TrustStores", _TrustStores)
-
-	DescribeTrustStoresOutput_NextMarker = DescribeTrustStoresOutput.AddMember("NextMarker", _Marker)
-
-	GetResourcePolicyInput_ResourceArn = GetResourcePolicyInput.AddMember("ResourceArn", _ResourceArn)
-
-	GetResourcePolicyOutput_Policy = GetResourcePolicyOutput.AddMember("Policy", _Policy)
-
-	GetTrustStoreCaCertificatesBundleInput_TrustStoreArn = GetTrustStoreCaCertificatesBundleInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	GetTrustStoreCaCertificatesBundleOutput_Location = GetTrustStoreCaCertificatesBundleOutput.AddMember("Location", _Location)
-
-	GetTrustStoreRevocationContentInput_TrustStoreArn = GetTrustStoreRevocationContentInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	GetTrustStoreRevocationContentInput_RevocationId = GetTrustStoreRevocationContentInput.AddMember("RevocationId", _RevocationId)
-
-	GetTrustStoreRevocationContentOutput_Location = GetTrustStoreRevocationContentOutput.AddMember("Location", _Location)
-
-	ModifyCapacityReservationInput_LoadBalancerArn = ModifyCapacityReservationInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	ModifyCapacityReservationInput_MinimumLoadBalancerCapacity = ModifyCapacityReservationInput.AddMember("MinimumLoadBalancerCapacity", MinimumLoadBalancerCapacity)
-
-	ModifyCapacityReservationInput_ResetCapacityReservation = ModifyCapacityReservationInput.AddMember("ResetCapacityReservation", _ResetCapacityReservation)
-
-	ModifyCapacityReservationOutput_LastModifiedTime = ModifyCapacityReservationOutput.AddMember("LastModifiedTime", _LastModifiedTime)
-
-	ModifyCapacityReservationOutput_DecreaseRequestsRemaining = ModifyCapacityReservationOutput.AddMember("DecreaseRequestsRemaining", _DecreaseRequestsRemaining)
-
-	ModifyCapacityReservationOutput_MinimumLoadBalancerCapacity = ModifyCapacityReservationOutput.AddMember("MinimumLoadBalancerCapacity", MinimumLoadBalancerCapacity)
-
-	ModifyCapacityReservationOutput_CapacityReservationState = ModifyCapacityReservationOutput.AddMember("CapacityReservationState", _ZonalCapacityReservationStates)
-
-	ModifyIpPoolsInput_LoadBalancerArn = ModifyIpPoolsInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	ModifyIpPoolsInput_IpamPools = ModifyIpPoolsInput.AddMember("IpamPools", IpamPools)
-
-	ModifyIpPoolsInput_RemoveIpamPools = ModifyIpPoolsInput.AddMember("RemoveIpamPools", _RemoveIpamPools)
-
-	ModifyIpPoolsOutput_IpamPools = ModifyIpPoolsOutput.AddMember("IpamPools", IpamPools)
-
-	ModifyListenerAttributesInput_ListenerArn = ModifyListenerAttributesInput.AddMember("ListenerArn", _ListenerArn)
-
-	ModifyListenerAttributesInput_Attributes = ModifyListenerAttributesInput.AddMember("Attributes", _ListenerAttributes)
-
-	ModifyListenerAttributesOutput_Attributes = ModifyListenerAttributesOutput.AddMember("Attributes", _ListenerAttributes)
-
-	ModifyListenerInput_ListenerArn = ModifyListenerInput.AddMember("ListenerArn", _ListenerArn)
-
-	ModifyListenerInput_Port = ModifyListenerInput.AddMember("Port", _Port)
-
-	ModifyListenerInput_Protocol = ModifyListenerInput.AddMember("Protocol", ProtocolEnum)
-
-	ModifyListenerInput_SslPolicy = ModifyListenerInput.AddMember("SslPolicy", _SslPolicyName)
-
-	ModifyListenerInput_Certificates = ModifyListenerInput.AddMember("Certificates", _CertificateList)
-
-	ModifyListenerInput_DefaultActions = ModifyListenerInput.AddMember("DefaultActions", _Actions)
-
-	ModifyListenerInput_AlpnPolicy = ModifyListenerInput.AddMember("AlpnPolicy", _AlpnPolicyName)
-
-	ModifyListenerInput_MutualAuthentication = ModifyListenerInput.AddMember("MutualAuthentication", MutualAuthenticationAttributes)
-
-	ModifyListenerOutput_Listeners = ModifyListenerOutput.AddMember("Listeners", _Listeners)
-
-	ModifyLoadBalancerAttributesInput_LoadBalancerArn = ModifyLoadBalancerAttributesInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	ModifyLoadBalancerAttributesInput_Attributes = ModifyLoadBalancerAttributesInput.AddMember("Attributes", _LoadBalancerAttributes)
-
-	ModifyLoadBalancerAttributesOutput_Attributes = ModifyLoadBalancerAttributesOutput.AddMember("Attributes", _LoadBalancerAttributes)
-
-	ModifyRuleInput_RuleArn = ModifyRuleInput.AddMember("RuleArn", _RuleArn)
-
-	ModifyRuleInput_Conditions = ModifyRuleInput.AddMember("Conditions", _RuleConditionList)
-
-	ModifyRuleInput_Actions = ModifyRuleInput.AddMember("Actions", _Actions)
-
-	ModifyRuleInput_Transforms = ModifyRuleInput.AddMember("Transforms", _RuleTransformList)
-
-	ModifyRuleInput_ResetTransforms = ModifyRuleInput.AddMember("ResetTransforms", _ResetTransforms)
-
-	ModifyRuleOutput_Rules = ModifyRuleOutput.AddMember("Rules", _Rules)
-
-	ModifyTargetGroupAttributesInput_TargetGroupArn = ModifyTargetGroupAttributesInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	ModifyTargetGroupAttributesInput_Attributes = ModifyTargetGroupAttributesInput.AddMember("Attributes", _TargetGroupAttributes)
-
-	ModifyTargetGroupAttributesOutput_Attributes = ModifyTargetGroupAttributesOutput.AddMember("Attributes", _TargetGroupAttributes)
-
-	ModifyTargetGroupInput_TargetGroupArn = ModifyTargetGroupInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	ModifyTargetGroupInput_HealthCheckProtocol = ModifyTargetGroupInput.AddMember("HealthCheckProtocol", ProtocolEnum)
-
-	ModifyTargetGroupInput_HealthCheckPort = ModifyTargetGroupInput.AddMember("HealthCheckPort", _HealthCheckPort)
-
-	ModifyTargetGroupInput_HealthCheckPath = ModifyTargetGroupInput.AddMember("HealthCheckPath", _Path)
-
-	ModifyTargetGroupInput_HealthCheckEnabled = ModifyTargetGroupInput.AddMember("HealthCheckEnabled", _HealthCheckEnabled)
-
-	ModifyTargetGroupInput_HealthCheckIntervalSeconds = ModifyTargetGroupInput.AddMember("HealthCheckIntervalSeconds", _HealthCheckIntervalSeconds)
-
-	ModifyTargetGroupInput_HealthCheckTimeoutSeconds = ModifyTargetGroupInput.AddMember("HealthCheckTimeoutSeconds", _HealthCheckTimeoutSeconds)
-
-	ModifyTargetGroupInput_HealthyThresholdCount = ModifyTargetGroupInput.AddMember("HealthyThresholdCount", _HealthCheckThresholdCount)
-
-	ModifyTargetGroupInput_UnhealthyThresholdCount = ModifyTargetGroupInput.AddMember("UnhealthyThresholdCount", _HealthCheckThresholdCount)
-
-	ModifyTargetGroupInput_Matcher = ModifyTargetGroupInput.AddMember("Matcher", Matcher)
-
-	ModifyTargetGroupOutput_TargetGroups = ModifyTargetGroupOutput.AddMember("TargetGroups", _TargetGroups)
-
-	ModifyTrustStoreInput_TrustStoreArn = ModifyTrustStoreInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	ModifyTrustStoreInput_CaCertificatesBundleS3Bucket = ModifyTrustStoreInput.AddMember("CaCertificatesBundleS3Bucket", _S3Bucket)
-
-	ModifyTrustStoreInput_CaCertificatesBundleS3Key = ModifyTrustStoreInput.AddMember("CaCertificatesBundleS3Key", _S3Key)
-
-	ModifyTrustStoreInput_CaCertificatesBundleS3ObjectVersion = ModifyTrustStoreInput.AddMember("CaCertificatesBundleS3ObjectVersion", _S3ObjectVersion)
-
-	ModifyTrustStoreOutput_TrustStores = ModifyTrustStoreOutput.AddMember("TrustStores", _TrustStores)
-
-	RegisterTargetsInput_TargetGroupArn = RegisterTargetsInput.AddMember("TargetGroupArn", _TargetGroupArn)
-
-	RegisterTargetsInput_Targets = RegisterTargetsInput.AddMember("Targets", _TargetDescriptions)
-
-	RemoveListenerCertificatesInput_ListenerArn = RemoveListenerCertificatesInput.AddMember("ListenerArn", _ListenerArn)
-
-	RemoveListenerCertificatesInput_Certificates = RemoveListenerCertificatesInput.AddMember("Certificates", _CertificateList)
-
-	RemoveTagsInput_ResourceArns = RemoveTagsInput.AddMember("ResourceArns", _ResourceArns)
-
-	RemoveTagsInput_TagKeys = RemoveTagsInput.AddMember("TagKeys", _TagKeys)
-
-	RemoveTrustStoreRevocationsInput_TrustStoreArn = RemoveTrustStoreRevocationsInput.AddMember("TrustStoreArn", _TrustStoreArn)
-
-	RemoveTrustStoreRevocationsInput_RevocationIds = RemoveTrustStoreRevocationsInput.AddMember("RevocationIds", _RevocationIds)
-
-	SetIpAddressTypeInput_LoadBalancerArn = SetIpAddressTypeInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	SetIpAddressTypeInput_IpAddressType = SetIpAddressTypeInput.AddMember("IpAddressType", IpAddressType)
-
-	SetIpAddressTypeOutput_IpAddressType = SetIpAddressTypeOutput.AddMember("IpAddressType", IpAddressType)
-
-	SetRulePrioritiesInput_RulePriorities = SetRulePrioritiesInput.AddMember("RulePriorities", _RulePriorityList)
-
-	SetRulePrioritiesOutput_Rules = SetRulePrioritiesOutput.AddMember("Rules", _Rules)
-
-	SetSecurityGroupsInput_LoadBalancerArn = SetSecurityGroupsInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	SetSecurityGroupsInput_SecurityGroups = SetSecurityGroupsInput.AddMember("SecurityGroups", _SecurityGroups)
-
-	SetSecurityGroupsInput_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = SetSecurityGroupsInput.AddMember("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic", EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum)
-
-	SetSecurityGroupsOutput_SecurityGroupIds = SetSecurityGroupsOutput.AddMember("SecurityGroupIds", _SecurityGroups)
-
-	SetSecurityGroupsOutput_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = SetSecurityGroupsOutput.AddMember("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic", EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum)
-
-	SetSubnetsInput_LoadBalancerArn = SetSubnetsInput.AddMember("LoadBalancerArn", _LoadBalancerArn)
-
-	SetSubnetsInput_Subnets = SetSubnetsInput.AddMember("Subnets", _Subnets)
-
-	SetSubnetsInput_SubnetMappings = SetSubnetsInput.AddMember("SubnetMappings", _SubnetMappings)
-
-	SetSubnetsInput_IpAddressType = SetSubnetsInput.AddMember("IpAddressType", IpAddressType)
-
-	SetSubnetsInput_EnablePrefixForIpv6SourceNat = SetSubnetsInput.AddMember("EnablePrefixForIpv6SourceNat", EnablePrefixForIpv6SourceNatEnum)
-
-	SetSubnetsOutput_AvailabilityZones = SetSubnetsOutput.AddMember("AvailabilityZones", _AvailabilityZones)
-
-	SetSubnetsOutput_IpAddressType = SetSubnetsOutput.AddMember("IpAddressType", IpAddressType)
-
-	SetSubnetsOutput_EnablePrefixForIpv6SourceNat = SetSubnetsOutput.AddMember("EnablePrefixForIpv6SourceNat", EnablePrefixForIpv6SourceNatEnum)
-
+const ns = "com.amazonaws.elasticloadbalancingv2"
+
+const (
+	kz = smithy.ShapeTypeBoolean
+	kx = smithy.ShapeTypeDouble
+	ke = smithy.ShapeTypeEnum
+	ki = smithy.ShapeTypeInteger
+	kL = smithy.ShapeTypeList
+	kl = smithy.ShapeTypeLong
+	kM = smithy.ShapeTypeMap
+	kO = smithy.ShapeTypeOperation
+	kV = smithy.ShapeTypeService
+	ks = smithy.ShapeTypeString
+	kT = smithy.ShapeTypeStructure
+	kt = smithy.ShapeTypeTimestamp
+)
+
+func n(name string) smithy.ShapeName { return smithy.ShapeName{Namespace: ns, Name: name} }
+func p(name string) smithy.ShapeName { return smithy.ShapeName{Namespace: "smithy.api", Name: name} }
+
+func s(id *smithy.ShapeName, ms *smithy.SchemaMembers, ts *smithy.TraitSet, t smithy.ShapeType, e *smithy.SchemaExtensions) smithy.Schema {
+	return smithy.NewStaticSchema(smithy.StaticSchema{ID: id, Members: ms, Traits: ts, Type: t, Ext: e})
 }
+
+func f(member string, id *smithy.ShapeName, ms *smithy.SchemaMembers, ts *smithy.TraitSet, t smithy.ShapeType, e *smithy.SchemaExtensions) smithy.Schema {
+	return smithy.NewStaticSchema(smithy.StaticSchema{Member: member, ID: id, Members: ms, Traits: ts, Type: t, Ext: e})
+}
+
+func l(list ...*smithy.Schema) smithy.SchemaMembers { return smithy.SchemaMembers{List: list} }
+func lh(h *smithy.MemberHash, list ...*smithy.Schema) smithy.SchemaMembers {
+	return smithy.SchemaMembers{List: list, Hash: h}
+}
+
+var eMMuV,
+	eJ5jq,
+	eoDr1,
+	eFJTQ,
+	eBsdo,
+	ebkne,
+	en1aF,
+	eB7Zq,
+	edpYP,
+	eIsDW,
+	elJYD,
+	eAXBS,
+	eP566,
+	egRmq,
+	eRscd,
+	eEVej,
+	eO3IO,
+	ee4j1,
+	erJ0s,
+	eB4WY,
+	eOIXP,
+	eyMp0,
+	ekrry,
+	e50Wc,
+	eQSk7,
+	enecf,
+	eN91G,
+	eDzxf,
+	e2v4i,
+	eL494,
+	ePfpX,
+	ebnaL,
+	emJlV,
+	edmK7,
+	ef5gY,
+	e7uoU,
+	ewWPT,
+	elfPM,
+	eqJgc,
+	efWJh,
+	egye8,
+	eIPcz,
+	eCifE,
+	efK3B,
+	ezfLI,
+	eFwM0,
+	ekpb9,
+	exFSX,
+	eVGD5,
+	ef13p,
+	e3kNV,
+	eAibm,
+	ewjkT, eSsjm, exM01, efaji, e70Vg, e5a4c, ef8W1, e1oBC, e8UNO, ePxAU,
+	e9ADQ,
+	e8nBZ, eoGLT,
+	eCiQy, eZAY5, e9QV2, efJRM, egfgO, eaLoM, e4XE5,
+	erOQJ, eek95, eezAx, eKmec,
+	eEwns, eNRuE, ekZUi,
+	eEfte,
+	eiVSr, e84UF,
+	eadvm, eLkTQ,
+	eJmti, eC7qp,
+	eGUcE,
+	eNXA3, egVQG, eGrTa,
+	eP6nf, emVB5, erODo,
+	e8zP3, ej4zs, eHjjN,
+	epM7j,
+	e6fnO,
+	epyAi, eGG9P, eVDBT, eRVVs,
+	eHtAG, eAOPC, ecGlX, e8zXl, e4ywX, e12rQ, efeqM, eHja7, ePuK9,
+	eG0uf,
+	eEcLe,
+	e88eO,
+	eUgXf,
+	eyJwg,
+	esFxO,
+	eO2wd, emiU7, eu0nO,
+	evvm4,
+	ezvzq,
+	e4Aqq,
+	eM8j1,
+	eu66P,
+	eiUKU, enBAG, ebsi2, eypg6,
+	eRV1n, eCo94, eS0Yd, ecpGh, evuyk, eghOt, eKxrp, eYPux, eEdFt, ejNAn, eJTHf, eJmLI, egxYv,
+	eDJud,
+	esvjQ,
+	e0d3m,
+	eMkfn,
+	eCaOz,
+	eM9hR,
+	eGf0R,
+	eOryw, eMAwJ, ezoRw, eRUCo, eJBum, e5EnP,
+	ef2cF, eQ3wn,
+	etdYk, efJJ5,
+	eZwrf, eYpsb,
+	eWXMc,
+	exYrC, eB7Hv,
+	eNl8g, e8LWo,
+	ehoMA, eH0eb, ee8HE, egSSo, eJwUI,
+	eqF0t, e0usK, eqy4J,
+	eimcU,
+	ep2bH,
+	euDd0, e0JIL,
+	e0cLm, eIpPh, eqEfk,
+	eWrKr,
+	e7F71, eFg31,
+	e86nx, eZMza,
+	ecvMh, eo6M9, e3ajF,
+	eziLL,
+	eihLd,
+	eGm3r, esqE1,
+	erWc7, eC3PN, e0Wzk, eUb8C, ePdl3,
+	e8tPK, eb7qL,
+	eAImT, ekJBL, etn5k, edP9W, edX0x,
+	evOkT, eXJUR, elx2G,
+	eLgqq, eQx0G,
+	e92Ii,
+	eQRwh,
+	eSf2d,
+	eI4fM,
+	ezpZu,
+	eTuCH,
+	e4t1V, eezsQ,
+	ebSz9, elt5r, etMda,
+	ebgzJ, ejmCP, ec7BK, eiFzp, e1iaY,
+	e1xEb, eeEKf,
+	eaKgY,
+	eLE4v,
+	erCX8, e9itz,
+	ewTkc, e7q4C,
+	e0P9U, eVbuq,
+	eCs8D, ezY4v,
+	eXGoM, em0Zc,
+	eVNGa, eotfX, eKk0f,
+	e180A,
+	emjhh, eXsR4, eR1Bb,
+	eEE6P,
+	er7os, eEvvG, edtMG, egHbE,
+	e5Kf3,
+	etJGX,
+	ekYlo,
+	ewytB, epypF, ebEIG,
+	ehqik,
+	ep8ie,
+	esde6,
+	eIAjD,
+	euN5z,
+	ekGoF,
+	eB2f6, e1hDa,
+	eQPDC, eMFNl, e7YqE,
+	ephuB, eX2Xy,
+	eSJol,
+	eXnUT, ewGUw, ejP9A, e6Lzg,
+	e0gj2,
+	e9iwI, e9kkR,
+	eMpHu,
+	emsEA, e0oJl,
+	eRXPv, eAzm9,
+	eJmAx, eOU0A,
+	eZzBN, eXvtx,
+	egWiE, e3NFX,
+	en7jE, eW1Ka,
+	eFGO6, ereNY,
+	eBQER, eLtcc,
+	eodR1, ej7YZ,
+	eWB0s, eSvWG,
+	eo9yo,
+	e13cx, el5bP, eJk9K, ene7a,
+	ea2eH,
+	e1msx, eLaac,
+	eFCTt,
+	eALKB,
+	evvcw, eZcPq, em5bI, eJTW4,
+	eIGtG, eigoH, eYiZj, eTEPg,
+	eu7pd,
+	eaYXG, eYjE0,
+	ewzaq,
+	emkC1, eZOxQ,
+	erzao, eAb6q, eU1UU, eAxfy,
+	e67rk,
+	evZO1,
+	eveR3,
+	etLOj, eS7Uj, edj7q,
+	eDWAh, esbjM,
+	e4c1m, eQ7Mo, eR4mq, eYqYw, eSdMs, eWiFd, eX7Hk, eklEl, eO10N, ed7PW,
+	eOCv8,
+	eUEhl, eKBKh,
+	eeQyQ, e37Kl, e9GbA,
+	e0Pzg,
+	epLAC, ees43,
+	eE8fj,
+	eB0BR, eVfnd,
+	erk4k, eNF1J,
+	ezrOq, exCgq,
+	ehWBK, emBIu,
+	eRqnm, eVuHK, exdZu, eGT9x, e6yui, eOfAQ, eRydh, e257w, e3iBS, eTahu, eE57l, eOaSA, e1dgq, eIRhC, eh99O, ed7O3, e4q49,
+	ekIjk, ehTlB, erqEt, e0SI2, ekBQD,
+	e51UF, eok17,
+	e3mbM,
+	e49eL, e1KtZ,
+	ePxKL, eBWB3, eZRlb,
+	eWDKo,
+	edHKz, eoHCg,
+	eE6Bg,
+	ecdEu,
+	eUVlb, eZga3,
+	eGETW, eAVnY,
+	eIoB2, eydkX,
+	eGJE0, eQ5Fa, eFhYm,
+	et1uN, eHTV3, eabSb,
+	eUurV, eDHB4, eoB31, eakuZ, e8jMP,
+	eaAom, e2cZy, eRyxh, e8iWM,
+	eL9j0,
+	ePJ8K,
+	ebsxB, eqizg, eR10S,
+	e1Hpf,
+	elAAk, eD1gS,
+	ed5Uq, eGD3R, eVpvZ,
+	eTA5a,
+	eLxl5, eIZQv, evyYH, ewdJx, eFMwC, eNJsW, eJ8aJ,
+	eLDAO,
+	e64UH,
+	eYDr4,
+	eKGPL, ev2kJ,
+	eFVDI,
+	e8Rgu,
+	e4gAu,
+	eUoWk, e6zSO, e7wTX,
+	eSqGL,
+	eG7Zg,
+	e8Qly, eLVae,
+	eXequ, e3lxl,
+	ei67U,
+	es6RO, eldKW, epfFZ, ezB3I, e2C2D, eiDMO, eX4sL, e4JOt, eFsXM, ea2Ka,
+	e2aVu,
+	eksbA, e6dHn,
+	eXvfv, eJtWZ, eQ0j3,
+	eOn4k, e4a12,
+	eejIu, eUfaj, emA1M, ef2CT,
+	e2fqc,
+	eazap,
+	ewTOW, eX67t, ehpcy,
+	eWFko, e9jYM, eqNHd,
+	eO9SL,
+	e3Jag, egjip, e72k3, eZurU, ekbX0, eHmRy, eo4NR,
+	eI4hO,
+	e5tBE,
+	eEmnE,
+	eSmQK,
+	enTtZ,
+	ekjnI, e36xc, enIRY,
+	eb3ew, eHxwz,
+	eQbHG, eniSp,
+	e8hEO,
+	eiPu5,
+	eL3Ec,
+	eCmua, ekE7L,
+	eLBAp, eZKgt,
+	evunP, eYgrR,
+	evDe1, eB79r, eB91q, eFfGO, etUwT,
+	eessZ, eb2qK,
+	eoDNs, eWpJr,
+	eTZZ5,
+	eQp2P, eouw8,
+	eJLIZ, eMDKq,
+	e2hAh, egFCp,
+	eKC1Y, eaBMT, eytvW,
+	eLAEF, eRBTd,
+	eBU3s, e6HBw, eOYGY, erxey, ebYgE, ehkn7, eBeD7,
+	eT5Y6,
+	eMaD1, ePdt6,
+	eVWnV, eXJo1, eFlJb, eNdOx, eMaa0, ePSyB, eZgup, e3tNz, eHynt, eeviI,
+	ezKrK, ehf8Q,
+	eO3Nw, ezx7R,
+	e9reb,
+	enY34, ecKMD,
+	e7K66, e019K, el3fQ,
+	egK67, eUbY7,
+	e5kKF, eVl6i, edEtY, eQiio,
+	evY7o, esdeW,
+	eQbiU,
+	ey6pM,
+	edngG,
+	eGTa8,
+	ej8jz, eBhaC,
+	eerXL, ekNJb, eXNi4,
+	eKQsX, eRQ9f, eOyxe,
+	eXTDp,
+	erj9j, eOje5,
+	eJCoi, eoayg,
+	ecy8c, eIBN4, efuL4, eJP6m, eFs0T,
+	ePb8h,
+	eWVC7, e3wCJ,
+	esK5q, e63P7,
+	ecHTz,
+	eKXbz, erjtJ,
+	em5Eb,
+	eLdlk,
+	eDQwa,
+	epeDF,
+	euqtl, eWIZB, eWREe, e2xMb, euDsi, enbvu,
+	enB6N, eE5jr,
+	enhfl, ekyrb,
+	eqL0A, eF8Yu,
+	e40B7, etmIz, eevSQ,
+	ejM1J, eYg4z, eyeQK,
+	e8RPg, evVHw,
+	enU9A,
+	eZ7sN, eliN7,
+	evT8A, euvtv,
+	eH8rv,
+	eOWjH, eJvJI, eUZlb, eBGUu, eXswz,
+	eDUhh, e3xiM, ei9Ug, efaAK, ehshr,
+	eBdur,
+	e65c8, eYJVB, e7jFc, ez6PI, e4kWr,
+	eDGHE, eUXlp,
+	eYcvb, eLibw, etEkJ, eryPL, e7YMK, eVUM1, eLDwI, eOt6A, eB3zw, e2wHk, eRt5Z, enmVL, eP1mp, eKKz2, eTwJw, eoK9t, eXACf, e68j0, ebNUU, e6iqg, eBEqO,
+	eTVQR,
+	e5aNP, ef79C,
+	ef05s, eMYJ7,
+	eFWZU, enWDr, eQJtI,
+	euoVZ,
+	eMt0X, e32tC,
+	e9L6K,
+	edx2Y, eCM3Q, erfE7,
+	eu9x1, eL9zA,
+	e3Dyj,
+	epgIq, eATs0,
+	efhBN, eXWbv,
+	ekNcM, eQisC,
+	ev4wl, ek3C0, e9Ech,
+	eB5Pi,
+	euY36,
+	eLg3h, eX6LI, e2lHB,
+	eAhrx,
+	eO7r3, eUPgi, eJx0y, eiEwV,
+	eWv7q, e08nF, eJU0H, eXQR9, eHLrn, eWuI1,
+	e7lPy, edYBg,
+	eSEHB, emdSI, erh5A, ed4Su, evJNj, eC0Zw, eEht3, eUN3C, eCzFw, eCaJ1, eqaie, epqBv, eH3SS,
+	eIqj9, eAYfB, ecIg4, eq2YK, eSNlX, eojLH, eYpTI, eipzf,
+	eIs3n,
+	eTR8E, eWTBh, eXS5Z, echM8, egfIV,
+	efCGx, eCHEz,
+	e3wk3, er2Mw,
+	emlZC, eh1IF,
+	eDws6, eWAJQ,
+	ewKOH, exjAb,
+	eeaiv, etQgR,
+	eMPOC, e6tpU,
+	eT28u, ea3e7,
+	eMBCg, eKf7i,
+	eOfSW, etMV1,
+	ep2Yi, eIrYd,
+	eQNva, eEkkS,
+	eBLoY,
+	eT59P, eL5Qr, epFP1,
+	ehvzK, eX9rR, eQG3P, e8ZOu, eYCDc, eIAeL,
+	eKobG,
+	e6QJz, e5ksu,
+	emi4B, eVVNl,
+	enkyO, eDFne,
+	e8clN,
+	eOxLi, ennul,
+	eqw64, eQN0r, eqXfr,
+	emv0G, etkqg,
+	e4fb5,
+	e2nyX, esT6s,
+	epTTQ, ejqI3,
+	eUlPL, eLoZa,
+	ejDSI, eNX8a, eDeUN, e3JCk, eYWEp,
+	eovoe, eB1NY,
+	eJaE1, eHPUr,
+	eXR7Z, eETq1, el3DW,
+	eARFs, eDDMw,
+	envXr, eGLGV,
+	ebhaQ,
+	efJTg, eDHww, enVxa, eNhtH,
+	ebgLY, eztDB,
+	eOSrJ,
+	eHNGL, eP8lx, e0AoL,
+	e9zer, ep8lz,
+	eoJaL, eW4zH, ey8kr,
+	eH4Ro,
+	e0Fob, eYXfl, eiOAO,
+	ej504, e57uu,
+	erg5j, eeAhX, epcSN, eT4xY, eVaUp, eh0yH, e3MLZ, eCn7d, exZ5d, eaj6t,
+	e32Oo, eiZng,
+	ejuym, eNPi4, ezEWC, e2j6Q, egwKy, e0vKV, ezuVj, ef8qp, eTp6I, e8up7, eVwnG, exTjP,
+	eJQIH, emxun,
+	eAHoD, enMY1, efyyg, eri01, eHzrL, efTTa, eBLxA,
+	ep7ZC, eMgr0,
+	eSHoX, ejEXq, eg7Rk, eUBmm, eskvp, e46dg, eW29p, eGmYC, ejQwu, ewnqW, ewem5, eQgfU, e9Oj7, eBOQx, eaGSz, eRrUm, eoCUT, ePMlg, eCdw1, epbLz,
+	eBtBI, evceO,
+	epgIw, e2v2c, evl9r, etYv0, ebRrT, eHeA0,
+	eXAJj, emzBe,
+	ezwap, eVY7X,
+	eHwcZ,
+	ey8XC, eydDf,
+	etX5m,
+	euKUp, eOF6M,
+	ei0Pw,
+	e5dhy, ekX9C, e4Spd,
+	eveEp,
+	etxGV, ehFLZ,
+	ezOSU,
+	ePy8b, e3RqQ,
+	ezj8k,
+	ekoSR, emLKk, eLw6k,
+	eMuGV,
+	eQnEx, efp2z, eKVXv,
+	edU3k, ejJB4, edBMZ,
+	eGpnQ, e7S2U,
+	eMfFi, etdaH, eaSVw, eq8sd, eqD9I,
+	eiI4M, eSkxp,
+	eFUR4, etp69,
+	eNdFA, eTkR9, e9ypq, eMXnV,
+	eZzNb, e7lVG, eZ7lC,
+	efH2O, eedhq, eV1oJ, eugBy, eWrUe,
+	eo5oh, eOPES, eYNOv,
+	euEtH, eloOS,
+	ePt7C, eSXOx,
+	eS33F, exWPA, eh30w, eW9m3, eiTw5,
+	e94tZ, e9rDz, eNKah,
+	ez7uZ, ehR0k, eRCxe, e0OCF, ewMeS,
+	e9dhs, e2C0H, ew4pu,
+	e5Bnl, eQY7w, eA9ve, ebn49, eeAno,
+	eupov, eA7y7, eJaIg,
+	ey39U, eCEff,
+	e251Y, epn6Y,
+	eqZjb, eEdlR,
+	ead8g, eHDeZ,
+	e7wbF, egR1o, eh10y, ek3xF, eE5IU, eSvV2,
+	eIaWr, eqfbp, enOPC,
+	ei3ds, e2njW, eROgH, e8iz4,
+	ecH0y, ePm9X,
+	eMElw, eFk8d, easex, eJ9gH,
+	eU7pL, edvU5, eEAJF,
+	es2BJ, eX6ce, eLw2E, emnYC, esE2Q,
+	e5krs, eCTMz, ejo7H,
+	eFABS, ehzjn, elARk, eVai0, eFPyp,
+	egsLD, e3Nxs, eiBhf,
+	e186K, eiSEi,
+	e119K, egGbR,
+	e4A48, ernDO,
+	ef0SM, esOcg,
+	eWxi4, e5kqb, e8Hi1,
+	ewj77, eOa2j,
+	eYaeS, eEjBY, eewEg, ezfJJ,
+	evkuL, e1EpC, eWGtJ, eNsFb, euXNB,
+	esWVb, eU14V, e1Ham, eXVR4,
+	e8MyQ, eck0P,
+	eEwS2, eLjqk, eTn77,
+	ebogc, e0eFI,
+	efVY7, eRzHm, et3oJ, es5Ob, ejrdI, eR2JB, e8kTv, eNAUI, ebL8F,
+	e07Ss, eVMzr,
+	eJ6MT, e3B6Q, eaeit,
+	ekz7K, ezovG,
+	epkke, erHGW, eMqcz, en58D, ezwfF, ese8N,
+	evHdr, ePmGm,
+	eXtSg, eJ3Qc, e2BJ0,
+	ehpUy, ejNSd,
+	eDca6, eSMcp, erGc9, e5SXq, eK8U8, ebDCz, eo6nc, esLR6, ebVQo, ejFMW, eRVSL,
+	eiJuw, eQtDZ,
+	eoekr, eCRuU, e8SyF, e5mE5, eO2OQ,
+	eMpLI, eph1N,
+	emJXk, eTRnO, eMqsQ,
+	edOcz,
+	eHrvc, eXwW1, eWUBO,
+	e3e10,
+	eN8Ok, e6Myc, eNZXZ,
+	eYDWz,
+	e6seJ, eGB2h, e4ol1,
+	efHtX,
+	ergTN, eaIGM, ew8VC,
+	e8zTA, eATLE,
+	eSUQL, eHr1Z,
+	eEEzs, eTnlu,
+	eOYD9, eJRbT, eImJ5, eBWts,
+	eSiRY, eCOob, eBdwa,
+	eBGTr, e3VQt, ekalK, elsaO, eazbD, ehirg,
+	e0FGA, eKOPS, eWrlV, efRQ8 smithy.SchemaExtensions
+
+var iMMuV = n("AddListenerCertificates")
+var iJ5jq = n("AddTags")
+var ioDr1 = n("AddTrustStoreRevocations")
+var iFJTQ = n("CreateListener")
+var iBsdo = n("CreateLoadBalancer")
+var ibkne = n("CreateRule")
+var in1aF = n("CreateTargetGroup")
+var iB7Zq = n("CreateTrustStore")
+var idpYP = n("DeleteListener")
+var iIsDW = n("DeleteLoadBalancer")
+var ilJYD = n("DeleteRule")
+var iAXBS = n("DeleteSharedTrustStoreAssociation")
+var iP566 = n("DeleteTargetGroup")
+var igRmq = n("DeleteTrustStore")
+var iRscd = n("DeregisterTargets")
+var iEVej = n("DescribeAccountLimits")
+var iO3IO = n("DescribeCapacityReservation")
+var ie4j1 = n("DescribeListenerAttributes")
+var irJ0s = n("DescribeListenerCertificates")
+var iB4WY = n("DescribeListeners")
+var iOIXP = n("DescribeLoadBalancerAttributes")
+var iyMp0 = n("DescribeLoadBalancers")
+var ikrry = n("DescribeRules")
+var i50Wc = n("DescribeSSLPolicies")
+var iQSk7 = n("DescribeTags")
+var inecf = n("DescribeTargetGroupAttributes")
+var iN91G = n("DescribeTargetGroups")
+var iDzxf = n("DescribeTargetHealth")
+var i2v4i = n("DescribeTrustStoreAssociations")
+var iL494 = n("DescribeTrustStoreRevocations")
+var iPfpX = n("DescribeTrustStores")
+var ibnaL = n("GetResourcePolicy")
+var imJlV = n("GetTrustStoreCaCertificatesBundle")
+var idmK7 = n("GetTrustStoreRevocationContent")
+var if5gY = n("ModifyCapacityReservation")
+var i7uoU = n("ModifyIpPools")
+var iwWPT = n("ModifyListener")
+var ilfPM = n("ModifyListenerAttributes")
+var iqJgc = n("ModifyLoadBalancerAttributes")
+var ifWJh = n("ModifyRule")
+var igye8 = n("ModifyTargetGroup")
+var iIPcz = n("ModifyTargetGroupAttributes")
+var iCifE = n("ModifyTrustStore")
+var ifK3B = n("RegisterTargets")
+var izfLI = n("RemoveListenerCertificates")
+var iFwM0 = n("RemoveTags")
+var ikpb9 = n("RemoveTrustStoreRevocations")
+var ixFSX = n("SetIpAddressType")
+var iVGD5 = n("SetRulePriorities")
+var if13p = n("SetSecurityGroups")
+var i3kNV = n("SetSubnets")
+var iAibm = n("ElasticLoadBalancing_v10")
+var iwjkT = n("Action")
+var i9ADQ = n("ActionOrder")
+var i8nBZ = n("Actions")
+var iCiQy = n("ActionTypeEnum")
+var irOQJ = n("AdministrativeOverride")
+var iEwns = n("AdvertiseTrustStoreCaNamesEnum")
+var iEfte = n("AllocationId")
+var iiVSr = n("AllocationIdNotFoundException")
+var iadvm = n("AlpnPolicyName")
+var iJmti = n("ALPNPolicyNotSupportedException")
+var iGUcE = n("AlpnPolicyValue")
+var iNXA3 = n("AnomalyDetection")
+var iP6nf = n("AnomalyResultEnum")
+var i8zP3 = n("AuthenticateCognitoActionAuthenticationRequestExtraParams")
+var ipM7j = n("AuthenticateCognitoActionAuthenticationRequestParamName")
+var i6fnO = n("AuthenticateCognitoActionAuthenticationRequestParamValue")
+var ipyAi = n("AuthenticateCognitoActionConditionalBehaviorEnum")
+var iHtAG = n("AuthenticateCognitoActionConfig")
+var iG0uf = n("AuthenticateCognitoActionScope")
+var iEcLe = n("AuthenticateCognitoActionSessionCookieName")
+var i88eO = n("AuthenticateCognitoActionSessionTimeout")
+var iUgXf = n("AuthenticateCognitoActionUserPoolArn")
+var iyJwg = n("AuthenticateCognitoActionUserPoolClientId")
+var isFxO = n("AuthenticateCognitoActionUserPoolDomain")
+var iO2wd = n("AuthenticateOidcActionAuthenticationRequestExtraParams")
+var ivvm4 = n("AuthenticateOidcActionAuthenticationRequestParamName")
+var izvzq = n("AuthenticateOidcActionAuthenticationRequestParamValue")
+var i4Aqq = n("AuthenticateOidcActionAuthorizationEndpoint")
+var iM8j1 = n("AuthenticateOidcActionClientId")
+var iu66P = n("AuthenticateOidcActionClientSecret")
+var iiUKU = n("AuthenticateOidcActionConditionalBehaviorEnum")
+var iRV1n = n("AuthenticateOidcActionConfig")
+var iDJud = n("AuthenticateOidcActionIssuer")
+var isvjQ = n("AuthenticateOidcActionScope")
+var i0d3m = n("AuthenticateOidcActionSessionCookieName")
+var iMkfn = n("AuthenticateOidcActionSessionTimeout")
+var iCaOz = n("AuthenticateOidcActionTokenEndpoint")
+var iM9hR = n("AuthenticateOidcActionUseExistingClientSecret")
+var iGf0R = n("AuthenticateOidcActionUserInfoEndpoint")
+var iOryw = n("AvailabilityZone")
+var if2cF = n("AvailabilityZoneNotSupportedException")
+var itdYk = n("AvailabilityZones")
+var iZwrf = n("CaCertificatesBundleNotFoundException")
+var iWXMc = n("CanonicalHostedZoneId")
+var ixYrC = n("CapacityDecreaseRequestsLimitExceededException")
+var iNl8g = n("CapacityReservationPendingException")
+var ihoMA = n("CapacityReservationStateEnum")
+var iqF0t = n("CapacityReservationStatus")
+var iimcU = n("CapacityUnits")
+var ip2bH = n("CapacityUnitsDouble")
+var iuDd0 = n("CapacityUnitsLimitExceededException")
+var i0cLm = n("Certificate")
+var iWrKr = n("CertificateArn")
+var i7F71 = n("CertificateList")
+var i86nx = n("CertificateNotFoundException")
+var icvMh = n("Cipher")
+var iziLL = n("CipherName")
+var iihLd = n("CipherPriority")
+var iGm3r = n("Ciphers")
+var irWc7 = n("ClientCertificateIdentityFilter")
+var i8tPK = n("ClientCertificateIdentityFilterAction")
+var iAImT = n("ClientCertificateIdentityFilterField")
+var ivOkT = n("ClientCertificateIdentityFilterMatchType")
+var iLgqq = n("ClientCertificateIdentityFilters")
+var i92Ii = n("ClientCertificateIdentityFilterValue")
+var iQRwh = n("ConditionFieldName")
+var iSf2d = n("CreatedTime")
+var iI4fM = n("CustomerOwnedIpv4Pool")
+var izpZu = n("DecreaseRequestsRemaining")
+var iTuCH = n("Default")
+var i4t1V = n("DeleteAssociationSameAccountException")
+var ibSz9 = n("DescribeTargetHealthInputIncludeEnum")
+var ibgzJ = n("DescribeTrustStoreRevocation")
+var i1xEb = n("DescribeTrustStoreRevocationResponse")
+var iaKgY = n("Description")
+var iLE4v = n("DNSName")
+var irCX8 = n("DuplicateListenerException")
+var iwTkc = n("DuplicateLoadBalancerNameException")
+var i0P9U = n("DuplicateTagKeysException")
+var iCs8D = n("DuplicateTargetGroupNameException")
+var iXGoM = n("DuplicateTrustStoreNameException")
+var iVNGa = n("EnablePrefixForIpv6SourceNatEnum")
+var i180A = n("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic")
+var imjhh = n("EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum")
+var iEE6P = n("ErrorDescription")
+var ir7os = n("FixedResponseActionConfig")
+var i5Kf3 = n("FixedResponseActionContentType")
+var itJGX = n("FixedResponseActionMessage")
+var ikYlo = n("FixedResponseActionStatusCode")
+var iwytB = n("ForwardActionConfig")
+var ihqik = n("GrpcCode")
+var ip8ie = n("HealthCheckEnabled")
+var isde6 = n("HealthCheckIntervalSeconds")
+var iIAjD = n("HealthCheckPort")
+var iuN5z = n("HealthCheckThresholdCount")
+var ikGoF = n("HealthCheckTimeoutSeconds")
+var iB2f6 = n("HealthUnavailableException")
+var iQPDC = n("HostHeaderConditionConfig")
+var iphuB = n("HostHeaderRewriteConfig")
+var iSJol = n("HttpCode")
+var iXnUT = n("HttpHeaderConditionConfig")
+var i0gj2 = n("HttpHeaderConditionName")
+var i9iwI = n("HttpRequestMethodConditionConfig")
+var iMpHu = n("IgnoreClientCertificateExpiry")
+var imsEA = n("IncompatibleProtocolsException")
+var iRXPv = n("InsufficientCapacityException")
+var iJmAx = n("InvalidCaCertificatesBundleException")
+var iZzBN = n("InvalidConfigurationRequestException")
+var igWiE = n("InvalidLoadBalancerActionException")
+var in7jE = n("InvalidRevocationContentException")
+var iFGO6 = n("InvalidSchemeException")
+var iBQER = n("InvalidSecurityGroupException")
+var iodR1 = n("InvalidSubnetException")
+var iWB0s = n("InvalidTargetException")
+var io9yo = n("IpAddress")
+var i13cx = n("IpAddressType")
+var ia2eH = n("IpamPoolId")
+var i1msx = n("IpamPools")
+var iFCTt = n("IPv6Address")
+var iALKB = n("IsDefault")
+var ivvcw = n("JwtValidationActionAdditionalClaim")
+var iIGtG = n("JwtValidationActionAdditionalClaimFormatEnum")
+var iu7pd = n("JwtValidationActionAdditionalClaimName")
+var iaYXG = n("JwtValidationActionAdditionalClaims")
+var iwzaq = n("JwtValidationActionAdditionalClaimValue")
+var imkC1 = n("JwtValidationActionAdditionalClaimValues")
+var irzao = n("JwtValidationActionConfig")
+var i67rk = n("JwtValidationActionIssuer")
+var ivZO1 = n("JwtValidationActionJwksEndpoint")
+var iveR3 = n("LastModifiedTime")
+var itLOj = n("Limit")
+var iDWAh = n("Limits")
+var i4c1m = n("Listener")
+var iOCv8 = n("ListenerArn")
+var iUEhl = n("ListenerArns")
+var ieQyQ = n("ListenerAttribute")
+var i0Pzg = n("ListenerAttributeKey")
+var ipLAC = n("ListenerAttributes")
+var iE8fj = n("ListenerAttributeValue")
+var iB0BR = n("ListenerNotFoundException")
+var irk4k = n("Listeners")
+var izrOq = n("ListOfDescribeTargetHealthIncludeOptions")
+var ihWBK = n("ListOfString")
+var iRqnm = n("LoadBalancer")
+var ikIjk = n("LoadBalancerAddress")
+var i51UF = n("LoadBalancerAddresses")
+var i3mbM = n("LoadBalancerArn")
+var i49eL = n("LoadBalancerArns")
+var iPxKL = n("LoadBalancerAttribute")
+var iWDKo = n("LoadBalancerAttributeKey")
+var idHKz = n("LoadBalancerAttributes")
+var iE6Bg = n("LoadBalancerAttributeValue")
+var icdEu = n("LoadBalancerName")
+var iUVlb = n("LoadBalancerNames")
+var iGETW = n("LoadBalancerNotFoundException")
+var iIoB2 = n("LoadBalancers")
+var iGJE0 = n("LoadBalancerSchemeEnum")
+var it1uN = n("LoadBalancerState")
+var iUurV = n("LoadBalancerStateEnum")
+var iaAom = n("LoadBalancerTypeEnum")
+var iL9j0 = n("Location")
+var iPJ8K = n("Marker")
+var ibsxB = n("Matcher")
+var i1Hpf = n("Max")
+var ilAAk = n("MinimumLoadBalancerCapacity")
+var id5Uq = n("MitigationInEffectEnum")
+var iTA5a = n("Mode")
+var iLxl5 = n("MutualAuthenticationAttributes")
+var iLDAO = n("Name")
+var i64UH = n("NumberOfCaCertificates")
+var iYDr4 = n("NumberOfRevokedEntries")
+var iKGPL = n("OperationNotPermittedException")
+var iFVDI = n("OutpostId")
+var i8Rgu = n("PageSize")
+var i4gAu = n("Path")
+var iUoWk = n("PathPatternConditionConfig")
+var iSqGL = n("Policy")
+var iG7Zg = n("Port")
+var i8Qly = n("PriorityInUseException")
+var iXequ = n("PriorRequestNotCompleteException")
+var ii67U = n("PrivateIPv4Address")
+var is6RO = n("ProtocolEnum")
+var i2aVu = n("ProtocolVersion")
+var iksbA = n("QueryStringConditionConfig")
+var iXvfv = n("QueryStringKeyValuePair")
+var iOn4k = n("QueryStringKeyValuePairList")
+var iejIu = n("QuicCidEncryption")
+var i2fqc = n("QuicCidEncryptionEnabled")
+var iazap = n("QuicCidEncryptionSecretArn")
+var iwTOW = n("QuicCidEncryptionSecretReasonEnum")
+var iWFko = n("QuicCidEncryptionSecretStatusEnum")
+var iO9SL = n("QuicServerId")
+var i3Jag = n("RedirectActionConfig")
+var iI4hO = n("RedirectActionHost")
+var i5tBE = n("RedirectActionPath")
+var iEmnE = n("RedirectActionPort")
+var iSmQK = n("RedirectActionProtocol")
+var inTtZ = n("RedirectActionQuery")
+var ikjnI = n("RedirectActionStatusCodeEnum")
+var ib3ew = n("RemoveIpamPoolEnum")
+var iQbHG = n("RemoveIpamPools")
+var i8hEO = n("ResetCapacityReservation")
+var iiPu5 = n("ResetTransforms")
+var iL3Ec = n("ResourceArn")
+var iCmua = n("ResourceArns")
+var iLBAp = n("ResourceInUseException")
+var ivunP = n("ResourceNotFoundException")
+var ivDe1 = n("RevocationContent")
+var iessZ = n("RevocationContentNotFoundException")
+var ioDNs = n("RevocationContents")
+var iTZZ5 = n("RevocationId")
+var iQp2P = n("RevocationIdNotFoundException")
+var iJLIZ = n("RevocationIds")
+var i2hAh = n("RevocationType")
+var iKC1Y = n("RewriteConfig")
+var iLAEF = n("RewriteConfigList")
+var iBU3s = n("Rule")
+var iT5Y6 = n("RuleArn")
+var iMaD1 = n("RuleArns")
+var iVWnV = n("RuleCondition")
+var izKrK = n("RuleConditionList")
+var iO3Nw = n("RuleNotFoundException")
+var i9reb = n("RulePriority")
+var inY34 = n("RulePriorityList")
+var i7K66 = n("RulePriorityPair")
+var igK67 = n("Rules")
+var i5kKF = n("RuleTransform")
+var ivY7o = n("RuleTransformList")
+var iQbiU = n("S3Bucket")
+var iy6pM = n("S3Key")
+var idngG = n("S3ObjectVersion")
+var iGTa8 = n("SecurityGroupId")
+var ij8jz = n("SecurityGroups")
+var ierXL = n("SourceIpAddressTypeEnum")
+var iKQsX = n("SourceIpConditionConfig")
+var iXTDp = n("SourceNatIpv6Prefix")
+var irj9j = n("SourceNatIpv6Prefixes")
+var iJCoi = n("SslPolicies")
+var icy8c = n("SslPolicy")
+var iPb8h = n("SslPolicyName")
+var iWVC7 = n("SslPolicyNames")
+var isK5q = n("SSLPolicyNotFoundException")
+var icHTz = n("SslProtocol")
+var iKXbz = n("SslProtocols")
+var im5Eb = n("StateReason")
+var iLdlk = n("String")
+var iDQwa = n("StringValue")
+var ipeDF = n("SubnetId")
+var iuqtl = n("SubnetMapping")
+var inB6N = n("SubnetMappings")
+var inhfl = n("SubnetNotFoundException")
+var iqL0A = n("Subnets")
+var i40B7 = n("Tag")
+var ijM1J = n("TagDescription")
+var i8RPg = n("TagDescriptions")
+var inU9A = n("TagKey")
+var iZ7sN = n("TagKeys")
+var ivT8A = n("TagList")
+var iH8rv = n("TagValue")
+var iOWjH = n("TargetAdministrativeOverrideReasonEnum")
+var iDUhh = n("TargetAdministrativeOverrideStateEnum")
+var iBdur = n("TargetControlPort")
+var i65c8 = n("TargetDescription")
+var iDGHE = n("TargetDescriptions")
+var iYcvb = n("TargetGroup")
+var iTVQR = n("TargetGroupArn")
+var i5aNP = n("TargetGroupArns")
+var if05s = n("TargetGroupAssociationLimitException")
+var iFWZU = n("TargetGroupAttribute")
+var iuoVZ = n("TargetGroupAttributeKey")
+var iMt0X = n("TargetGroupAttributes")
+var i9L6K = n("TargetGroupAttributeValue")
+var idx2Y = n("TargetGroupIpAddressTypeEnum")
+var iu9x1 = n("TargetGroupList")
+var i3Dyj = n("TargetGroupName")
+var ipgIq = n("TargetGroupNames")
+var ifhBN = n("TargetGroupNotFoundException")
+var ikNcM = n("TargetGroups")
+var iv4wl = n("TargetGroupStickinessConfig")
+var iB5Pi = n("TargetGroupStickinessDurationSeconds")
+var iuY36 = n("TargetGroupStickinessEnabled")
+var iLg3h = n("TargetGroupTuple")
+var iAhrx = n("TargetGroupWeight")
+var iO7r3 = n("TargetHealth")
+var iWv7q = n("TargetHealthDescription")
+var i7lPy = n("TargetHealthDescriptions")
+var iSEHB = n("TargetHealthReasonEnum")
+var iIqj9 = n("TargetHealthStateEnum")
+var iIs3n = n("TargetId")
+var iTR8E = n("TargetTypeEnum")
+var ifCGx = n("TooManyActionsException")
+var i3wk3 = n("TooManyCertificatesException")
+var imlZC = n("TooManyListenersException")
+var iDws6 = n("TooManyLoadBalancersException")
+var iwKOH = n("TooManyRegistrationsForTargetIdException")
+var ieaiv = n("TooManyRulesException")
+var iMPOC = n("TooManyTagsException")
+var iT28u = n("TooManyTargetGroupsException")
+var iMBCg = n("TooManyTargetsException")
+var iOfSW = n("TooManyTrustStoreRevocationEntriesException")
+var ip2Yi = n("TooManyTrustStoresException")
+var iQNva = n("TooManyUniqueTargetGroupsPerLoadBalancerException")
+var iBLoY = n("TotalRevokedEntries")
+var iT59P = n("TransformTypeEnum")
+var ihvzK = n("TrustStore")
+var iKobG = n("TrustStoreArn")
+var i6QJz = n("TrustStoreArns")
+var imi4B = n("TrustStoreAssociation")
+var inkyO = n("TrustStoreAssociationNotFoundException")
+var i8clN = n("TrustStoreAssociationResourceArn")
+var iOxLi = n("TrustStoreAssociations")
+var iqw64 = n("TrustStoreAssociationStatusEnum")
+var imv0G = n("TrustStoreInUseException")
+var i4fb5 = n("TrustStoreName")
+var i2nyX = n("TrustStoreNames")
+var ipTTQ = n("TrustStoreNotFoundException")
+var iUlPL = n("TrustStoreNotReadyException")
+var ijDSI = n("TrustStoreRevocation")
+var iovoe = n("TrustStoreRevocations")
+var iJaE1 = n("TrustStores")
+var iXR7Z = n("TrustStoreStatus")
+var iARFs = n("UnsupportedProtocolException")
+var invXr = n("UrlRewriteConfig")
+var ibhaQ = n("VpcId")
+var ifJTg = n("ZonalCapacityReservationState")
+var ibgLY = n("ZonalCapacityReservationStates")
+var iOSrJ = n("ZoneName")
+var iHNGL = n("AddListenerCertificatesInput")
+var i9zer = n("AddListenerCertificatesOutput")
+var ioJaL = n("AddTagsInput")
+var iH4Ro = n("AddTagsOutput")
+var i0Fob = n("AddTrustStoreRevocationsInput")
+var ij504 = n("AddTrustStoreRevocationsOutput")
+var irg5j = n("CreateListenerInput")
+var i32Oo = n("CreateListenerOutput")
+var ijuym = n("CreateLoadBalancerInput")
+var iJQIH = n("CreateLoadBalancerOutput")
+var iAHoD = n("CreateRuleInput")
+var ip7ZC = n("CreateRuleOutput")
+var iSHoX = n("CreateTargetGroupInput")
+var iBtBI = n("CreateTargetGroupOutput")
+var ipgIw = n("CreateTrustStoreInput")
+var iXAJj = n("CreateTrustStoreOutput")
+var izwap = n("DeleteListenerInput")
+var iHwcZ = n("DeleteListenerOutput")
+var iy8XC = n("DeleteLoadBalancerInput")
+var itX5m = n("DeleteLoadBalancerOutput")
+var iuKUp = n("DeleteRuleInput")
+var ii0Pw = n("DeleteRuleOutput")
+var i5dhy = n("DeleteSharedTrustStoreAssociationInput")
+var iveEp = n("DeleteSharedTrustStoreAssociationOutput")
+var itxGV = n("DeleteTargetGroupInput")
+var izOSU = n("DeleteTargetGroupOutput")
+var iPy8b = n("DeleteTrustStoreInput")
+var izj8k = n("DeleteTrustStoreOutput")
+var ikoSR = n("DeregisterTargetsInput")
+var iMuGV = n("DeregisterTargetsOutput")
+var iQnEx = n("DescribeAccountLimitsInput")
+var idU3k = n("DescribeAccountLimitsOutput")
+var iGpnQ = n("DescribeCapacityReservationInput")
+var iMfFi = n("DescribeCapacityReservationOutput")
+var iiI4M = n("DescribeListenerAttributesInput")
+var iFUR4 = n("DescribeListenerAttributesOutput")
+var iNdFA = n("DescribeListenerCertificatesInput")
+var iZzNb = n("DescribeListenerCertificatesOutput")
+var ifH2O = n("DescribeListenersInput")
+var io5oh = n("DescribeListenersOutput")
+var iuEtH = n("DescribeLoadBalancerAttributesInput")
+var iPt7C = n("DescribeLoadBalancerAttributesOutput")
+var iS33F = n("DescribeLoadBalancersInput")
+var i94tZ = n("DescribeLoadBalancersOutput")
+var iz7uZ = n("DescribeRulesInput")
+var i9dhs = n("DescribeRulesOutput")
+var i5Bnl = n("DescribeSSLPoliciesInput")
+var iupov = n("DescribeSSLPoliciesOutput")
+var iy39U = n("DescribeTagsInput")
+var i251Y = n("DescribeTagsOutput")
+var iqZjb = n("DescribeTargetGroupAttributesInput")
+var iad8g = n("DescribeTargetGroupAttributesOutput")
+var i7wbF = n("DescribeTargetGroupsInput")
+var iIaWr = n("DescribeTargetGroupsOutput")
+var ii3ds = n("DescribeTargetHealthInput")
+var icH0y = n("DescribeTargetHealthOutput")
+var iMElw = n("DescribeTrustStoreAssociationsInput")
+var iU7pL = n("DescribeTrustStoreAssociationsOutput")
+var is2BJ = n("DescribeTrustStoreRevocationsInput")
+var i5krs = n("DescribeTrustStoreRevocationsOutput")
+var iFABS = n("DescribeTrustStoresInput")
+var igsLD = n("DescribeTrustStoresOutput")
+var i186K = n("GetResourcePolicyInput")
+var i119K = n("GetResourcePolicyOutput")
+var i4A48 = n("GetTrustStoreCaCertificatesBundleInput")
+var if0SM = n("GetTrustStoreCaCertificatesBundleOutput")
+var iWxi4 = n("GetTrustStoreRevocationContentInput")
+var iwj77 = n("GetTrustStoreRevocationContentOutput")
+var iYaeS = n("ModifyCapacityReservationInput")
+var ivkuL = n("ModifyCapacityReservationOutput")
+var isWVb = n("ModifyIpPoolsInput")
+var i8MyQ = n("ModifyIpPoolsOutput")
+var iEwS2 = n("ModifyListenerAttributesInput")
+var ibogc = n("ModifyListenerAttributesOutput")
+var ifVY7 = n("ModifyListenerInput")
+var i07Ss = n("ModifyListenerOutput")
+var iJ6MT = n("ModifyLoadBalancerAttributesInput")
+var ikz7K = n("ModifyLoadBalancerAttributesOutput")
+var ipkke = n("ModifyRuleInput")
+var ivHdr = n("ModifyRuleOutput")
+var iXtSg = n("ModifyTargetGroupAttributesInput")
+var ihpUy = n("ModifyTargetGroupAttributesOutput")
+var iDca6 = n("ModifyTargetGroupInput")
+var iiJuw = n("ModifyTargetGroupOutput")
+var ioekr = n("ModifyTrustStoreInput")
+var iMpLI = n("ModifyTrustStoreOutput")
+var imJXk = n("RegisterTargetsInput")
+var idOcz = n("RegisterTargetsOutput")
+var iHrvc = n("RemoveListenerCertificatesInput")
+var i3e10 = n("RemoveListenerCertificatesOutput")
+var iN8Ok = n("RemoveTagsInput")
+var iYDWz = n("RemoveTagsOutput")
+var i6seJ = n("RemoveTrustStoreRevocationsInput")
+var ifHtX = n("RemoveTrustStoreRevocationsOutput")
+var irgTN = n("SetIpAddressTypeInput")
+var i8zTA = n("SetIpAddressTypeOutput")
+var iSUQL = n("SetRulePrioritiesInput")
+var iEEzs = n("SetRulePrioritiesOutput")
+var iOYD9 = n("SetSecurityGroupsInput")
+var iSiRY = n("SetSecurityGroupsOutput")
+var iBGTr = n("SetSubnetsInput")
+var i0FGA = n("SetSubnetsOutput")
+var pUnit = p("Unit")
+
+var t1 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, &smithytraits.XMLNamespace{URI: "http://elasticloadbalancing.amazonaws.com/doc/2015-12-01/"}}, DirectMask: 0x8000}
+var t2 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "AllocationIdNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t3 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "ALPNPolicyNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t4 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "AvailabilityZoneNotSupported",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t5 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "CaCertificatesBundleNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t6 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "CapacityDecreaseRequestLimitExceeded",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t7 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "CapacityReservationPending",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t8 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "CapacityUnitsLimitExceeded",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t9 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "CertificateNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t10 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "DeleteAssociationSameAccount",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t11 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "DuplicateListener",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t12 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "DuplicateLoadBalancerName",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t13 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "DuplicateTagKeys",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t14 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "DuplicateTargetGroupName",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t15 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "DuplicateTrustStoreName",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t16 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 500}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "HealthUnavailable",
+	StatusCode: 500}}, Other: []smithy.Trait{&smithytraits.Error{Type: "server"}}, DirectMask: 0x240}
+var t17 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "IncompatibleProtocols",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t18 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 500}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InsufficientCapacity",
+	StatusCode: 500}}, Other: []smithy.Trait{&smithytraits.Error{Type: "server"}}, DirectMask: 0x240}
+var t19 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidCaCertificatesBundle",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t20 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidConfigurationRequest",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t21 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidLoadBalancerAction",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t22 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidRevocationContent",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t23 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidScheme",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t24 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidSecurityGroup",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t25 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidSubnet",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t26 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "InvalidTarget",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t27 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "ListenerNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t28 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "LoadBalancerNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t29 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "OperationNotPermitted",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t30 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "PriorityInUse",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t31 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 429}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "PriorRequestNotComplete",
+	StatusCode: 429}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t32 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "ResourceInUse",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t33 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "ResourceNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t34 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "RevocationContentNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t35 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "RevocationIdNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t36 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "RuleNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t37 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "SSLPolicyNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t38 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "SubnetNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t39 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TargetGroupAssociationLimit",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t40 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TargetGroupNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t41 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyActions",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t42 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyCertificates",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t43 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyListeners",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t44 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyLoadBalancers",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t45 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyRegistrationsForTargetId",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t46 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyRules",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t47 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyTags",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t48 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyTargetGroups",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t49 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyTargets",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t50 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyTrustStoreRevocationEntries",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t51 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyTrustStores",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t52 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TooManyUniqueTargetGroupsPerLoadBalancer",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t53 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "AssociationNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t54 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TrustStoreInUse",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t55 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TrustStoreNotFound",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t56 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "TrustStoreNotReady",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+var t57 = smithy.TraitSet{Indexed: []smithy.Trait{nil, nil, nil, nil, nil, nil, &smithytraits.HTTPError{Code: 400}, nil, nil, &smithytraits.AWSQueryError{ErrorCode: "UnsupportedProtocol",
+	StatusCode: 400}}, Other: []smithy.Trait{&smithytraits.Error{Type: "client"}}, DirectMask: 0x240}
+
+var mwjkT = lh(&hwjkT, &sSsjm, &sxM01, &sfaji, &s70Vg, &s5a4c, &sf8W1, &s1oBC, &s8UNO, &sPxAU)
+var m8nBZ = l(&soGLT)
+var mCiQy = l(&sZAY5, &s9QV2, &sfJRM, &sgfgO, &saLoM, &s4XE5)
+var mrOQJ = l(&sek95, &sezAx, &sKmec)
+var mEwns = l(&sNRuE, &skZUi)
+var miVSr = l(&s84UF)
+var madvm = l(&sLkTQ)
+var mJmti = l(&sC7qp)
+var mNXA3 = l(&sgVQG, &sGrTa)
+var mP6nf = l(&smVB5, &srODo)
+var m8zP3 = l(&sj4zs, &sHjjN)
+var mpyAi = l(&sGG9P, &sVDBT, &sRVVs)
+var mHtAG = l(&sAOPC, &scGlX, &s8zXl, &s4ywX, &s12rQ, &sfeqM, &sHja7, &sPuK9)
+var mO2wd = l(&smiU7, &su0nO)
+var miUKU = l(&snBAG, &sbsi2, &sypg6)
+var mRV1n = lh(&hRV1n, &sCo94, &sS0Yd, &scpGh, &svuyk, &sghOt, &sKxrp, &sYPux, &sEdFt, &sjNAn, &sJTHf, &sJmLI, &sgxYv)
+var mOryw = l(&sMAwJ, &szoRw, &sRUCo, &sJBum, &s5EnP)
+var mf2cF = l(&sQ3wn)
+var mtdYk = l(&sfJJ5)
+var mZwrf = l(&sYpsb)
+var mxYrC = l(&sB7Hv)
+var mNl8g = l(&s8LWo)
+var mhoMA = l(&sH0eb, &se8HE, &sgSSo, &sJwUI)
+var mqF0t = l(&s0usK, &sqy4J)
+var muDd0 = l(&s0JIL)
+var m0cLm = l(&sIpPh, &sqEfk)
+var m7F71 = l(&sFg31)
+var m86nx = l(&sZMza)
+var mcvMh = l(&so6M9, &s3ajF)
+var mGm3r = l(&ssqE1)
+var mrWc7 = l(&sC3PN, &s0Wzk, &sUb8C, &sPdl3)
+var m8tPK = l(&sb7qL)
+var mAImT = l(&skJBL, &stn5k, &sdP9W, &sdX0x)
+var mvOkT = l(&sXJUR, &slx2G)
+var mLgqq = l(&sQx0G)
+var m4t1V = l(&sezsQ)
+var mbSz9 = l(&slt5r, &stMda)
+var mbgzJ = l(&sjmCP, &sc7BK, &siFzp, &s1iaY)
+var m1xEb = l(&seEKf)
+var mrCX8 = l(&s9itz)
+var mwTkc = l(&s7q4C)
+var m0P9U = l(&sVbuq)
+var mCs8D = l(&szY4v)
+var mXGoM = l(&sm0Zc)
+var mVNGa = l(&sotfX, &sKk0f)
+var mmjhh = l(&sXsR4, &sR1Bb)
+var mr7os = l(&sEvvG, &sdtMG, &sgHbE)
+var mwytB = l(&spypF, &sbEIG)
+var mB2f6 = l(&s1hDa)
+var mQPDC = l(&sMFNl, &s7YqE)
+var mphuB = l(&sX2Xy)
+var mXnUT = l(&swGUw, &sjP9A, &s6Lzg)
+var m9iwI = l(&s9kkR)
+var mmsEA = l(&s0oJl)
+var mRXPv = l(&sAzm9)
+var mJmAx = l(&sOU0A)
+var mZzBN = l(&sXvtx)
+var mgWiE = l(&s3NFX)
+var mn7jE = l(&sW1Ka)
+var mFGO6 = l(&sreNY)
+var mBQER = l(&sLtcc)
+var modR1 = l(&sj7YZ)
+var mWB0s = l(&sSvWG)
+var m13cx = l(&sl5bP, &sJk9K, &sne7a)
+var m1msx = l(&sLaac)
+var mvvcw = l(&sZcPq, &sm5bI, &sJTW4)
+var mIGtG = l(&sigoH, &sYiZj, &sTEPg)
+var maYXG = l(&sYjE0)
+var mmkC1 = l(&sZOxQ)
+var mrzao = l(&sAb6q, &sU1UU, &sAxfy)
+var mtLOj = l(&sS7Uj, &sdj7q)
+var mDWAh = l(&ssbjM)
+var m4c1m = lh(&h4c1m, &sQ7Mo, &sR4mq, &sYqYw, &sSdMs, &sWiFd, &sX7Hk, &sklEl, &sO10N, &sd7PW)
+var mUEhl = l(&sKBKh)
+var meQyQ = l(&s37Kl, &s9GbA)
+var mpLAC = l(&ses43)
+var mB0BR = l(&sVfnd)
+var mrk4k = l(&sNF1J)
+var mzrOq = l(&sxCgq)
+var mhWBK = l(&smBIu)
+var mRqnm = lh(&hRqnm, &sVuHK, &sxdZu, &sGT9x, &s6yui, &sOfAQ, &sRydh, &s257w, &s3iBS, &sTahu, &sE57l, &sOaSA, &s1dgq, &sIRhC, &sh99O, &sd7O3, &s4q49)
+var mkIjk = l(&shTlB, &srqEt, &s0SI2, &skBQD)
+var m51UF = l(&sok17)
+var m49eL = l(&s1KtZ)
+var mPxKL = l(&sBWB3, &sZRlb)
+var mdHKz = l(&soHCg)
+var mUVlb = l(&sZga3)
+var mGETW = l(&sAVnY)
+var mIoB2 = l(&sydkX)
+var mGJE0 = l(&sQ5Fa, &sFhYm)
+var mt1uN = l(&sHTV3, &sabSb)
+var mUurV = l(&sDHB4, &soB31, &sakuZ, &s8jMP)
+var maAom = l(&s2cZy, &sRyxh, &s8iWM)
+var mbsxB = l(&sqizg, &sR10S)
+var mlAAk = l(&sD1gS)
+var md5Uq = l(&sGD3R, &sVpvZ)
+var mLxl5 = l(&sIZQv, &svyYH, &swdJx, &sFMwC, &sNJsW, &sJ8aJ)
+var mKGPL = l(&sv2kJ)
+var mUoWk = l(&s6zSO, &s7wTX)
+var m8Qly = l(&sLVae)
+var mXequ = l(&s3lxl)
+var ms6RO = lh(&hs6RO, &sldKW, &spfFZ, &szB3I, &s2C2D, &siDMO, &sX4sL, &s4JOt, &sFsXM, &sa2Ka)
+var mksbA = l(&s6dHn)
+var mXvfv = l(&sJtWZ, &sQ0j3)
+var mOn4k = l(&s4a12)
+var mejIu = l(&sUfaj, &smA1M, &sf2CT)
+var mwTOW = l(&sX67t, &shpcy)
+var mWFko = l(&s9jYM, &sqNHd)
+var m3Jag = l(&sgjip, &s72k3, &sZurU, &skbX0, &sHmRy, &so4NR)
+var mkjnI = l(&s36xc, &snIRY)
+var mb3ew = l(&sHxwz)
+var mQbHG = l(&sniSp)
+var mCmua = l(&skE7L)
+var mLBAp = l(&sZKgt)
+var mvunP = l(&sYgrR)
+var mvDe1 = l(&sB79r, &sB91q, &sFfGO, &stUwT)
+var messZ = l(&sb2qK)
+var moDNs = l(&sWpJr)
+var mQp2P = l(&souw8)
+var mJLIZ = l(&sMDKq)
+var m2hAh = l(&sgFCp)
+var mKC1Y = l(&saBMT, &sytvW)
+var mLAEF = l(&sRBTd)
+var mBU3s = l(&s6HBw, &sOYGY, &srxey, &sbYgE, &shkn7, &sBeD7)
+var mMaD1 = l(&sPdt6)
+var mVWnV = lh(&hVWnV, &sXJo1, &sFlJb, &sNdOx, &sMaa0, &sPSyB, &sZgup, &s3tNz, &sHynt, &seviI)
+var mzKrK = l(&shf8Q)
+var mO3Nw = l(&szx7R)
+var mnY34 = l(&scKMD)
+var m7K66 = l(&s019K, &sl3fQ)
+var mgK67 = l(&sUbY7)
+var m5kKF = l(&sVl6i, &sdEtY, &sQiio)
+var mvY7o = l(&ssdeW)
+var mj8jz = l(&sBhaC)
+var merXL = l(&skNJb, &sXNi4)
+var mKQsX = l(&sRQ9f, &sOyxe)
+var mrj9j = l(&sOje5)
+var mJCoi = l(&soayg)
+var mcy8c = l(&sIBN4, &sfuL4, &sJP6m, &sFs0T)
+var mWVC7 = l(&s3wCJ)
+var msK5q = l(&s63P7)
+var mKXbz = l(&srjtJ)
+var muqtl = l(&sWIZB, &sWREe, &s2xMb, &suDsi, &snbvu)
+var mnB6N = l(&sE5jr)
+var mnhfl = l(&skyrb)
+var mqL0A = l(&sF8Yu)
+var m40B7 = l(&stmIz, &sevSQ)
+var mjM1J = l(&sYg4z, &syeQK)
+var m8RPg = l(&svVHw)
+var mZ7sN = l(&sliN7)
+var mvT8A = l(&suvtv)
+var mOWjH = l(&sJvJI, &sUZlb, &sBGUu, &sXswz)
+var mDUhh = l(&s3xiM, &si9Ug, &sfaAK, &shshr)
+var m65c8 = l(&sYJVB, &s7jFc, &sz6PI, &s4kWr)
+var mDGHE = l(&sUXlp)
+var mYcvb = lh(&hYcvb, &sLibw, &stEkJ, &sryPL, &s7YMK, &sVUM1, &sLDwI, &sOt6A, &sB3zw, &s2wHk, &sRt5Z, &snmVL, &sP1mp, &sKKz2, &sTwJw, &soK9t, &sXACf, &s68j0, &sbNUU, &s6iqg, &sBEqO)
+var m5aNP = l(&sf79C)
+var mf05s = l(&sMYJ7)
+var mFWZU = l(&snWDr, &sQJtI)
+var mMt0X = l(&s32tC)
+var mdx2Y = l(&sCM3Q, &srfE7)
+var mu9x1 = l(&sL9zA)
+var mpgIq = l(&sATs0)
+var mfhBN = l(&sXWbv)
+var mkNcM = l(&sQisC)
+var mv4wl = l(&sk3C0, &s9Ech)
+var mLg3h = l(&sX6LI, &s2lHB)
+var mO7r3 = l(&sUPgi, &sJx0y, &siEwV)
+var mWv7q = l(&s08nF, &sJU0H, &sXQR9, &sHLrn, &sWuI1)
+var m7lPy = l(&sdYBg)
+var mSEHB = lh(&hSEHB, &smdSI, &srh5A, &sd4Su, &svJNj, &sC0Zw, &sEht3, &sUN3C, &sCzFw, &sCaJ1, &sqaie, &spqBv, &sH3SS)
+var mIqj9 = l(&sAYfB, &scIg4, &sq2YK, &sSNlX, &sojLH, &sYpTI, &sipzf)
+var mTR8E = l(&sWTBh, &sXS5Z, &schM8, &sgfIV)
+var mfCGx = l(&sCHEz)
+var m3wk3 = l(&sr2Mw)
+var mmlZC = l(&sh1IF)
+var mDws6 = l(&sWAJQ)
+var mwKOH = l(&sxjAb)
+var meaiv = l(&stQgR)
+var mMPOC = l(&s6tpU)
+var mT28u = l(&sa3e7)
+var mMBCg = l(&sKf7i)
+var mOfSW = l(&stMV1)
+var mp2Yi = l(&sIrYd)
+var mQNva = l(&sEkkS)
+var mT59P = l(&sL5Qr, &spFP1)
+var mhvzK = l(&sX9rR, &sQG3P, &s8ZOu, &sYCDc, &sIAeL)
+var m6QJz = l(&s5ksu)
+var mmi4B = l(&sVVNl)
+var mnkyO = l(&sDFne)
+var mOxLi = l(&snnul)
+var mqw64 = l(&sQN0r, &sqXfr)
+var mmv0G = l(&stkqg)
+var m2nyX = l(&ssT6s)
+var mpTTQ = l(&sjqI3)
+var mUlPL = l(&sLoZa)
+var mjDSI = l(&sNX8a, &sDeUN, &s3JCk, &sYWEp)
+var movoe = l(&sB1NY)
+var mJaE1 = l(&sHPUr)
+var mXR7Z = l(&sETq1, &sl3DW)
+var mARFs = l(&sDDMw)
+var mnvXr = l(&sGLGV)
+var mfJTg = l(&sDHww, &snVxa, &sNhtH)
+var mbgLY = l(&sztDB)
+var mHNGL = l(&sP8lx, &s0AoL)
+var m9zer = l(&sp8lz)
+var moJaL = l(&sW4zH, &sy8kr)
+var m0Fob = l(&sYXfl, &siOAO)
+var mj504 = l(&s57uu)
+var mrg5j = lh(&hrg5j, &seAhX, &spcSN, &sT4xY, &sVaUp, &sh0yH, &s3MLZ, &sCn7d, &sxZ5d, &saj6t)
+var m32Oo = l(&siZng)
+var mjuym = lh(&hjuym, &sNPi4, &szEWC, &s2j6Q, &sgwKy, &s0vKV, &szuVj, &sf8qp, &sTp6I, &s8up7, &sVwnG, &sxTjP)
+var mJQIH = l(&smxun)
+var mAHoD = l(&snMY1, &sfyyg, &sri01, &sHzrL, &sfTTa, &sBLxA)
+var mp7ZC = l(&sMgr0)
+var mSHoX = lh(&hSHoX, &sjEXq, &sg7Rk, &sUBmm, &sskvp, &s46dg, &sW29p, &sGmYC, &sjQwu, &swnqW, &swem5, &sQgfU, &s9Oj7, &sBOQx, &saGSz, &sRrUm, &soCUT, &sPMlg, &sCdw1, &spbLz)
+var mBtBI = l(&svceO)
+var mpgIw = l(&s2v2c, &svl9r, &stYv0, &sbRrT, &sHeA0)
+var mXAJj = l(&smzBe)
+var mzwap = l(&sVY7X)
+var my8XC = l(&sydDf)
+var muKUp = l(&sOF6M)
+var m5dhy = l(&skX9C, &s4Spd)
+var mtxGV = l(&shFLZ)
+var mPy8b = l(&s3RqQ)
+var mkoSR = l(&smLKk, &sLw6k)
+var mQnEx = l(&sfp2z, &sKVXv)
+var mdU3k = l(&sjJB4, &sdBMZ)
+var mGpnQ = l(&s7S2U)
+var mMfFi = l(&stdaH, &saSVw, &sq8sd, &sqD9I)
+var miI4M = l(&sSkxp)
+var mFUR4 = l(&stp69)
+var mNdFA = l(&sTkR9, &s9ypq, &sMXnV)
+var mZzNb = l(&s7lVG, &sZ7lC)
+var mfH2O = l(&sedhq, &sV1oJ, &sugBy, &sWrUe)
+var mo5oh = l(&sOPES, &sYNOv)
+var muEtH = l(&sloOS)
+var mPt7C = l(&sSXOx)
+var mS33F = l(&sxWPA, &sh30w, &sW9m3, &siTw5)
+var m94tZ = l(&s9rDz, &sNKah)
+var mz7uZ = l(&shR0k, &sRCxe, &s0OCF, &swMeS)
+var m9dhs = l(&s2C0H, &sw4pu)
+var m5Bnl = l(&sQY7w, &sA9ve, &sbn49, &seAno)
+var mupov = l(&sA7y7, &sJaIg)
+var my39U = l(&sCEff)
+var m251Y = l(&spn6Y)
+var mqZjb = l(&sEdlR)
+var mad8g = l(&sHDeZ)
+var m7wbF = l(&sgR1o, &sh10y, &sk3xF, &sE5IU, &sSvV2)
+var mIaWr = l(&sqfbp, &snOPC)
+var mi3ds = l(&s2njW, &sROgH, &s8iz4)
+var mcH0y = l(&sPm9X)
+var mMElw = l(&sFk8d, &sasex, &sJ9gH)
+var mU7pL = l(&sdvU5, &sEAJF)
+var ms2BJ = l(&sX6ce, &sLw2E, &smnYC, &ssE2Q)
+var m5krs = l(&sCTMz, &sjo7H)
+var mFABS = l(&shzjn, &slARk, &sVai0, &sFPyp)
+var mgsLD = l(&s3Nxs, &siBhf)
+var m186K = l(&siSEi)
+var m119K = l(&sgGbR)
+var m4A48 = l(&srnDO)
+var mf0SM = l(&ssOcg)
+var mWxi4 = l(&s5kqb, &s8Hi1)
+var mwj77 = l(&sOa2j)
+var mYaeS = l(&sEjBY, &sewEg, &szfJJ)
+var mvkuL = l(&s1EpC, &sWGtJ, &sNsFb, &suXNB)
+var msWVb = l(&sU14V, &s1Ham, &sXVR4)
+var m8MyQ = l(&sck0P)
+var mEwS2 = l(&sLjqk, &sTn77)
+var mbogc = l(&s0eFI)
+var mfVY7 = l(&sRzHm, &st3oJ, &ss5Ob, &sjrdI, &sR2JB, &s8kTv, &sNAUI, &sbL8F)
+var m07Ss = l(&sVMzr)
+var mJ6MT = l(&s3B6Q, &saeit)
+var mkz7K = l(&szovG)
+var mpkke = l(&srHGW, &sMqcz, &sn58D, &szwfF, &sse8N)
+var mvHdr = l(&sPmGm)
+var mXtSg = l(&sJ3Qc, &s2BJ0)
+var mhpUy = l(&sjNSd)
+var mDca6 = lh(&hDca6, &sSMcp, &srGc9, &s5SXq, &sK8U8, &sbDCz, &so6nc, &ssLR6, &sbVQo, &sjFMW, &sRVSL)
+var miJuw = l(&sQtDZ)
+var moekr = l(&sCRuU, &s8SyF, &s5mE5, &sO2OQ)
+var mMpLI = l(&sph1N)
+var mmJXk = l(&sTRnO, &sMqsQ)
+var mHrvc = l(&sXwW1, &sWUBO)
+var mN8Ok = l(&s6Myc, &sNZXZ)
+var m6seJ = l(&sGB2h, &s4ol1)
+var mrgTN = l(&saIGM, &sw8VC)
+var m8zTA = l(&sATLE)
+var mSUQL = l(&sHr1Z)
+var mEEzs = l(&sTnlu)
+var mOYD9 = l(&sJRbT, &sImJ5, &sBWts)
+var mSiRY = l(&sCOob, &sBdwa)
+var mBGTr = l(&s3VQt, &skalK, &slsaO, &sazbD, &shirg)
+var m0FGA = l(&sKOPS, &sWrlV, &sfRQ8)
+
+var hwjkT = smithy.MemberHash{Seed: 4, Slots: []uint16{
+	0, 0, 9, 0, 0, 0, 0, 2, 0, 0, 3, 4, 0, 0, 7, 0, 0, 0, 1, 6, 0, 0, 0, 0,
+	0, 0, 0, 5, 0, 0, 8, 0,
+}}
+var hRV1n = smithy.MemberHash{Seed: 6, Slots: []uint16{
+	0, 6, 0, 0, 10, 0, 12, 8, 0, 11, 0, 0, 3, 0, 0, 0, 0, 5, 4, 0, 0, 7, 0, 1,
+	0, 0, 0, 0, 0, 0, 2, 9,
+}}
+var h4c1m = smithy.MemberHash{Seed: 1, Slots: []uint16{
+	1, 9, 0, 2, 0, 4, 0, 6, 0, 0, 0, 0, 0, 0, 0, 7, 5, 0, 0, 0, 0, 0, 0, 0,
+	8, 0, 0, 0, 0, 0, 3, 0,
+}}
+var hRqnm = smithy.MemberHash{Seed: 21, Slots: []uint16{
+	0, 0, 0, 0, 1, 10, 14, 0, 8, 4, 0, 0, 5, 2, 0, 6, 0, 0, 0, 3, 0, 13, 12, 11,
+	0, 0, 0, 16, 15, 7, 9, 0,
+}}
+var hs6RO = smithy.MemberHash{Seed: 3, Slots: []uint16{
+	8, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 5, 3, 0, 0, 0, 4, 0, 0, 7, 0, 0,
+	1, 0, 0, 2, 0, 6, 0, 0,
+}}
+var hVWnV = smithy.MemberHash{Seed: 1, Slots: []uint16{
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0,
+	3, 0, 5, 9, 7, 0, 4, 0,
+}}
+var hYcvb = smithy.MemberHash{Seed: 21, Slots: []uint16{
+	0, 7, 2, 0, 0, 12, 16, 15, 10, 0, 0, 3, 8, 9, 0, 0, 0, 0, 11, 13, 0, 14, 18, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 4, 19, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0,
+	0, 1, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0,
+}}
+var hSEHB = smithy.MemberHash{Seed: 19, Slots: []uint16{
+	6, 0, 0, 0, 0, 0, 8, 0, 0, 7, 0, 0, 0, 1, 2, 9, 0, 0, 0, 12, 10, 0, 0, 11,
+	0, 3, 0, 4, 5, 0, 0, 0,
+}}
+var hrg5j = smithy.MemberHash{Seed: 2, Slots: []uint16{
+	0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 6, 0, 8, 0, 7, 0, 4, 0, 0, 0, 0, 0, 5,
+	1, 0, 0, 0, 3, 0, 0, 9,
+}}
+var hjuym = smithy.MemberHash{Seed: 4, Slots: []uint16{
+	0, 0, 9, 0, 1, 0, 0, 0, 4, 11, 0, 3, 8, 0, 0, 10, 6, 0, 7, 2, 0, 0, 0, 0,
+	0, 0, 0, 0, 5, 0, 0, 0,
+}}
+var hSHoX = smithy.MemberHash{Seed: 21, Slots: []uint16{
+	0, 7, 0, 0, 0, 13, 15, 0, 11, 0, 0, 2, 8, 10, 0, 0, 0, 0, 12, 9, 0, 14, 17, 0,
+	0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 6, 4, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	16, 0, 3, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0,
+}}
+var hDca6 = smithy.MemberHash{Seed: 6, Slots: []uint16{
+	0, 6, 0, 0, 0, 3, 10, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 9, 7, 0, 4, 0,
+	0, 0, 2, 0, 0, 5, 0, 1,
+}}
+
+var sMMuV = s(&iMMuV, nil, nil, kO, &eMMuV)
+var sJ5jq = s(&iJ5jq, nil, nil, kO, &eJ5jq)
+var soDr1 = s(&ioDr1, nil, nil, kO, &eoDr1)
+var sFJTQ = s(&iFJTQ, nil, nil, kO, &eFJTQ)
+var sBsdo = s(&iBsdo, nil, nil, kO, &eBsdo)
+var sbkne = s(&ibkne, nil, nil, kO, &ebkne)
+var sn1aF = s(&in1aF, nil, nil, kO, &en1aF)
+var sB7Zq = s(&iB7Zq, nil, nil, kO, &eB7Zq)
+var sdpYP = s(&idpYP, nil, nil, kO, &edpYP)
+var sIsDW = s(&iIsDW, nil, nil, kO, &eIsDW)
+var slJYD = s(&ilJYD, nil, nil, kO, &elJYD)
+var sAXBS = s(&iAXBS, nil, nil, kO, &eAXBS)
+var sP566 = s(&iP566, nil, nil, kO, &eP566)
+var sgRmq = s(&igRmq, nil, nil, kO, &egRmq)
+var sRscd = s(&iRscd, nil, nil, kO, &eRscd)
+var sEVej = s(&iEVej, nil, nil, kO, &eEVej)
+var sO3IO = s(&iO3IO, nil, nil, kO, &eO3IO)
+var se4j1 = s(&ie4j1, nil, nil, kO, &ee4j1)
+var srJ0s = s(&irJ0s, nil, nil, kO, &erJ0s)
+var sB4WY = s(&iB4WY, nil, nil, kO, &eB4WY)
+var sOIXP = s(&iOIXP, nil, nil, kO, &eOIXP)
+var syMp0 = s(&iyMp0, nil, nil, kO, &eyMp0)
+var skrry = s(&ikrry, nil, nil, kO, &ekrry)
+var s50Wc = s(&i50Wc, nil, nil, kO, &e50Wc)
+var sQSk7 = s(&iQSk7, nil, nil, kO, &eQSk7)
+var snecf = s(&inecf, nil, nil, kO, &enecf)
+var sN91G = s(&iN91G, nil, nil, kO, &eN91G)
+var sDzxf = s(&iDzxf, nil, nil, kO, &eDzxf)
+var s2v4i = s(&i2v4i, nil, nil, kO, &e2v4i)
+var sL494 = s(&iL494, nil, nil, kO, &eL494)
+var sPfpX = s(&iPfpX, nil, nil, kO, &ePfpX)
+var sbnaL = s(&ibnaL, nil, nil, kO, &ebnaL)
+var smJlV = s(&imJlV, nil, nil, kO, &emJlV)
+var sdmK7 = s(&idmK7, nil, nil, kO, &edmK7)
+var sf5gY = s(&if5gY, nil, nil, kO, &ef5gY)
+var s7uoU = s(&i7uoU, nil, nil, kO, &e7uoU)
+var swWPT = s(&iwWPT, nil, nil, kO, &ewWPT)
+var slfPM = s(&ilfPM, nil, nil, kO, &elfPM)
+var sqJgc = s(&iqJgc, nil, nil, kO, &eqJgc)
+var sfWJh = s(&ifWJh, nil, nil, kO, &efWJh)
+var sgye8 = s(&igye8, nil, nil, kO, &egye8)
+var sIPcz = s(&iIPcz, nil, nil, kO, &eIPcz)
+var sCifE = s(&iCifE, nil, nil, kO, &eCifE)
+var sfK3B = s(&ifK3B, nil, nil, kO, &efK3B)
+var szfLI = s(&izfLI, nil, nil, kO, &ezfLI)
+var sFwM0 = s(&iFwM0, nil, nil, kO, &eFwM0)
+var skpb9 = s(&ikpb9, nil, nil, kO, &ekpb9)
+var sxFSX = s(&ixFSX, nil, nil, kO, &exFSX)
+var sVGD5 = s(&iVGD5, nil, nil, kO, &eVGD5)
+var sf13p = s(&if13p, nil, nil, kO, &ef13p)
+var s3kNV = s(&i3kNV, nil, nil, kO, &e3kNV)
+var sAibm = s(&iAibm, nil, &t1, kV, &eAibm)
+var swjkT = s(&iwjkT, &mwjkT, nil, kT, &ewjkT)
+var sSsjm = f("Type", &iCiQy, &mCiQy, nil, ke, &eSsjm)
+var sxM01 = f("TargetGroupArn", &iTVQR, nil, nil, ks, &exM01)
+var sfaji = f("AuthenticateOidcConfig", &iRV1n, &mRV1n, nil, kT, &efaji)
+var s70Vg = f("AuthenticateCognitoConfig", &iHtAG, &mHtAG, nil, kT, &e70Vg)
+var s5a4c = f("Order", &i9ADQ, nil, nil, ki, &e5a4c)
+var sf8W1 = f("RedirectConfig", &i3Jag, &m3Jag, nil, kT, &ef8W1)
+var s1oBC = f("FixedResponseConfig", &ir7os, &mr7os, nil, kT, &e1oBC)
+var s8UNO = f("ForwardConfig", &iwytB, &mwytB, nil, kT, &e8UNO)
+var sPxAU = f("JwtValidationConfig", &irzao, &mrzao, nil, kT, &ePxAU)
+var s9ADQ = s(&i9ADQ, nil, nil, ki, &e9ADQ)
+var s8nBZ = s(&i8nBZ, &m8nBZ, nil, kL, &e8nBZ)
+var soGLT = f("member", &iwjkT, &mwjkT, nil, kT, &eoGLT)
+var sCiQy = s(&iCiQy, &mCiQy, nil, ke, &eCiQy)
+var sZAY5 = f("FORWARD", &pUnit, nil, nil, kT, &eZAY5)
+var s9QV2 = f("AUTHENTICATE_OIDC", &pUnit, nil, nil, kT, &e9QV2)
+var sfJRM = f("AUTHENTICATE_COGNITO", &pUnit, nil, nil, kT, &efJRM)
+var sgfgO = f("REDIRECT", &pUnit, nil, nil, kT, &egfgO)
+var saLoM = f("FIXED_RESPONSE", &pUnit, nil, nil, kT, &eaLoM)
+var s4XE5 = f("JWT_VALIDATION", &pUnit, nil, nil, kT, &e4XE5)
+var srOQJ = s(&irOQJ, &mrOQJ, nil, kT, &erOQJ)
+var sek95 = f("State", &iDUhh, &mDUhh, nil, ke, &eek95)
+var sezAx = f("Reason", &iOWjH, &mOWjH, nil, ke, &eezAx)
+var sKmec = f("Description", &iaKgY, nil, nil, ks, &eKmec)
+var sEwns = s(&iEwns, &mEwns, nil, ke, &eEwns)
+var sNRuE = f("on", &pUnit, nil, nil, kT, &eNRuE)
+var skZUi = f("off", &pUnit, nil, nil, kT, &ekZUi)
+var sEfte = s(&iEfte, nil, nil, ks, &eEfte)
+var siVSr = s(&iiVSr, &miVSr, &t2, kT, &eiVSr)
+var s84UF = f("Message", &iEE6P, nil, nil, ks, &e84UF)
+var sadvm = s(&iadvm, &madvm, nil, kL, &eadvm)
+var sLkTQ = f("member", &iGUcE, nil, nil, ks, &eLkTQ)
+var sJmti = s(&iJmti, &mJmti, &t3, kT, &eJmti)
+var sC7qp = f("Message", &iEE6P, nil, nil, ks, &eC7qp)
+var sGUcE = s(&iGUcE, nil, nil, ks, &eGUcE)
+var sNXA3 = s(&iNXA3, &mNXA3, nil, kT, &eNXA3)
+var sgVQG = f("Result", &iP6nf, &mP6nf, nil, ke, &egVQG)
+var sGrTa = f("MitigationInEffect", &id5Uq, &md5Uq, nil, ke, &eGrTa)
+var sP6nf = s(&iP6nf, &mP6nf, nil, ke, &eP6nf)
+var smVB5 = f("ANOMALOUS", &pUnit, nil, nil, kT, &emVB5)
+var srODo = f("NORMAL", &pUnit, nil, nil, kT, &erODo)
+var s8zP3 = s(&i8zP3, &m8zP3, nil, kM, &e8zP3)
+var sj4zs = f("key", &ipM7j, nil, nil, ks, &ej4zs)
+var sHjjN = f("value", &i6fnO, nil, nil, ks, &eHjjN)
+var spM7j = s(&ipM7j, nil, nil, ks, &epM7j)
+var s6fnO = s(&i6fnO, nil, nil, ks, &e6fnO)
+var spyAi = s(&ipyAi, &mpyAi, nil, ke, &epyAi)
+var sGG9P = f("DENY", &pUnit, nil, nil, kT, &eGG9P)
+var sVDBT = f("ALLOW", &pUnit, nil, nil, kT, &eVDBT)
+var sRVVs = f("AUTHENTICATE", &pUnit, nil, nil, kT, &eRVVs)
+var sHtAG = s(&iHtAG, &mHtAG, nil, kT, &eHtAG)
+var sAOPC = f("UserPoolArn", &iUgXf, nil, nil, ks, &eAOPC)
+var scGlX = f("UserPoolClientId", &iyJwg, nil, nil, ks, &ecGlX)
+var s8zXl = f("UserPoolDomain", &isFxO, nil, nil, ks, &e8zXl)
+var s4ywX = f("SessionCookieName", &iEcLe, nil, nil, ks, &e4ywX)
+var s12rQ = f("Scope", &iG0uf, nil, nil, ks, &e12rQ)
+var sfeqM = f("SessionTimeout", &i88eO, nil, nil, kl, &efeqM)
+var sHja7 = f("AuthenticationRequestExtraParams", &i8zP3, &m8zP3, nil, kM, &eHja7)
+var sPuK9 = f("OnUnauthenticatedRequest", &ipyAi, &mpyAi, nil, ke, &ePuK9)
+var sG0uf = s(&iG0uf, nil, nil, ks, &eG0uf)
+var sEcLe = s(&iEcLe, nil, nil, ks, &eEcLe)
+var s88eO = s(&i88eO, nil, nil, kl, &e88eO)
+var sUgXf = s(&iUgXf, nil, nil, ks, &eUgXf)
+var syJwg = s(&iyJwg, nil, nil, ks, &eyJwg)
+var ssFxO = s(&isFxO, nil, nil, ks, &esFxO)
+var sO2wd = s(&iO2wd, &mO2wd, nil, kM, &eO2wd)
+var smiU7 = f("key", &ivvm4, nil, nil, ks, &emiU7)
+var su0nO = f("value", &izvzq, nil, nil, ks, &eu0nO)
+var svvm4 = s(&ivvm4, nil, nil, ks, &evvm4)
+var szvzq = s(&izvzq, nil, nil, ks, &ezvzq)
+var s4Aqq = s(&i4Aqq, nil, nil, ks, &e4Aqq)
+var sM8j1 = s(&iM8j1, nil, nil, ks, &eM8j1)
+var su66P = s(&iu66P, nil, nil, ks, &eu66P)
+var siUKU = s(&iiUKU, &miUKU, nil, ke, &eiUKU)
+var snBAG = f("DENY", &pUnit, nil, nil, kT, &enBAG)
+var sbsi2 = f("ALLOW", &pUnit, nil, nil, kT, &ebsi2)
+var sypg6 = f("AUTHENTICATE", &pUnit, nil, nil, kT, &eypg6)
+var sRV1n = s(&iRV1n, &mRV1n, nil, kT, &eRV1n)
+var sCo94 = f("Issuer", &iDJud, nil, nil, ks, &eCo94)
+var sS0Yd = f("AuthorizationEndpoint", &i4Aqq, nil, nil, ks, &eS0Yd)
+var scpGh = f("TokenEndpoint", &iCaOz, nil, nil, ks, &ecpGh)
+var svuyk = f("UserInfoEndpoint", &iGf0R, nil, nil, ks, &evuyk)
+var sghOt = f("ClientId", &iM8j1, nil, nil, ks, &eghOt)
+var sKxrp = f("ClientSecret", &iu66P, nil, nil, ks, &eKxrp)
+var sYPux = f("SessionCookieName", &i0d3m, nil, nil, ks, &eYPux)
+var sEdFt = f("Scope", &isvjQ, nil, nil, ks, &eEdFt)
+var sjNAn = f("SessionTimeout", &iMkfn, nil, nil, kl, &ejNAn)
+var sJTHf = f("AuthenticationRequestExtraParams", &iO2wd, &mO2wd, nil, kM, &eJTHf)
+var sJmLI = f("OnUnauthenticatedRequest", &iiUKU, &miUKU, nil, ke, &eJmLI)
+var sgxYv = f("UseExistingClientSecret", &iM9hR, nil, nil, kz, &egxYv)
+var sDJud = s(&iDJud, nil, nil, ks, &eDJud)
+var ssvjQ = s(&isvjQ, nil, nil, ks, &esvjQ)
+var s0d3m = s(&i0d3m, nil, nil, ks, &e0d3m)
+var sMkfn = s(&iMkfn, nil, nil, kl, &eMkfn)
+var sCaOz = s(&iCaOz, nil, nil, ks, &eCaOz)
+var sM9hR = s(&iM9hR, nil, nil, kz, &eM9hR)
+var sGf0R = s(&iGf0R, nil, nil, ks, &eGf0R)
+var sOryw = s(&iOryw, &mOryw, nil, kT, &eOryw)
+var sMAwJ = f("ZoneName", &iOSrJ, nil, nil, ks, &eMAwJ)
+var szoRw = f("SubnetId", &ipeDF, nil, nil, ks, &ezoRw)
+var sRUCo = f("OutpostId", &iFVDI, nil, nil, ks, &eRUCo)
+var sJBum = f("LoadBalancerAddresses", &i51UF, &m51UF, nil, kL, &eJBum)
+var s5EnP = f("SourceNatIpv6Prefixes", &irj9j, &mrj9j, nil, kL, &e5EnP)
+var sf2cF = s(&if2cF, &mf2cF, &t4, kT, &ef2cF)
+var sQ3wn = f("Message", &iEE6P, nil, nil, ks, &eQ3wn)
+var stdYk = s(&itdYk, &mtdYk, nil, kL, &etdYk)
+var sfJJ5 = f("member", &iOryw, &mOryw, nil, kT, &efJJ5)
+var sZwrf = s(&iZwrf, &mZwrf, &t5, kT, &eZwrf)
+var sYpsb = f("Message", &iEE6P, nil, nil, ks, &eYpsb)
+var sWXMc = s(&iWXMc, nil, nil, ks, &eWXMc)
+var sxYrC = s(&ixYrC, &mxYrC, &t6, kT, &exYrC)
+var sB7Hv = f("Message", &iEE6P, nil, nil, ks, &eB7Hv)
+var sNl8g = s(&iNl8g, &mNl8g, &t7, kT, &eNl8g)
+var s8LWo = f("Message", &iEE6P, nil, nil, ks, &e8LWo)
+var shoMA = s(&ihoMA, &mhoMA, nil, ke, &ehoMA)
+var sH0eb = f("PROVISIONED", &pUnit, nil, nil, kT, &eH0eb)
+var se8HE = f("PENDING", &pUnit, nil, nil, kT, &ee8HE)
+var sgSSo = f("REBALANCING", &pUnit, nil, nil, kT, &egSSo)
+var sJwUI = f("FAILED", &pUnit, nil, nil, kT, &eJwUI)
+var sqF0t = s(&iqF0t, &mqF0t, nil, kT, &eqF0t)
+var s0usK = f("Code", &ihoMA, &mhoMA, nil, ke, &e0usK)
+var sqy4J = f("Reason", &im5Eb, nil, nil, ks, &eqy4J)
+var simcU = s(&iimcU, nil, nil, ki, &eimcU)
+var sp2bH = s(&ip2bH, nil, nil, kx, &ep2bH)
+var suDd0 = s(&iuDd0, &muDd0, &t8, kT, &euDd0)
+var s0JIL = f("Message", &iEE6P, nil, nil, ks, &e0JIL)
+var s0cLm = s(&i0cLm, &m0cLm, nil, kT, &e0cLm)
+var sIpPh = f("CertificateArn", &iWrKr, nil, nil, ks, &eIpPh)
+var sqEfk = f("IsDefault", &iTuCH, nil, nil, kz, &eqEfk)
+var sWrKr = s(&iWrKr, nil, nil, ks, &eWrKr)
+var s7F71 = s(&i7F71, &m7F71, nil, kL, &e7F71)
+var sFg31 = f("member", &i0cLm, &m0cLm, nil, kT, &eFg31)
+var s86nx = s(&i86nx, &m86nx, &t9, kT, &e86nx)
+var sZMza = f("Message", &iEE6P, nil, nil, ks, &eZMza)
+var scvMh = s(&icvMh, &mcvMh, nil, kT, &ecvMh)
+var so6M9 = f("Name", &iziLL, nil, nil, ks, &eo6M9)
+var s3ajF = f("Priority", &iihLd, nil, nil, ki, &e3ajF)
+var sziLL = s(&iziLL, nil, nil, ks, &eziLL)
+var sihLd = s(&iihLd, nil, nil, ki, &eihLd)
+var sGm3r = s(&iGm3r, &mGm3r, nil, kL, &eGm3r)
+var ssqE1 = f("member", &icvMh, &mcvMh, nil, kT, &esqE1)
+var srWc7 = s(&irWc7, &mrWc7, nil, kT, &erWc7)
+var sC3PN = f("Field", &iAImT, &mAImT, nil, ke, &eC3PN)
+var s0Wzk = f("Action", &i8tPK, &m8tPK, nil, ke, &e0Wzk)
+var sUb8C = f("MatchType", &ivOkT, &mvOkT, nil, ke, &eUb8C)
+var sPdl3 = f("Value", &i92Ii, nil, nil, ks, &ePdl3)
+var s8tPK = s(&i8tPK, &m8tPK, nil, ke, &e8tPK)
+var sb7qL = f("ACCEPT", &pUnit, nil, nil, kT, &eb7qL)
+var sAImT = s(&iAImT, &mAImT, nil, ke, &eAImT)
+var skJBL = f("SUBJECT_CN", &pUnit, nil, nil, kT, &ekJBL)
+var stn5k = f("SUBJECT_OU", &pUnit, nil, nil, kT, &etn5k)
+var sdP9W = f("SAN_DNS", &pUnit, nil, nil, kT, &edP9W)
+var sdX0x = f("SAN_URI", &pUnit, nil, nil, kT, &edX0x)
+var svOkT = s(&ivOkT, &mvOkT, nil, ke, &evOkT)
+var sXJUR = f("EXACT", &pUnit, nil, nil, kT, &eXJUR)
+var slx2G = f("PREFIX", &pUnit, nil, nil, kT, &elx2G)
+var sLgqq = s(&iLgqq, &mLgqq, nil, kL, &eLgqq)
+var sQx0G = f("member", &irWc7, &mrWc7, nil, kT, &eQx0G)
+var s92Ii = s(&i92Ii, nil, nil, ks, &e92Ii)
+var sQRwh = s(&iQRwh, nil, nil, ks, &eQRwh)
+var sSf2d = s(&iSf2d, nil, nil, kt, &eSf2d)
+var sI4fM = s(&iI4fM, nil, nil, ks, &eI4fM)
+var szpZu = s(&izpZu, nil, nil, ki, &ezpZu)
+var sTuCH = s(&iTuCH, nil, nil, kz, &eTuCH)
+var s4t1V = s(&i4t1V, &m4t1V, &t10, kT, &e4t1V)
+var sezsQ = f("Message", &iEE6P, nil, nil, ks, &eezsQ)
+var sbSz9 = s(&ibSz9, &mbSz9, nil, ke, &ebSz9)
+var slt5r = f("ANOMALY", &pUnit, nil, nil, kT, &elt5r)
+var stMda = f("ALL", &pUnit, nil, nil, kT, &etMda)
+var sbgzJ = s(&ibgzJ, &mbgzJ, nil, kT, &ebgzJ)
+var sjmCP = f("TrustStoreArn", &iKobG, nil, nil, ks, &ejmCP)
+var sc7BK = f("RevocationId", &iTZZ5, nil, nil, kl, &ec7BK)
+var siFzp = f("RevocationType", &i2hAh, &m2hAh, nil, ke, &eiFzp)
+var s1iaY = f("NumberOfRevokedEntries", &iYDr4, nil, nil, kl, &e1iaY)
+var s1xEb = s(&i1xEb, &m1xEb, nil, kL, &e1xEb)
+var seEKf = f("member", &ibgzJ, &mbgzJ, nil, kT, &eeEKf)
+var saKgY = s(&iaKgY, nil, nil, ks, &eaKgY)
+var sLE4v = s(&iLE4v, nil, nil, ks, &eLE4v)
+var srCX8 = s(&irCX8, &mrCX8, &t11, kT, &erCX8)
+var s9itz = f("Message", &iEE6P, nil, nil, ks, &e9itz)
+var swTkc = s(&iwTkc, &mwTkc, &t12, kT, &ewTkc)
+var s7q4C = f("Message", &iEE6P, nil, nil, ks, &e7q4C)
+var s0P9U = s(&i0P9U, &m0P9U, &t13, kT, &e0P9U)
+var sVbuq = f("Message", &iEE6P, nil, nil, ks, &eVbuq)
+var sCs8D = s(&iCs8D, &mCs8D, &t14, kT, &eCs8D)
+var szY4v = f("Message", &iEE6P, nil, nil, ks, &ezY4v)
+var sXGoM = s(&iXGoM, &mXGoM, &t15, kT, &eXGoM)
+var sm0Zc = f("Message", &iEE6P, nil, nil, ks, &em0Zc)
+var sVNGa = s(&iVNGa, &mVNGa, nil, ke, &eVNGa)
+var sotfX = f("ON", &pUnit, nil, nil, kT, &eotfX)
+var sKk0f = f("OFF", &pUnit, nil, nil, kT, &eKk0f)
+var s180A = s(&i180A, nil, nil, ks, &e180A)
+var smjhh = s(&imjhh, &mmjhh, nil, ke, &emjhh)
+var sXsR4 = f("on", &pUnit, nil, nil, kT, &eXsR4)
+var sR1Bb = f("off", &pUnit, nil, nil, kT, &eR1Bb)
+var sEE6P = s(&iEE6P, nil, nil, ks, &eEE6P)
+var sr7os = s(&ir7os, &mr7os, nil, kT, &er7os)
+var sEvvG = f("MessageBody", &itJGX, nil, nil, ks, &eEvvG)
+var sdtMG = f("StatusCode", &ikYlo, nil, nil, ks, &edtMG)
+var sgHbE = f("ContentType", &i5Kf3, nil, nil, ks, &egHbE)
+var s5Kf3 = s(&i5Kf3, nil, nil, ks, &e5Kf3)
+var stJGX = s(&itJGX, nil, nil, ks, &etJGX)
+var skYlo = s(&ikYlo, nil, nil, ks, &ekYlo)
+var swytB = s(&iwytB, &mwytB, nil, kT, &ewytB)
+var spypF = f("TargetGroups", &iu9x1, &mu9x1, nil, kL, &epypF)
+var sbEIG = f("TargetGroupStickinessConfig", &iv4wl, &mv4wl, nil, kT, &ebEIG)
+var shqik = s(&ihqik, nil, nil, ks, &ehqik)
+var sp8ie = s(&ip8ie, nil, nil, kz, &ep8ie)
+var ssde6 = s(&isde6, nil, nil, ki, &esde6)
+var sIAjD = s(&iIAjD, nil, nil, ks, &eIAjD)
+var suN5z = s(&iuN5z, nil, nil, ki, &euN5z)
+var skGoF = s(&ikGoF, nil, nil, ki, &ekGoF)
+var sB2f6 = s(&iB2f6, &mB2f6, &t16, kT, &eB2f6)
+var s1hDa = f("Message", &iEE6P, nil, nil, ks, &e1hDa)
+var sQPDC = s(&iQPDC, &mQPDC, nil, kT, &eQPDC)
+var sMFNl = f("Values", &ihWBK, &mhWBK, nil, kL, &eMFNl)
+var s7YqE = f("RegexValues", &ihWBK, &mhWBK, nil, kL, &e7YqE)
+var sphuB = s(&iphuB, &mphuB, nil, kT, &ephuB)
+var sX2Xy = f("Rewrites", &iLAEF, &mLAEF, nil, kL, &eX2Xy)
+var sSJol = s(&iSJol, nil, nil, ks, &eSJol)
+var sXnUT = s(&iXnUT, &mXnUT, nil, kT, &eXnUT)
+var swGUw = f("HttpHeaderName", &i0gj2, nil, nil, ks, &ewGUw)
+var sjP9A = f("Values", &ihWBK, &mhWBK, nil, kL, &ejP9A)
+var s6Lzg = f("RegexValues", &ihWBK, &mhWBK, nil, kL, &e6Lzg)
+var s0gj2 = s(&i0gj2, nil, nil, ks, &e0gj2)
+var s9iwI = s(&i9iwI, &m9iwI, nil, kT, &e9iwI)
+var s9kkR = f("Values", &ihWBK, &mhWBK, nil, kL, &e9kkR)
+var sMpHu = s(&iMpHu, nil, nil, kz, &eMpHu)
+var smsEA = s(&imsEA, &mmsEA, &t17, kT, &emsEA)
+var s0oJl = f("Message", &iEE6P, nil, nil, ks, &e0oJl)
+var sRXPv = s(&iRXPv, &mRXPv, &t18, kT, &eRXPv)
+var sAzm9 = f("Message", &iEE6P, nil, nil, ks, &eAzm9)
+var sJmAx = s(&iJmAx, &mJmAx, &t19, kT, &eJmAx)
+var sOU0A = f("Message", &iEE6P, nil, nil, ks, &eOU0A)
+var sZzBN = s(&iZzBN, &mZzBN, &t20, kT, &eZzBN)
+var sXvtx = f("Message", &iEE6P, nil, nil, ks, &eXvtx)
+var sgWiE = s(&igWiE, &mgWiE, &t21, kT, &egWiE)
+var s3NFX = f("Message", &iEE6P, nil, nil, ks, &e3NFX)
+var sn7jE = s(&in7jE, &mn7jE, &t22, kT, &en7jE)
+var sW1Ka = f("Message", &iEE6P, nil, nil, ks, &eW1Ka)
+var sFGO6 = s(&iFGO6, &mFGO6, &t23, kT, &eFGO6)
+var sreNY = f("Message", &iEE6P, nil, nil, ks, &ereNY)
+var sBQER = s(&iBQER, &mBQER, &t24, kT, &eBQER)
+var sLtcc = f("Message", &iEE6P, nil, nil, ks, &eLtcc)
+var sodR1 = s(&iodR1, &modR1, &t25, kT, &eodR1)
+var sj7YZ = f("Message", &iEE6P, nil, nil, ks, &ej7YZ)
+var sWB0s = s(&iWB0s, &mWB0s, &t26, kT, &eWB0s)
+var sSvWG = f("Message", &iEE6P, nil, nil, ks, &eSvWG)
+var so9yo = s(&io9yo, nil, nil, ks, &eo9yo)
+var s13cx = s(&i13cx, &m13cx, nil, ke, &e13cx)
+var sl5bP = f("IPV4", &pUnit, nil, nil, kT, &el5bP)
+var sJk9K = f("DUALSTACK", &pUnit, nil, nil, kT, &eJk9K)
+var sne7a = f("DUALSTACK_WITHOUT_PUBLIC_IPV4", &pUnit, nil, nil, kT, &ene7a)
+var sa2eH = s(&ia2eH, nil, nil, ks, &ea2eH)
+var s1msx = s(&i1msx, &m1msx, nil, kT, &e1msx)
+var sLaac = f("Ipv4IpamPoolId", &ia2eH, nil, nil, ks, &eLaac)
+var sFCTt = s(&iFCTt, nil, nil, ks, &eFCTt)
+var sALKB = s(&iALKB, nil, nil, kz, &eALKB)
+var svvcw = s(&ivvcw, &mvvcw, nil, kT, &evvcw)
+var sZcPq = f("Format", &iIGtG, &mIGtG, nil, ke, &eZcPq)
+var sm5bI = f("Name", &iu7pd, nil, nil, ks, &em5bI)
+var sJTW4 = f("Values", &imkC1, &mmkC1, nil, kL, &eJTW4)
+var sIGtG = s(&iIGtG, &mIGtG, nil, ke, &eIGtG)
+var sigoH = f("SINGLE_STRING", &pUnit, nil, nil, kT, &eigoH)
+var sYiZj = f("STRING_ARRAY", &pUnit, nil, nil, kT, &eYiZj)
+var sTEPg = f("SPACE_SEPARATED_VALUES", &pUnit, nil, nil, kT, &eTEPg)
+var su7pd = s(&iu7pd, nil, nil, ks, &eu7pd)
+var saYXG = s(&iaYXG, &maYXG, nil, kL, &eaYXG)
+var sYjE0 = f("member", &ivvcw, &mvvcw, nil, kT, &eYjE0)
+var swzaq = s(&iwzaq, nil, nil, ks, &ewzaq)
+var smkC1 = s(&imkC1, &mmkC1, nil, kL, &emkC1)
+var sZOxQ = f("member", &iwzaq, nil, nil, ks, &eZOxQ)
+var srzao = s(&irzao, &mrzao, nil, kT, &erzao)
+var sAb6q = f("JwksEndpoint", &ivZO1, nil, nil, ks, &eAb6q)
+var sU1UU = f("Issuer", &i67rk, nil, nil, ks, &eU1UU)
+var sAxfy = f("AdditionalClaims", &iaYXG, &maYXG, nil, kL, &eAxfy)
+var s67rk = s(&i67rk, nil, nil, ks, &e67rk)
+var svZO1 = s(&ivZO1, nil, nil, ks, &evZO1)
+var sveR3 = s(&iveR3, nil, nil, kt, &eveR3)
+var stLOj = s(&itLOj, &mtLOj, nil, kT, &etLOj)
+var sS7Uj = f("Name", &iLDAO, nil, nil, ks, &eS7Uj)
+var sdj7q = f("Max", &i1Hpf, nil, nil, ks, &edj7q)
+var sDWAh = s(&iDWAh, &mDWAh, nil, kL, &eDWAh)
+var ssbjM = f("member", &itLOj, &mtLOj, nil, kT, &esbjM)
+var s4c1m = s(&i4c1m, &m4c1m, nil, kT, &e4c1m)
+var sQ7Mo = f("ListenerArn", &iOCv8, nil, nil, ks, &eQ7Mo)
+var sR4mq = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eR4mq)
+var sYqYw = f("Port", &iG7Zg, nil, nil, ki, &eYqYw)
+var sSdMs = f("Protocol", &is6RO, &ms6RO, nil, ke, &eSdMs)
+var sWiFd = f("Certificates", &i7F71, &m7F71, nil, kL, &eWiFd)
+var sX7Hk = f("SslPolicy", &iPb8h, nil, nil, ks, &eX7Hk)
+var sklEl = f("DefaultActions", &i8nBZ, &m8nBZ, nil, kL, &eklEl)
+var sO10N = f("AlpnPolicy", &iadvm, &madvm, nil, kL, &eO10N)
+var sd7PW = f("MutualAuthentication", &iLxl5, &mLxl5, nil, kT, &ed7PW)
+var sOCv8 = s(&iOCv8, nil, nil, ks, &eOCv8)
+var sUEhl = s(&iUEhl, &mUEhl, nil, kL, &eUEhl)
+var sKBKh = f("member", &iOCv8, nil, nil, ks, &eKBKh)
+var seQyQ = s(&ieQyQ, &meQyQ, nil, kT, &eeQyQ)
+var s37Kl = f("Key", &i0Pzg, nil, nil, ks, &e37Kl)
+var s9GbA = f("Value", &iE8fj, nil, nil, ks, &e9GbA)
+var s0Pzg = s(&i0Pzg, nil, nil, ks, &e0Pzg)
+var spLAC = s(&ipLAC, &mpLAC, nil, kL, &epLAC)
+var ses43 = f("member", &ieQyQ, &meQyQ, nil, kT, &ees43)
+var sE8fj = s(&iE8fj, nil, nil, ks, &eE8fj)
+var sB0BR = s(&iB0BR, &mB0BR, &t27, kT, &eB0BR)
+var sVfnd = f("Message", &iEE6P, nil, nil, ks, &eVfnd)
+var srk4k = s(&irk4k, &mrk4k, nil, kL, &erk4k)
+var sNF1J = f("member", &i4c1m, &m4c1m, nil, kT, &eNF1J)
+var szrOq = s(&izrOq, &mzrOq, nil, kL, &ezrOq)
+var sxCgq = f("member", &ibSz9, &mbSz9, nil, ke, &exCgq)
+var shWBK = s(&ihWBK, &mhWBK, nil, kL, &ehWBK)
+var smBIu = f("member", &iDQwa, nil, nil, ks, &emBIu)
+var sRqnm = s(&iRqnm, &mRqnm, nil, kT, &eRqnm)
+var sVuHK = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eVuHK)
+var sxdZu = f("DNSName", &iLE4v, nil, nil, ks, &exdZu)
+var sGT9x = f("CanonicalHostedZoneId", &iWXMc, nil, nil, ks, &eGT9x)
+var s6yui = f("CreatedTime", &iSf2d, nil, nil, kt, &e6yui)
+var sOfAQ = f("LoadBalancerName", &icdEu, nil, nil, ks, &eOfAQ)
+var sRydh = f("Scheme", &iGJE0, &mGJE0, nil, ke, &eRydh)
+var s257w = f("VpcId", &ibhaQ, nil, nil, ks, &e257w)
+var s3iBS = f("State", &it1uN, &mt1uN, nil, kT, &e3iBS)
+var sTahu = f("Type", &iaAom, &maAom, nil, ke, &eTahu)
+var sE57l = f("AvailabilityZones", &itdYk, &mtdYk, nil, kL, &eE57l)
+var sOaSA = f("SecurityGroups", &ij8jz, &mj8jz, nil, kL, &eOaSA)
+var s1dgq = f("IpAddressType", &i13cx, &m13cx, nil, ke, &e1dgq)
+var sIRhC = f("CustomerOwnedIpv4Pool", &iI4fM, nil, nil, ks, &eIRhC)
+var sh99O = f("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic", &i180A, nil, nil, ks, &eh99O)
+var sd7O3 = f("EnablePrefixForIpv6SourceNat", &iVNGa, &mVNGa, nil, ke, &ed7O3)
+var s4q49 = f("IpamPools", &i1msx, &m1msx, nil, kT, &e4q49)
+var skIjk = s(&ikIjk, &mkIjk, nil, kT, &ekIjk)
+var shTlB = f("IpAddress", &io9yo, nil, nil, ks, &ehTlB)
+var srqEt = f("AllocationId", &iEfte, nil, nil, ks, &erqEt)
+var s0SI2 = f("PrivateIPv4Address", &ii67U, nil, nil, ks, &e0SI2)
+var skBQD = f("IPv6Address", &iFCTt, nil, nil, ks, &ekBQD)
+var s51UF = s(&i51UF, &m51UF, nil, kL, &e51UF)
+var sok17 = f("member", &ikIjk, &mkIjk, nil, kT, &eok17)
+var s3mbM = s(&i3mbM, nil, nil, ks, &e3mbM)
+var s49eL = s(&i49eL, &m49eL, nil, kL, &e49eL)
+var s1KtZ = f("member", &i3mbM, nil, nil, ks, &e1KtZ)
+var sPxKL = s(&iPxKL, &mPxKL, nil, kT, &ePxKL)
+var sBWB3 = f("Key", &iWDKo, nil, nil, ks, &eBWB3)
+var sZRlb = f("Value", &iE6Bg, nil, nil, ks, &eZRlb)
+var sWDKo = s(&iWDKo, nil, nil, ks, &eWDKo)
+var sdHKz = s(&idHKz, &mdHKz, nil, kL, &edHKz)
+var soHCg = f("member", &iPxKL, &mPxKL, nil, kT, &eoHCg)
+var sE6Bg = s(&iE6Bg, nil, nil, ks, &eE6Bg)
+var scdEu = s(&icdEu, nil, nil, ks, &ecdEu)
+var sUVlb = s(&iUVlb, &mUVlb, nil, kL, &eUVlb)
+var sZga3 = f("member", &icdEu, nil, nil, ks, &eZga3)
+var sGETW = s(&iGETW, &mGETW, &t28, kT, &eGETW)
+var sAVnY = f("Message", &iEE6P, nil, nil, ks, &eAVnY)
+var sIoB2 = s(&iIoB2, &mIoB2, nil, kL, &eIoB2)
+var sydkX = f("member", &iRqnm, &mRqnm, nil, kT, &eydkX)
+var sGJE0 = s(&iGJE0, &mGJE0, nil, ke, &eGJE0)
+var sQ5Fa = f("INTERNET_FACING", &pUnit, nil, nil, kT, &eQ5Fa)
+var sFhYm = f("INTERNAL", &pUnit, nil, nil, kT, &eFhYm)
+var st1uN = s(&it1uN, &mt1uN, nil, kT, &et1uN)
+var sHTV3 = f("Code", &iUurV, &mUurV, nil, ke, &eHTV3)
+var sabSb = f("Reason", &im5Eb, nil, nil, ks, &eabSb)
+var sUurV = s(&iUurV, &mUurV, nil, ke, &eUurV)
+var sDHB4 = f("ACTIVE", &pUnit, nil, nil, kT, &eDHB4)
+var soB31 = f("PROVISIONING", &pUnit, nil, nil, kT, &eoB31)
+var sakuZ = f("ACTIVE_IMPAIRED", &pUnit, nil, nil, kT, &eakuZ)
+var s8jMP = f("FAILED", &pUnit, nil, nil, kT, &e8jMP)
+var saAom = s(&iaAom, &maAom, nil, ke, &eaAom)
+var s2cZy = f("APPLICATION", &pUnit, nil, nil, kT, &e2cZy)
+var sRyxh = f("NETWORK", &pUnit, nil, nil, kT, &eRyxh)
+var s8iWM = f("GATEWAY", &pUnit, nil, nil, kT, &e8iWM)
+var sL9j0 = s(&iL9j0, nil, nil, ks, &eL9j0)
+var sPJ8K = s(&iPJ8K, nil, nil, ks, &ePJ8K)
+var sbsxB = s(&ibsxB, &mbsxB, nil, kT, &ebsxB)
+var sqizg = f("HttpCode", &iSJol, nil, nil, ks, &eqizg)
+var sR10S = f("GrpcCode", &ihqik, nil, nil, ks, &eR10S)
+var s1Hpf = s(&i1Hpf, nil, nil, ks, &e1Hpf)
+var slAAk = s(&ilAAk, &mlAAk, nil, kT, &elAAk)
+var sD1gS = f("CapacityUnits", &iimcU, nil, nil, ki, &eD1gS)
+var sd5Uq = s(&id5Uq, &md5Uq, nil, ke, &ed5Uq)
+var sGD3R = f("YES", &pUnit, nil, nil, kT, &eGD3R)
+var sVpvZ = f("NO", &pUnit, nil, nil, kT, &eVpvZ)
+var sTA5a = s(&iTA5a, nil, nil, ks, &eTA5a)
+var sLxl5 = s(&iLxl5, &mLxl5, nil, kT, &eLxl5)
+var sIZQv = f("Mode", &iTA5a, nil, nil, ks, &eIZQv)
+var svyYH = f("TrustStoreArn", &iKobG, nil, nil, ks, &evyYH)
+var swdJx = f("IgnoreClientCertificateExpiry", &iMpHu, nil, nil, kz, &ewdJx)
+var sFMwC = f("TrustStoreAssociationStatus", &iqw64, &mqw64, nil, ke, &eFMwC)
+var sNJsW = f("AdvertiseTrustStoreCaNames", &iEwns, &mEwns, nil, ke, &eNJsW)
+var sJ8aJ = f("ClientCertificateIdentityFilters", &iLgqq, &mLgqq, nil, kL, &eJ8aJ)
+var sLDAO = s(&iLDAO, nil, nil, ks, &eLDAO)
+var s64UH = s(&i64UH, nil, nil, ki, &e64UH)
+var sYDr4 = s(&iYDr4, nil, nil, kl, &eYDr4)
+var sKGPL = s(&iKGPL, &mKGPL, &t29, kT, &eKGPL)
+var sv2kJ = f("Message", &iEE6P, nil, nil, ks, &ev2kJ)
+var sFVDI = s(&iFVDI, nil, nil, ks, &eFVDI)
+var s8Rgu = s(&i8Rgu, nil, nil, ki, &e8Rgu)
+var s4gAu = s(&i4gAu, nil, nil, ks, &e4gAu)
+var sUoWk = s(&iUoWk, &mUoWk, nil, kT, &eUoWk)
+var s6zSO = f("Values", &ihWBK, &mhWBK, nil, kL, &e6zSO)
+var s7wTX = f("RegexValues", &ihWBK, &mhWBK, nil, kL, &e7wTX)
+var sSqGL = s(&iSqGL, nil, nil, ks, &eSqGL)
+var sG7Zg = s(&iG7Zg, nil, nil, ki, &eG7Zg)
+var s8Qly = s(&i8Qly, &m8Qly, &t30, kT, &e8Qly)
+var sLVae = f("Message", &iEE6P, nil, nil, ks, &eLVae)
+var sXequ = s(&iXequ, &mXequ, &t31, kT, &eXequ)
+var s3lxl = f("Message", &iEE6P, nil, nil, ks, &e3lxl)
+var si67U = s(&ii67U, nil, nil, ks, &ei67U)
+var ss6RO = s(&is6RO, &ms6RO, nil, ke, &es6RO)
+var sldKW = f("HTTP", &pUnit, nil, nil, kT, &eldKW)
+var spfFZ = f("HTTPS", &pUnit, nil, nil, kT, &epfFZ)
+var szB3I = f("TCP", &pUnit, nil, nil, kT, &ezB3I)
+var s2C2D = f("TLS", &pUnit, nil, nil, kT, &e2C2D)
+var siDMO = f("UDP", &pUnit, nil, nil, kT, &eiDMO)
+var sX4sL = f("TCP_UDP", &pUnit, nil, nil, kT, &eX4sL)
+var s4JOt = f("GENEVE", &pUnit, nil, nil, kT, &e4JOt)
+var sFsXM = f("QUIC", &pUnit, nil, nil, kT, &eFsXM)
+var sa2Ka = f("TCP_QUIC", &pUnit, nil, nil, kT, &ea2Ka)
+var s2aVu = s(&i2aVu, nil, nil, ks, &e2aVu)
+var sksbA = s(&iksbA, &mksbA, nil, kT, &eksbA)
+var s6dHn = f("Values", &iOn4k, &mOn4k, nil, kL, &e6dHn)
+var sXvfv = s(&iXvfv, &mXvfv, nil, kT, &eXvfv)
+var sJtWZ = f("Key", &iDQwa, nil, nil, ks, &eJtWZ)
+var sQ0j3 = f("Value", &iDQwa, nil, nil, ks, &eQ0j3)
+var sOn4k = s(&iOn4k, &mOn4k, nil, kL, &eOn4k)
+var s4a12 = f("member", &iXvfv, &mXvfv, nil, kT, &e4a12)
+var sejIu = s(&iejIu, &mejIu, nil, kT, &eejIu)
+var sUfaj = f("SecretArn", &iazap, nil, nil, ks, &eUfaj)
+var smA1M = f("SecretStatus", &iWFko, &mWFko, nil, ke, &emA1M)
+var sf2CT = f("Reason", &iwTOW, &mwTOW, nil, ke, &ef2CT)
+var s2fqc = s(&i2fqc, nil, nil, kz, &e2fqc)
+var sazap = s(&iazap, nil, nil, ks, &eazap)
+var swTOW = s(&iwTOW, &mwTOW, nil, ke, &ewTOW)
+var sX67t = f("SECRET_ACCESS_DENIED", &pUnit, nil, nil, kT, &eX67t)
+var shpcy = f("SECRET_DELETED", &pUnit, nil, nil, kT, &ehpcy)
+var sWFko = s(&iWFko, &mWFko, nil, ke, &eWFko)
+var s9jYM = f("ACTIVE", &pUnit, nil, nil, kT, &e9jYM)
+var sqNHd = f("IMPAIRED", &pUnit, nil, nil, kT, &eqNHd)
+var sO9SL = s(&iO9SL, nil, nil, ks, &eO9SL)
+var s3Jag = s(&i3Jag, &m3Jag, nil, kT, &e3Jag)
+var sgjip = f("Protocol", &iSmQK, nil, nil, ks, &egjip)
+var s72k3 = f("Port", &iEmnE, nil, nil, ks, &e72k3)
+var sZurU = f("Host", &iI4hO, nil, nil, ks, &eZurU)
+var skbX0 = f("Path", &i5tBE, nil, nil, ks, &ekbX0)
+var sHmRy = f("Query", &inTtZ, nil, nil, ks, &eHmRy)
+var so4NR = f("StatusCode", &ikjnI, &mkjnI, nil, ke, &eo4NR)
+var sI4hO = s(&iI4hO, nil, nil, ks, &eI4hO)
+var s5tBE = s(&i5tBE, nil, nil, ks, &e5tBE)
+var sEmnE = s(&iEmnE, nil, nil, ks, &eEmnE)
+var sSmQK = s(&iSmQK, nil, nil, ks, &eSmQK)
+var snTtZ = s(&inTtZ, nil, nil, ks, &enTtZ)
+var skjnI = s(&ikjnI, &mkjnI, nil, ke, &ekjnI)
+var s36xc = f("HTTP_301", &pUnit, nil, nil, kT, &e36xc)
+var snIRY = f("HTTP_302", &pUnit, nil, nil, kT, &enIRY)
+var sb3ew = s(&ib3ew, &mb3ew, nil, ke, &eb3ew)
+var sHxwz = f("ipv4", &pUnit, nil, nil, kT, &eHxwz)
+var sQbHG = s(&iQbHG, &mQbHG, nil, kL, &eQbHG)
+var sniSp = f("member", &ib3ew, &mb3ew, nil, ke, &eniSp)
+var s8hEO = s(&i8hEO, nil, nil, kz, &e8hEO)
+var siPu5 = s(&iiPu5, nil, nil, kz, &eiPu5)
+var sL3Ec = s(&iL3Ec, nil, nil, ks, &eL3Ec)
+var sCmua = s(&iCmua, &mCmua, nil, kL, &eCmua)
+var skE7L = f("member", &iL3Ec, nil, nil, ks, &ekE7L)
+var sLBAp = s(&iLBAp, &mLBAp, &t32, kT, &eLBAp)
+var sZKgt = f("Message", &iEE6P, nil, nil, ks, &eZKgt)
+var svunP = s(&ivunP, &mvunP, &t33, kT, &evunP)
+var sYgrR = f("Message", &iEE6P, nil, nil, ks, &eYgrR)
+var svDe1 = s(&ivDe1, &mvDe1, nil, kT, &evDe1)
+var sB79r = f("S3Bucket", &iQbiU, nil, nil, ks, &eB79r)
+var sB91q = f("S3Key", &iy6pM, nil, nil, ks, &eB91q)
+var sFfGO = f("S3ObjectVersion", &idngG, nil, nil, ks, &eFfGO)
+var stUwT = f("RevocationType", &i2hAh, &m2hAh, nil, ke, &etUwT)
+var sessZ = s(&iessZ, &messZ, &t34, kT, &eessZ)
+var sb2qK = f("Message", &iEE6P, nil, nil, ks, &eb2qK)
+var soDNs = s(&ioDNs, &moDNs, nil, kL, &eoDNs)
+var sWpJr = f("member", &ivDe1, &mvDe1, nil, kT, &eWpJr)
+var sTZZ5 = s(&iTZZ5, nil, nil, kl, &eTZZ5)
+var sQp2P = s(&iQp2P, &mQp2P, &t35, kT, &eQp2P)
+var souw8 = f("Message", &iEE6P, nil, nil, ks, &eouw8)
+var sJLIZ = s(&iJLIZ, &mJLIZ, nil, kL, &eJLIZ)
+var sMDKq = f("member", &iTZZ5, nil, nil, kl, &eMDKq)
+var s2hAh = s(&i2hAh, &m2hAh, nil, ke, &e2hAh)
+var sgFCp = f("CRL", &pUnit, nil, nil, kT, &egFCp)
+var sKC1Y = s(&iKC1Y, &mKC1Y, nil, kT, &eKC1Y)
+var saBMT = f("Regex", &iDQwa, nil, nil, ks, &eaBMT)
+var sytvW = f("Replace", &iDQwa, nil, nil, ks, &eytvW)
+var sLAEF = s(&iLAEF, &mLAEF, nil, kL, &eLAEF)
+var sRBTd = f("member", &iKC1Y, &mKC1Y, nil, kT, &eRBTd)
+var sBU3s = s(&iBU3s, &mBU3s, nil, kT, &eBU3s)
+var s6HBw = f("RuleArn", &iT5Y6, nil, nil, ks, &e6HBw)
+var sOYGY = f("Priority", &iLdlk, nil, nil, ks, &eOYGY)
+var srxey = f("Conditions", &izKrK, &mzKrK, nil, kL, &erxey)
+var sbYgE = f("Actions", &i8nBZ, &m8nBZ, nil, kL, &ebYgE)
+var shkn7 = f("IsDefault", &iALKB, nil, nil, kz, &ehkn7)
+var sBeD7 = f("Transforms", &ivY7o, &mvY7o, nil, kL, &eBeD7)
+var sT5Y6 = s(&iT5Y6, nil, nil, ks, &eT5Y6)
+var sMaD1 = s(&iMaD1, &mMaD1, nil, kL, &eMaD1)
+var sPdt6 = f("member", &iT5Y6, nil, nil, ks, &ePdt6)
+var sVWnV = s(&iVWnV, &mVWnV, nil, kT, &eVWnV)
+var sXJo1 = f("Field", &iQRwh, nil, nil, ks, &eXJo1)
+var sFlJb = f("Values", &ihWBK, &mhWBK, nil, kL, &eFlJb)
+var sNdOx = f("HostHeaderConfig", &iQPDC, &mQPDC, nil, kT, &eNdOx)
+var sMaa0 = f("PathPatternConfig", &iUoWk, &mUoWk, nil, kT, &eMaa0)
+var sPSyB = f("HttpHeaderConfig", &iXnUT, &mXnUT, nil, kT, &ePSyB)
+var sZgup = f("QueryStringConfig", &iksbA, &mksbA, nil, kT, &eZgup)
+var s3tNz = f("HttpRequestMethodConfig", &i9iwI, &m9iwI, nil, kT, &e3tNz)
+var sHynt = f("SourceIpConfig", &iKQsX, &mKQsX, nil, kT, &eHynt)
+var seviI = f("RegexValues", &ihWBK, &mhWBK, nil, kL, &eeviI)
+var szKrK = s(&izKrK, &mzKrK, nil, kL, &ezKrK)
+var shf8Q = f("member", &iVWnV, &mVWnV, nil, kT, &ehf8Q)
+var sO3Nw = s(&iO3Nw, &mO3Nw, &t36, kT, &eO3Nw)
+var szx7R = f("Message", &iEE6P, nil, nil, ks, &ezx7R)
+var s9reb = s(&i9reb, nil, nil, ki, &e9reb)
+var snY34 = s(&inY34, &mnY34, nil, kL, &enY34)
+var scKMD = f("member", &i7K66, &m7K66, nil, kT, &ecKMD)
+var s7K66 = s(&i7K66, &m7K66, nil, kT, &e7K66)
+var s019K = f("RuleArn", &iT5Y6, nil, nil, ks, &e019K)
+var sl3fQ = f("Priority", &i9reb, nil, nil, ki, &el3fQ)
+var sgK67 = s(&igK67, &mgK67, nil, kL, &egK67)
+var sUbY7 = f("member", &iBU3s, &mBU3s, nil, kT, &eUbY7)
+var s5kKF = s(&i5kKF, &m5kKF, nil, kT, &e5kKF)
+var sVl6i = f("Type", &iT59P, &mT59P, nil, ke, &eVl6i)
+var sdEtY = f("HostHeaderRewriteConfig", &iphuB, &mphuB, nil, kT, &edEtY)
+var sQiio = f("UrlRewriteConfig", &invXr, &mnvXr, nil, kT, &eQiio)
+var svY7o = s(&ivY7o, &mvY7o, nil, kL, &evY7o)
+var ssdeW = f("member", &i5kKF, &m5kKF, nil, kT, &esdeW)
+var sQbiU = s(&iQbiU, nil, nil, ks, &eQbiU)
+var sy6pM = s(&iy6pM, nil, nil, ks, &ey6pM)
+var sdngG = s(&idngG, nil, nil, ks, &edngG)
+var sGTa8 = s(&iGTa8, nil, nil, ks, &eGTa8)
+var sj8jz = s(&ij8jz, &mj8jz, nil, kL, &ej8jz)
+var sBhaC = f("member", &iGTa8, nil, nil, ks, &eBhaC)
+var serXL = s(&ierXL, &merXL, nil, ke, &eerXL)
+var skNJb = f("IPV4", &pUnit, nil, nil, kT, &ekNJb)
+var sXNi4 = f("IPV6", &pUnit, nil, nil, kT, &eXNi4)
+var sKQsX = s(&iKQsX, &mKQsX, nil, kT, &eKQsX)
+var sRQ9f = f("Values", &ihWBK, &mhWBK, nil, kL, &eRQ9f)
+var sOyxe = f("IpAddressType", &ierXL, &merXL, nil, ke, &eOyxe)
+var sXTDp = s(&iXTDp, nil, nil, ks, &eXTDp)
+var srj9j = s(&irj9j, &mrj9j, nil, kL, &erj9j)
+var sOje5 = f("member", &iXTDp, nil, nil, ks, &eOje5)
+var sJCoi = s(&iJCoi, &mJCoi, nil, kL, &eJCoi)
+var soayg = f("member", &icy8c, &mcy8c, nil, kT, &eoayg)
+var scy8c = s(&icy8c, &mcy8c, nil, kT, &ecy8c)
+var sIBN4 = f("SslProtocols", &iKXbz, &mKXbz, nil, kL, &eIBN4)
+var sfuL4 = f("Ciphers", &iGm3r, &mGm3r, nil, kL, &efuL4)
+var sJP6m = f("Name", &iPb8h, nil, nil, ks, &eJP6m)
+var sFs0T = f("SupportedLoadBalancerTypes", &ihWBK, &mhWBK, nil, kL, &eFs0T)
+var sPb8h = s(&iPb8h, nil, nil, ks, &ePb8h)
+var sWVC7 = s(&iWVC7, &mWVC7, nil, kL, &eWVC7)
+var s3wCJ = f("member", &iPb8h, nil, nil, ks, &e3wCJ)
+var ssK5q = s(&isK5q, &msK5q, &t37, kT, &esK5q)
+var s63P7 = f("Message", &iEE6P, nil, nil, ks, &e63P7)
+var scHTz = s(&icHTz, nil, nil, ks, &ecHTz)
+var sKXbz = s(&iKXbz, &mKXbz, nil, kL, &eKXbz)
+var srjtJ = f("member", &icHTz, nil, nil, ks, &erjtJ)
+var sm5Eb = s(&im5Eb, nil, nil, ks, &em5Eb)
+var sLdlk = s(&iLdlk, nil, nil, ks, &eLdlk)
+var sDQwa = s(&iDQwa, nil, nil, ks, &eDQwa)
+var speDF = s(&ipeDF, nil, nil, ks, &epeDF)
+var suqtl = s(&iuqtl, &muqtl, nil, kT, &euqtl)
+var sWIZB = f("SubnetId", &ipeDF, nil, nil, ks, &eWIZB)
+var sWREe = f("AllocationId", &iEfte, nil, nil, ks, &eWREe)
+var s2xMb = f("PrivateIPv4Address", &ii67U, nil, nil, ks, &e2xMb)
+var suDsi = f("IPv6Address", &iFCTt, nil, nil, ks, &euDsi)
+var snbvu = f("SourceNatIpv6Prefix", &iXTDp, nil, nil, ks, &enbvu)
+var snB6N = s(&inB6N, &mnB6N, nil, kL, &enB6N)
+var sE5jr = f("member", &iuqtl, &muqtl, nil, kT, &eE5jr)
+var snhfl = s(&inhfl, &mnhfl, &t38, kT, &enhfl)
+var skyrb = f("Message", &iEE6P, nil, nil, ks, &ekyrb)
+var sqL0A = s(&iqL0A, &mqL0A, nil, kL, &eqL0A)
+var sF8Yu = f("member", &ipeDF, nil, nil, ks, &eF8Yu)
+var s40B7 = s(&i40B7, &m40B7, nil, kT, &e40B7)
+var stmIz = f("Key", &inU9A, nil, nil, ks, &etmIz)
+var sevSQ = f("Value", &iH8rv, nil, nil, ks, &eevSQ)
+var sjM1J = s(&ijM1J, &mjM1J, nil, kT, &ejM1J)
+var sYg4z = f("ResourceArn", &iL3Ec, nil, nil, ks, &eYg4z)
+var syeQK = f("Tags", &ivT8A, &mvT8A, nil, kL, &eyeQK)
+var s8RPg = s(&i8RPg, &m8RPg, nil, kL, &e8RPg)
+var svVHw = f("member", &ijM1J, &mjM1J, nil, kT, &evVHw)
+var snU9A = s(&inU9A, nil, nil, ks, &enU9A)
+var sZ7sN = s(&iZ7sN, &mZ7sN, nil, kL, &eZ7sN)
+var sliN7 = f("member", &inU9A, nil, nil, ks, &eliN7)
+var svT8A = s(&ivT8A, &mvT8A, nil, kL, &evT8A)
+var suvtv = f("member", &i40B7, &m40B7, nil, kT, &euvtv)
+var sH8rv = s(&iH8rv, nil, nil, ks, &eH8rv)
+var sOWjH = s(&iOWjH, &mOWjH, nil, ke, &eOWjH)
+var sJvJI = f("INTERNAL_ERROR", &pUnit, nil, nil, kT, &eJvJI)
+var sUZlb = f("NO_OVERRIDE_ENGAGED", &pUnit, nil, nil, kT, &eUZlb)
+var sBGUu = f("ZONAL_SHIFT_ENGAGED", &pUnit, nil, nil, kT, &eBGUu)
+var sXswz = f("ZONAL_SHIFT_DELEGATED_TO_DNS", &pUnit, nil, nil, kT, &eXswz)
+var sDUhh = s(&iDUhh, &mDUhh, nil, ke, &eDUhh)
+var s3xiM = f("UNKNOWN", &pUnit, nil, nil, kT, &e3xiM)
+var si9Ug = f("NO_OVERRIDE", &pUnit, nil, nil, kT, &ei9Ug)
+var sfaAK = f("ZONAL_SHIFT_ACTIVE", &pUnit, nil, nil, kT, &efaAK)
+var shshr = f("ZONAL_SHIFT_DELEGATED_TO_DNS", &pUnit, nil, nil, kT, &ehshr)
+var sBdur = s(&iBdur, nil, nil, ki, &eBdur)
+var s65c8 = s(&i65c8, &m65c8, nil, kT, &e65c8)
+var sYJVB = f("Id", &iIs3n, nil, nil, ks, &eYJVB)
+var s7jFc = f("Port", &iG7Zg, nil, nil, ki, &e7jFc)
+var sz6PI = f("AvailabilityZone", &iOSrJ, nil, nil, ks, &ez6PI)
+var s4kWr = f("QuicServerId", &iO9SL, nil, nil, ks, &e4kWr)
+var sDGHE = s(&iDGHE, &mDGHE, nil, kL, &eDGHE)
+var sUXlp = f("member", &i65c8, &m65c8, nil, kT, &eUXlp)
+var sYcvb = s(&iYcvb, &mYcvb, nil, kT, &eYcvb)
+var sLibw = f("TargetGroupArn", &iTVQR, nil, nil, ks, &eLibw)
+var stEkJ = f("TargetGroupName", &i3Dyj, nil, nil, ks, &etEkJ)
+var sryPL = f("Protocol", &is6RO, &ms6RO, nil, ke, &eryPL)
+var s7YMK = f("Port", &iG7Zg, nil, nil, ki, &e7YMK)
+var sVUM1 = f("VpcId", &ibhaQ, nil, nil, ks, &eVUM1)
+var sLDwI = f("HealthCheckProtocol", &is6RO, &ms6RO, nil, ke, &eLDwI)
+var sOt6A = f("HealthCheckPort", &iIAjD, nil, nil, ks, &eOt6A)
+var sB3zw = f("HealthCheckEnabled", &ip8ie, nil, nil, kz, &eB3zw)
+var s2wHk = f("HealthCheckIntervalSeconds", &isde6, nil, nil, ki, &e2wHk)
+var sRt5Z = f("HealthCheckTimeoutSeconds", &ikGoF, nil, nil, ki, &eRt5Z)
+var snmVL = f("HealthyThresholdCount", &iuN5z, nil, nil, ki, &enmVL)
+var sP1mp = f("UnhealthyThresholdCount", &iuN5z, nil, nil, ki, &eP1mp)
+var sKKz2 = f("HealthCheckPath", &i4gAu, nil, nil, ks, &eKKz2)
+var sTwJw = f("Matcher", &ibsxB, &mbsxB, nil, kT, &eTwJw)
+var soK9t = f("LoadBalancerArns", &i49eL, &m49eL, nil, kL, &eoK9t)
+var sXACf = f("TargetType", &iTR8E, &mTR8E, nil, ke, &eXACf)
+var s68j0 = f("ProtocolVersion", &i2aVu, nil, nil, ks, &e68j0)
+var sbNUU = f("IpAddressType", &idx2Y, &mdx2Y, nil, ke, &ebNUU)
+var s6iqg = f("TargetControlPort", &iBdur, nil, nil, ki, &e6iqg)
+var sBEqO = f("QuicCidEncryption", &iejIu, &mejIu, nil, kT, &eBEqO)
+var sTVQR = s(&iTVQR, nil, nil, ks, &eTVQR)
+var s5aNP = s(&i5aNP, &m5aNP, nil, kL, &e5aNP)
+var sf79C = f("member", &iTVQR, nil, nil, ks, &ef79C)
+var sf05s = s(&if05s, &mf05s, &t39, kT, &ef05s)
+var sMYJ7 = f("Message", &iEE6P, nil, nil, ks, &eMYJ7)
+var sFWZU = s(&iFWZU, &mFWZU, nil, kT, &eFWZU)
+var snWDr = f("Key", &iuoVZ, nil, nil, ks, &enWDr)
+var sQJtI = f("Value", &i9L6K, nil, nil, ks, &eQJtI)
+var suoVZ = s(&iuoVZ, nil, nil, ks, &euoVZ)
+var sMt0X = s(&iMt0X, &mMt0X, nil, kL, &eMt0X)
+var s32tC = f("member", &iFWZU, &mFWZU, nil, kT, &e32tC)
+var s9L6K = s(&i9L6K, nil, nil, ks, &e9L6K)
+var sdx2Y = s(&idx2Y, &mdx2Y, nil, ke, &edx2Y)
+var sCM3Q = f("IPV4", &pUnit, nil, nil, kT, &eCM3Q)
+var srfE7 = f("IPV6", &pUnit, nil, nil, kT, &erfE7)
+var su9x1 = s(&iu9x1, &mu9x1, nil, kL, &eu9x1)
+var sL9zA = f("member", &iLg3h, &mLg3h, nil, kT, &eL9zA)
+var s3Dyj = s(&i3Dyj, nil, nil, ks, &e3Dyj)
+var spgIq = s(&ipgIq, &mpgIq, nil, kL, &epgIq)
+var sATs0 = f("member", &i3Dyj, nil, nil, ks, &eATs0)
+var sfhBN = s(&ifhBN, &mfhBN, &t40, kT, &efhBN)
+var sXWbv = f("Message", &iEE6P, nil, nil, ks, &eXWbv)
+var skNcM = s(&ikNcM, &mkNcM, nil, kL, &ekNcM)
+var sQisC = f("member", &iYcvb, &mYcvb, nil, kT, &eQisC)
+var sv4wl = s(&iv4wl, &mv4wl, nil, kT, &ev4wl)
+var sk3C0 = f("Enabled", &iuY36, nil, nil, kz, &ek3C0)
+var s9Ech = f("DurationSeconds", &iB5Pi, nil, nil, ki, &e9Ech)
+var sB5Pi = s(&iB5Pi, nil, nil, ki, &eB5Pi)
+var suY36 = s(&iuY36, nil, nil, kz, &euY36)
+var sLg3h = s(&iLg3h, &mLg3h, nil, kT, &eLg3h)
+var sX6LI = f("TargetGroupArn", &iTVQR, nil, nil, ks, &eX6LI)
+var s2lHB = f("Weight", &iAhrx, nil, nil, ki, &e2lHB)
+var sAhrx = s(&iAhrx, nil, nil, ki, &eAhrx)
+var sO7r3 = s(&iO7r3, &mO7r3, nil, kT, &eO7r3)
+var sUPgi = f("State", &iIqj9, &mIqj9, nil, ke, &eUPgi)
+var sJx0y = f("Reason", &iSEHB, &mSEHB, nil, ke, &eJx0y)
+var siEwV = f("Description", &iaKgY, nil, nil, ks, &eiEwV)
+var sWv7q = s(&iWv7q, &mWv7q, nil, kT, &eWv7q)
+var s08nF = f("Target", &i65c8, &m65c8, nil, kT, &e08nF)
+var sJU0H = f("HealthCheckPort", &iIAjD, nil, nil, ks, &eJU0H)
+var sXQR9 = f("TargetHealth", &iO7r3, &mO7r3, nil, kT, &eXQR9)
+var sHLrn = f("AnomalyDetection", &iNXA3, &mNXA3, nil, kT, &eHLrn)
+var sWuI1 = f("AdministrativeOverride", &irOQJ, &mrOQJ, nil, kT, &eWuI1)
+var s7lPy = s(&i7lPy, &m7lPy, nil, kL, &e7lPy)
+var sdYBg = f("member", &iWv7q, &mWv7q, nil, kT, &edYBg)
+var sSEHB = s(&iSEHB, &mSEHB, nil, ke, &eSEHB)
+var smdSI = f("REGISTRATION_IN_PROGRESS", &pUnit, nil, nil, kT, &emdSI)
+var srh5A = f("INITIAL_HEALTH_CHECKING", &pUnit, nil, nil, kT, &erh5A)
+var sd4Su = f("RESPONSE_CODE_MISMATCH", &pUnit, nil, nil, kT, &ed4Su)
+var svJNj = f("TIMEOUT", &pUnit, nil, nil, kT, &evJNj)
+var sC0Zw = f("FAILED_HEALTH_CHECKS", &pUnit, nil, nil, kT, &eC0Zw)
+var sEht3 = f("NOT_REGISTERED", &pUnit, nil, nil, kT, &eEht3)
+var sUN3C = f("NOT_IN_USE", &pUnit, nil, nil, kT, &eUN3C)
+var sCzFw = f("DEREGISTRATION_IN_PROGRESS", &pUnit, nil, nil, kT, &eCzFw)
+var sCaJ1 = f("INVALID_STATE", &pUnit, nil, nil, kT, &eCaJ1)
+var sqaie = f("IP_UNUSABLE", &pUnit, nil, nil, kT, &eqaie)
+var spqBv = f("HEALTH_CHECK_DISABLED", &pUnit, nil, nil, kT, &epqBv)
+var sH3SS = f("INTERNAL_ERROR", &pUnit, nil, nil, kT, &eH3SS)
+var sIqj9 = s(&iIqj9, &mIqj9, nil, ke, &eIqj9)
+var sAYfB = f("INITIAL", &pUnit, nil, nil, kT, &eAYfB)
+var scIg4 = f("HEALTHY", &pUnit, nil, nil, kT, &ecIg4)
+var sq2YK = f("UNHEALTHY", &pUnit, nil, nil, kT, &eq2YK)
+var sSNlX = f("UNHEALTHY_DRAINING", &pUnit, nil, nil, kT, &eSNlX)
+var sojLH = f("UNUSED", &pUnit, nil, nil, kT, &eojLH)
+var sYpTI = f("DRAINING", &pUnit, nil, nil, kT, &eYpTI)
+var sipzf = f("UNAVAILABLE", &pUnit, nil, nil, kT, &eipzf)
+var sIs3n = s(&iIs3n, nil, nil, ks, &eIs3n)
+var sTR8E = s(&iTR8E, &mTR8E, nil, ke, &eTR8E)
+var sWTBh = f("INSTANCE", &pUnit, nil, nil, kT, &eWTBh)
+var sXS5Z = f("IP", &pUnit, nil, nil, kT, &eXS5Z)
+var schM8 = f("LAMBDA", &pUnit, nil, nil, kT, &echM8)
+var sgfIV = f("ALB", &pUnit, nil, nil, kT, &egfIV)
+var sfCGx = s(&ifCGx, &mfCGx, &t41, kT, &efCGx)
+var sCHEz = f("Message", &iEE6P, nil, nil, ks, &eCHEz)
+var s3wk3 = s(&i3wk3, &m3wk3, &t42, kT, &e3wk3)
+var sr2Mw = f("Message", &iEE6P, nil, nil, ks, &er2Mw)
+var smlZC = s(&imlZC, &mmlZC, &t43, kT, &emlZC)
+var sh1IF = f("Message", &iEE6P, nil, nil, ks, &eh1IF)
+var sDws6 = s(&iDws6, &mDws6, &t44, kT, &eDws6)
+var sWAJQ = f("Message", &iEE6P, nil, nil, ks, &eWAJQ)
+var swKOH = s(&iwKOH, &mwKOH, &t45, kT, &ewKOH)
+var sxjAb = f("Message", &iEE6P, nil, nil, ks, &exjAb)
+var seaiv = s(&ieaiv, &meaiv, &t46, kT, &eeaiv)
+var stQgR = f("Message", &iEE6P, nil, nil, ks, &etQgR)
+var sMPOC = s(&iMPOC, &mMPOC, &t47, kT, &eMPOC)
+var s6tpU = f("Message", &iEE6P, nil, nil, ks, &e6tpU)
+var sT28u = s(&iT28u, &mT28u, &t48, kT, &eT28u)
+var sa3e7 = f("Message", &iEE6P, nil, nil, ks, &ea3e7)
+var sMBCg = s(&iMBCg, &mMBCg, &t49, kT, &eMBCg)
+var sKf7i = f("Message", &iEE6P, nil, nil, ks, &eKf7i)
+var sOfSW = s(&iOfSW, &mOfSW, &t50, kT, &eOfSW)
+var stMV1 = f("Message", &iEE6P, nil, nil, ks, &etMV1)
+var sp2Yi = s(&ip2Yi, &mp2Yi, &t51, kT, &ep2Yi)
+var sIrYd = f("Message", &iEE6P, nil, nil, ks, &eIrYd)
+var sQNva = s(&iQNva, &mQNva, &t52, kT, &eQNva)
+var sEkkS = f("Message", &iEE6P, nil, nil, ks, &eEkkS)
+var sBLoY = s(&iBLoY, nil, nil, kl, &eBLoY)
+var sT59P = s(&iT59P, &mT59P, nil, ke, &eT59P)
+var sL5Qr = f("HOST_HEADER_REWRITE", &pUnit, nil, nil, kT, &eL5Qr)
+var spFP1 = f("URL_REWRITE", &pUnit, nil, nil, kT, &epFP1)
+var shvzK = s(&ihvzK, &mhvzK, nil, kT, &ehvzK)
+var sX9rR = f("Name", &i4fb5, nil, nil, ks, &eX9rR)
+var sQG3P = f("TrustStoreArn", &iKobG, nil, nil, ks, &eQG3P)
+var s8ZOu = f("Status", &iXR7Z, &mXR7Z, nil, ke, &e8ZOu)
+var sYCDc = f("NumberOfCaCertificates", &i64UH, nil, nil, ki, &eYCDc)
+var sIAeL = f("TotalRevokedEntries", &iBLoY, nil, nil, kl, &eIAeL)
+var sKobG = s(&iKobG, nil, nil, ks, &eKobG)
+var s6QJz = s(&i6QJz, &m6QJz, nil, kL, &e6QJz)
+var s5ksu = f("member", &iKobG, nil, nil, ks, &e5ksu)
+var smi4B = s(&imi4B, &mmi4B, nil, kT, &emi4B)
+var sVVNl = f("ResourceArn", &i8clN, nil, nil, ks, &eVVNl)
+var snkyO = s(&inkyO, &mnkyO, &t53, kT, &enkyO)
+var sDFne = f("Message", &iEE6P, nil, nil, ks, &eDFne)
+var s8clN = s(&i8clN, nil, nil, ks, &e8clN)
+var sOxLi = s(&iOxLi, &mOxLi, nil, kL, &eOxLi)
+var snnul = f("member", &imi4B, &mmi4B, nil, kT, &ennul)
+var sqw64 = s(&iqw64, &mqw64, nil, ke, &eqw64)
+var sQN0r = f("ACTIVE", &pUnit, nil, nil, kT, &eQN0r)
+var sqXfr = f("REMOVED", &pUnit, nil, nil, kT, &eqXfr)
+var smv0G = s(&imv0G, &mmv0G, &t54, kT, &emv0G)
+var stkqg = f("Message", &iEE6P, nil, nil, ks, &etkqg)
+var s4fb5 = s(&i4fb5, nil, nil, ks, &e4fb5)
+var s2nyX = s(&i2nyX, &m2nyX, nil, kL, &e2nyX)
+var ssT6s = f("member", &i4fb5, nil, nil, ks, &esT6s)
+var spTTQ = s(&ipTTQ, &mpTTQ, &t55, kT, &epTTQ)
+var sjqI3 = f("Message", &iEE6P, nil, nil, ks, &ejqI3)
+var sUlPL = s(&iUlPL, &mUlPL, &t56, kT, &eUlPL)
+var sLoZa = f("Message", &iEE6P, nil, nil, ks, &eLoZa)
+var sjDSI = s(&ijDSI, &mjDSI, nil, kT, &ejDSI)
+var sNX8a = f("TrustStoreArn", &iKobG, nil, nil, ks, &eNX8a)
+var sDeUN = f("RevocationId", &iTZZ5, nil, nil, kl, &eDeUN)
+var s3JCk = f("RevocationType", &i2hAh, &m2hAh, nil, ke, &e3JCk)
+var sYWEp = f("NumberOfRevokedEntries", &iYDr4, nil, nil, kl, &eYWEp)
+var sovoe = s(&iovoe, &movoe, nil, kL, &eovoe)
+var sB1NY = f("member", &ijDSI, &mjDSI, nil, kT, &eB1NY)
+var sJaE1 = s(&iJaE1, &mJaE1, nil, kL, &eJaE1)
+var sHPUr = f("member", &ihvzK, &mhvzK, nil, kT, &eHPUr)
+var sXR7Z = s(&iXR7Z, &mXR7Z, nil, ke, &eXR7Z)
+var sETq1 = f("ACTIVE", &pUnit, nil, nil, kT, &eETq1)
+var sl3DW = f("CREATING", &pUnit, nil, nil, kT, &el3DW)
+var sARFs = s(&iARFs, &mARFs, &t57, kT, &eARFs)
+var sDDMw = f("Message", &iEE6P, nil, nil, ks, &eDDMw)
+var snvXr = s(&invXr, &mnvXr, nil, kT, &envXr)
+var sGLGV = f("Rewrites", &iLAEF, &mLAEF, nil, kL, &eGLGV)
+var sbhaQ = s(&ibhaQ, nil, nil, ks, &ebhaQ)
+var sfJTg = s(&ifJTg, &mfJTg, nil, kT, &efJTg)
+var sDHww = f("State", &iqF0t, &mqF0t, nil, kT, &eDHww)
+var snVxa = f("AvailabilityZone", &iOSrJ, nil, nil, ks, &enVxa)
+var sNhtH = f("EffectiveCapacityUnits", &ip2bH, nil, nil, kx, &eNhtH)
+var sbgLY = s(&ibgLY, &mbgLY, nil, kL, &ebgLY)
+var sztDB = f("member", &ifJTg, &mfJTg, nil, kT, &eztDB)
+var sOSrJ = s(&iOSrJ, nil, nil, ks, &eOSrJ)
+var sHNGL = s(&iHNGL, &mHNGL, nil, kT, &eHNGL)
+var sP8lx = f("ListenerArn", &iOCv8, nil, nil, ks, &eP8lx)
+var s0AoL = f("Certificates", &i7F71, &m7F71, nil, kL, &e0AoL)
+var s9zer = s(&i9zer, &m9zer, nil, kT, &e9zer)
+var sp8lz = f("Certificates", &i7F71, &m7F71, nil, kL, &ep8lz)
+var soJaL = s(&ioJaL, &moJaL, nil, kT, &eoJaL)
+var sW4zH = f("ResourceArns", &iCmua, &mCmua, nil, kL, &eW4zH)
+var sy8kr = f("Tags", &ivT8A, &mvT8A, nil, kL, &ey8kr)
+var sH4Ro = s(&iH4Ro, nil, nil, kT, &eH4Ro)
+var s0Fob = s(&i0Fob, &m0Fob, nil, kT, &e0Fob)
+var sYXfl = f("TrustStoreArn", &iKobG, nil, nil, ks, &eYXfl)
+var siOAO = f("RevocationContents", &ioDNs, &moDNs, nil, kL, &eiOAO)
+var sj504 = s(&ij504, &mj504, nil, kT, &ej504)
+var s57uu = f("TrustStoreRevocations", &iovoe, &movoe, nil, kL, &e57uu)
+var srg5j = s(&irg5j, &mrg5j, nil, kT, &erg5j)
+var seAhX = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eeAhX)
+var spcSN = f("Protocol", &is6RO, &ms6RO, nil, ke, &epcSN)
+var sT4xY = f("Port", &iG7Zg, nil, nil, ki, &eT4xY)
+var sVaUp = f("SslPolicy", &iPb8h, nil, nil, ks, &eVaUp)
+var sh0yH = f("Certificates", &i7F71, &m7F71, nil, kL, &eh0yH)
+var s3MLZ = f("DefaultActions", &i8nBZ, &m8nBZ, nil, kL, &e3MLZ)
+var sCn7d = f("AlpnPolicy", &iadvm, &madvm, nil, kL, &eCn7d)
+var sxZ5d = f("Tags", &ivT8A, &mvT8A, nil, kL, &exZ5d)
+var saj6t = f("MutualAuthentication", &iLxl5, &mLxl5, nil, kT, &eaj6t)
+var s32Oo = s(&i32Oo, &m32Oo, nil, kT, &e32Oo)
+var siZng = f("Listeners", &irk4k, &mrk4k, nil, kL, &eiZng)
+var sjuym = s(&ijuym, &mjuym, nil, kT, &ejuym)
+var sNPi4 = f("Name", &icdEu, nil, nil, ks, &eNPi4)
+var szEWC = f("Subnets", &iqL0A, &mqL0A, nil, kL, &ezEWC)
+var s2j6Q = f("SubnetMappings", &inB6N, &mnB6N, nil, kL, &e2j6Q)
+var sgwKy = f("SecurityGroups", &ij8jz, &mj8jz, nil, kL, &egwKy)
+var s0vKV = f("Scheme", &iGJE0, &mGJE0, nil, ke, &e0vKV)
+var szuVj = f("Tags", &ivT8A, &mvT8A, nil, kL, &ezuVj)
+var sf8qp = f("Type", &iaAom, &maAom, nil, ke, &ef8qp)
+var sTp6I = f("IpAddressType", &i13cx, &m13cx, nil, ke, &eTp6I)
+var s8up7 = f("CustomerOwnedIpv4Pool", &iI4fM, nil, nil, ks, &e8up7)
+var sVwnG = f("EnablePrefixForIpv6SourceNat", &iVNGa, &mVNGa, nil, ke, &eVwnG)
+var sxTjP = f("IpamPools", &i1msx, &m1msx, nil, kT, &exTjP)
+var sJQIH = s(&iJQIH, &mJQIH, nil, kT, &eJQIH)
+var smxun = f("LoadBalancers", &iIoB2, &mIoB2, nil, kL, &emxun)
+var sAHoD = s(&iAHoD, &mAHoD, nil, kT, &eAHoD)
+var snMY1 = f("ListenerArn", &iOCv8, nil, nil, ks, &enMY1)
+var sfyyg = f("Conditions", &izKrK, &mzKrK, nil, kL, &efyyg)
+var sri01 = f("Priority", &i9reb, nil, nil, ki, &eri01)
+var sHzrL = f("Actions", &i8nBZ, &m8nBZ, nil, kL, &eHzrL)
+var sfTTa = f("Tags", &ivT8A, &mvT8A, nil, kL, &efTTa)
+var sBLxA = f("Transforms", &ivY7o, &mvY7o, nil, kL, &eBLxA)
+var sp7ZC = s(&ip7ZC, &mp7ZC, nil, kT, &ep7ZC)
+var sMgr0 = f("Rules", &igK67, &mgK67, nil, kL, &eMgr0)
+var sSHoX = s(&iSHoX, &mSHoX, nil, kT, &eSHoX)
+var sjEXq = f("Name", &i3Dyj, nil, nil, ks, &ejEXq)
+var sg7Rk = f("Protocol", &is6RO, &ms6RO, nil, ke, &eg7Rk)
+var sUBmm = f("ProtocolVersion", &i2aVu, nil, nil, ks, &eUBmm)
+var sskvp = f("Port", &iG7Zg, nil, nil, ki, &eskvp)
+var s46dg = f("VpcId", &ibhaQ, nil, nil, ks, &e46dg)
+var sW29p = f("HealthCheckProtocol", &is6RO, &ms6RO, nil, ke, &eW29p)
+var sGmYC = f("HealthCheckPort", &iIAjD, nil, nil, ks, &eGmYC)
+var sjQwu = f("HealthCheckEnabled", &ip8ie, nil, nil, kz, &ejQwu)
+var swnqW = f("HealthCheckPath", &i4gAu, nil, nil, ks, &ewnqW)
+var swem5 = f("HealthCheckIntervalSeconds", &isde6, nil, nil, ki, &ewem5)
+var sQgfU = f("HealthCheckTimeoutSeconds", &ikGoF, nil, nil, ki, &eQgfU)
+var s9Oj7 = f("HealthyThresholdCount", &iuN5z, nil, nil, ki, &e9Oj7)
+var sBOQx = f("UnhealthyThresholdCount", &iuN5z, nil, nil, ki, &eBOQx)
+var saGSz = f("Matcher", &ibsxB, &mbsxB, nil, kT, &eaGSz)
+var sRrUm = f("TargetType", &iTR8E, &mTR8E, nil, ke, &eRrUm)
+var soCUT = f("Tags", &ivT8A, &mvT8A, nil, kL, &eoCUT)
+var sPMlg = f("IpAddressType", &idx2Y, &mdx2Y, nil, ke, &ePMlg)
+var sCdw1 = f("TargetControlPort", &iBdur, nil, nil, ki, &eCdw1)
+var spbLz = f("QuicCidEncryptionEnabled", &i2fqc, nil, nil, kz, &epbLz)
+var sBtBI = s(&iBtBI, &mBtBI, nil, kT, &eBtBI)
+var svceO = f("TargetGroups", &ikNcM, &mkNcM, nil, kL, &evceO)
+var spgIw = s(&ipgIw, &mpgIw, nil, kT, &epgIw)
+var s2v2c = f("Name", &i4fb5, nil, nil, ks, &e2v2c)
+var svl9r = f("CaCertificatesBundleS3Bucket", &iQbiU, nil, nil, ks, &evl9r)
+var stYv0 = f("CaCertificatesBundleS3Key", &iy6pM, nil, nil, ks, &etYv0)
+var sbRrT = f("CaCertificatesBundleS3ObjectVersion", &idngG, nil, nil, ks, &ebRrT)
+var sHeA0 = f("Tags", &ivT8A, &mvT8A, nil, kL, &eHeA0)
+var sXAJj = s(&iXAJj, &mXAJj, nil, kT, &eXAJj)
+var smzBe = f("TrustStores", &iJaE1, &mJaE1, nil, kL, &emzBe)
+var szwap = s(&izwap, &mzwap, nil, kT, &ezwap)
+var sVY7X = f("ListenerArn", &iOCv8, nil, nil, ks, &eVY7X)
+var sHwcZ = s(&iHwcZ, nil, nil, kT, &eHwcZ)
+var sy8XC = s(&iy8XC, &my8XC, nil, kT, &ey8XC)
+var sydDf = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eydDf)
+var stX5m = s(&itX5m, nil, nil, kT, &etX5m)
+var suKUp = s(&iuKUp, &muKUp, nil, kT, &euKUp)
+var sOF6M = f("RuleArn", &iT5Y6, nil, nil, ks, &eOF6M)
+var si0Pw = s(&ii0Pw, nil, nil, kT, &ei0Pw)
+var s5dhy = s(&i5dhy, &m5dhy, nil, kT, &e5dhy)
+var skX9C = f("TrustStoreArn", &iKobG, nil, nil, ks, &ekX9C)
+var s4Spd = f("ResourceArn", &iL3Ec, nil, nil, ks, &e4Spd)
+var sveEp = s(&iveEp, nil, nil, kT, &eveEp)
+var stxGV = s(&itxGV, &mtxGV, nil, kT, &etxGV)
+var shFLZ = f("TargetGroupArn", &iTVQR, nil, nil, ks, &ehFLZ)
+var szOSU = s(&izOSU, nil, nil, kT, &ezOSU)
+var sPy8b = s(&iPy8b, &mPy8b, nil, kT, &ePy8b)
+var s3RqQ = f("TrustStoreArn", &iKobG, nil, nil, ks, &e3RqQ)
+var szj8k = s(&izj8k, nil, nil, kT, &ezj8k)
+var skoSR = s(&ikoSR, &mkoSR, nil, kT, &ekoSR)
+var smLKk = f("TargetGroupArn", &iTVQR, nil, nil, ks, &emLKk)
+var sLw6k = f("Targets", &iDGHE, &mDGHE, nil, kL, &eLw6k)
+var sMuGV = s(&iMuGV, nil, nil, kT, &eMuGV)
+var sQnEx = s(&iQnEx, &mQnEx, nil, kT, &eQnEx)
+var sfp2z = f("Marker", &iPJ8K, nil, nil, ks, &efp2z)
+var sKVXv = f("PageSize", &i8Rgu, nil, nil, ki, &eKVXv)
+var sdU3k = s(&idU3k, &mdU3k, nil, kT, &edU3k)
+var sjJB4 = f("Limits", &iDWAh, &mDWAh, nil, kL, &ejJB4)
+var sdBMZ = f("NextMarker", &iPJ8K, nil, nil, ks, &edBMZ)
+var sGpnQ = s(&iGpnQ, &mGpnQ, nil, kT, &eGpnQ)
+var s7S2U = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &e7S2U)
+var sMfFi = s(&iMfFi, &mMfFi, nil, kT, &eMfFi)
+var stdaH = f("LastModifiedTime", &iveR3, nil, nil, kt, &etdaH)
+var saSVw = f("DecreaseRequestsRemaining", &izpZu, nil, nil, ki, &eaSVw)
+var sq8sd = f("MinimumLoadBalancerCapacity", &ilAAk, &mlAAk, nil, kT, &eq8sd)
+var sqD9I = f("CapacityReservationState", &ibgLY, &mbgLY, nil, kL, &eqD9I)
+var siI4M = s(&iiI4M, &miI4M, nil, kT, &eiI4M)
+var sSkxp = f("ListenerArn", &iOCv8, nil, nil, ks, &eSkxp)
+var sFUR4 = s(&iFUR4, &mFUR4, nil, kT, &eFUR4)
+var stp69 = f("Attributes", &ipLAC, &mpLAC, nil, kL, &etp69)
+var sNdFA = s(&iNdFA, &mNdFA, nil, kT, &eNdFA)
+var sTkR9 = f("ListenerArn", &iOCv8, nil, nil, ks, &eTkR9)
+var s9ypq = f("Marker", &iPJ8K, nil, nil, ks, &e9ypq)
+var sMXnV = f("PageSize", &i8Rgu, nil, nil, ki, &eMXnV)
+var sZzNb = s(&iZzNb, &mZzNb, nil, kT, &eZzNb)
+var s7lVG = f("Certificates", &i7F71, &m7F71, nil, kL, &e7lVG)
+var sZ7lC = f("NextMarker", &iPJ8K, nil, nil, ks, &eZ7lC)
+var sfH2O = s(&ifH2O, &mfH2O, nil, kT, &efH2O)
+var sedhq = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eedhq)
+var sV1oJ = f("ListenerArns", &iUEhl, &mUEhl, nil, kL, &eV1oJ)
+var sugBy = f("Marker", &iPJ8K, nil, nil, ks, &eugBy)
+var sWrUe = f("PageSize", &i8Rgu, nil, nil, ki, &eWrUe)
+var so5oh = s(&io5oh, &mo5oh, nil, kT, &eo5oh)
+var sOPES = f("Listeners", &irk4k, &mrk4k, nil, kL, &eOPES)
+var sYNOv = f("NextMarker", &iPJ8K, nil, nil, ks, &eYNOv)
+var suEtH = s(&iuEtH, &muEtH, nil, kT, &euEtH)
+var sloOS = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eloOS)
+var sPt7C = s(&iPt7C, &mPt7C, nil, kT, &ePt7C)
+var sSXOx = f("Attributes", &idHKz, &mdHKz, nil, kL, &eSXOx)
+var sS33F = s(&iS33F, &mS33F, nil, kT, &eS33F)
+var sxWPA = f("LoadBalancerArns", &i49eL, &m49eL, nil, kL, &exWPA)
+var sh30w = f("Names", &iUVlb, &mUVlb, nil, kL, &eh30w)
+var sW9m3 = f("Marker", &iPJ8K, nil, nil, ks, &eW9m3)
+var siTw5 = f("PageSize", &i8Rgu, nil, nil, ki, &eiTw5)
+var s94tZ = s(&i94tZ, &m94tZ, nil, kT, &e94tZ)
+var s9rDz = f("LoadBalancers", &iIoB2, &mIoB2, nil, kL, &e9rDz)
+var sNKah = f("NextMarker", &iPJ8K, nil, nil, ks, &eNKah)
+var sz7uZ = s(&iz7uZ, &mz7uZ, nil, kT, &ez7uZ)
+var shR0k = f("ListenerArn", &iOCv8, nil, nil, ks, &ehR0k)
+var sRCxe = f("RuleArns", &iMaD1, &mMaD1, nil, kL, &eRCxe)
+var s0OCF = f("Marker", &iPJ8K, nil, nil, ks, &e0OCF)
+var swMeS = f("PageSize", &i8Rgu, nil, nil, ki, &ewMeS)
+var s9dhs = s(&i9dhs, &m9dhs, nil, kT, &e9dhs)
+var s2C0H = f("Rules", &igK67, &mgK67, nil, kL, &e2C0H)
+var sw4pu = f("NextMarker", &iPJ8K, nil, nil, ks, &ew4pu)
+var s5Bnl = s(&i5Bnl, &m5Bnl, nil, kT, &e5Bnl)
+var sQY7w = f("Names", &iWVC7, &mWVC7, nil, kL, &eQY7w)
+var sA9ve = f("Marker", &iPJ8K, nil, nil, ks, &eA9ve)
+var sbn49 = f("PageSize", &i8Rgu, nil, nil, ki, &ebn49)
+var seAno = f("LoadBalancerType", &iaAom, &maAom, nil, ke, &eeAno)
+var supov = s(&iupov, &mupov, nil, kT, &eupov)
+var sA7y7 = f("SslPolicies", &iJCoi, &mJCoi, nil, kL, &eA7y7)
+var sJaIg = f("NextMarker", &iPJ8K, nil, nil, ks, &eJaIg)
+var sy39U = s(&iy39U, &my39U, nil, kT, &ey39U)
+var sCEff = f("ResourceArns", &iCmua, &mCmua, nil, kL, &eCEff)
+var s251Y = s(&i251Y, &m251Y, nil, kT, &e251Y)
+var spn6Y = f("TagDescriptions", &i8RPg, &m8RPg, nil, kL, &epn6Y)
+var sqZjb = s(&iqZjb, &mqZjb, nil, kT, &eqZjb)
+var sEdlR = f("TargetGroupArn", &iTVQR, nil, nil, ks, &eEdlR)
+var sad8g = s(&iad8g, &mad8g, nil, kT, &ead8g)
+var sHDeZ = f("Attributes", &iMt0X, &mMt0X, nil, kL, &eHDeZ)
+var s7wbF = s(&i7wbF, &m7wbF, nil, kT, &e7wbF)
+var sgR1o = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &egR1o)
+var sh10y = f("TargetGroupArns", &i5aNP, &m5aNP, nil, kL, &eh10y)
+var sk3xF = f("Names", &ipgIq, &mpgIq, nil, kL, &ek3xF)
+var sE5IU = f("Marker", &iPJ8K, nil, nil, ks, &eE5IU)
+var sSvV2 = f("PageSize", &i8Rgu, nil, nil, ki, &eSvV2)
+var sIaWr = s(&iIaWr, &mIaWr, nil, kT, &eIaWr)
+var sqfbp = f("TargetGroups", &ikNcM, &mkNcM, nil, kL, &eqfbp)
+var snOPC = f("NextMarker", &iPJ8K, nil, nil, ks, &enOPC)
+var si3ds = s(&ii3ds, &mi3ds, nil, kT, &ei3ds)
+var s2njW = f("TargetGroupArn", &iTVQR, nil, nil, ks, &e2njW)
+var sROgH = f("Targets", &iDGHE, &mDGHE, nil, kL, &eROgH)
+var s8iz4 = f("Include", &izrOq, &mzrOq, nil, kL, &e8iz4)
+var scH0y = s(&icH0y, &mcH0y, nil, kT, &ecH0y)
+var sPm9X = f("TargetHealthDescriptions", &i7lPy, &m7lPy, nil, kL, &ePm9X)
+var sMElw = s(&iMElw, &mMElw, nil, kT, &eMElw)
+var sFk8d = f("TrustStoreArn", &iKobG, nil, nil, ks, &eFk8d)
+var sasex = f("Marker", &iPJ8K, nil, nil, ks, &easex)
+var sJ9gH = f("PageSize", &i8Rgu, nil, nil, ki, &eJ9gH)
+var sU7pL = s(&iU7pL, &mU7pL, nil, kT, &eU7pL)
+var sdvU5 = f("TrustStoreAssociations", &iOxLi, &mOxLi, nil, kL, &edvU5)
+var sEAJF = f("NextMarker", &iPJ8K, nil, nil, ks, &eEAJF)
+var ss2BJ = s(&is2BJ, &ms2BJ, nil, kT, &es2BJ)
+var sX6ce = f("TrustStoreArn", &iKobG, nil, nil, ks, &eX6ce)
+var sLw2E = f("RevocationIds", &iJLIZ, &mJLIZ, nil, kL, &eLw2E)
+var smnYC = f("Marker", &iPJ8K, nil, nil, ks, &emnYC)
+var ssE2Q = f("PageSize", &i8Rgu, nil, nil, ki, &esE2Q)
+var s5krs = s(&i5krs, &m5krs, nil, kT, &e5krs)
+var sCTMz = f("TrustStoreRevocations", &i1xEb, &m1xEb, nil, kL, &eCTMz)
+var sjo7H = f("NextMarker", &iPJ8K, nil, nil, ks, &ejo7H)
+var sFABS = s(&iFABS, &mFABS, nil, kT, &eFABS)
+var shzjn = f("TrustStoreArns", &i6QJz, &m6QJz, nil, kL, &ehzjn)
+var slARk = f("Names", &i2nyX, &m2nyX, nil, kL, &elARk)
+var sVai0 = f("Marker", &iPJ8K, nil, nil, ks, &eVai0)
+var sFPyp = f("PageSize", &i8Rgu, nil, nil, ki, &eFPyp)
+var sgsLD = s(&igsLD, &mgsLD, nil, kT, &egsLD)
+var s3Nxs = f("TrustStores", &iJaE1, &mJaE1, nil, kL, &e3Nxs)
+var siBhf = f("NextMarker", &iPJ8K, nil, nil, ks, &eiBhf)
+var s186K = s(&i186K, &m186K, nil, kT, &e186K)
+var siSEi = f("ResourceArn", &iL3Ec, nil, nil, ks, &eiSEi)
+var s119K = s(&i119K, &m119K, nil, kT, &e119K)
+var sgGbR = f("Policy", &iSqGL, nil, nil, ks, &egGbR)
+var s4A48 = s(&i4A48, &m4A48, nil, kT, &e4A48)
+var srnDO = f("TrustStoreArn", &iKobG, nil, nil, ks, &ernDO)
+var sf0SM = s(&if0SM, &mf0SM, nil, kT, &ef0SM)
+var ssOcg = f("Location", &iL9j0, nil, nil, ks, &esOcg)
+var sWxi4 = s(&iWxi4, &mWxi4, nil, kT, &eWxi4)
+var s5kqb = f("TrustStoreArn", &iKobG, nil, nil, ks, &e5kqb)
+var s8Hi1 = f("RevocationId", &iTZZ5, nil, nil, kl, &e8Hi1)
+var swj77 = s(&iwj77, &mwj77, nil, kT, &ewj77)
+var sOa2j = f("Location", &iL9j0, nil, nil, ks, &eOa2j)
+var sYaeS = s(&iYaeS, &mYaeS, nil, kT, &eYaeS)
+var sEjBY = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eEjBY)
+var sewEg = f("MinimumLoadBalancerCapacity", &ilAAk, &mlAAk, nil, kT, &eewEg)
+var szfJJ = f("ResetCapacityReservation", &i8hEO, nil, nil, kz, &ezfJJ)
+var svkuL = s(&ivkuL, &mvkuL, nil, kT, &evkuL)
+var s1EpC = f("LastModifiedTime", &iveR3, nil, nil, kt, &e1EpC)
+var sWGtJ = f("DecreaseRequestsRemaining", &izpZu, nil, nil, ki, &eWGtJ)
+var sNsFb = f("MinimumLoadBalancerCapacity", &ilAAk, &mlAAk, nil, kT, &eNsFb)
+var suXNB = f("CapacityReservationState", &ibgLY, &mbgLY, nil, kL, &euXNB)
+var ssWVb = s(&isWVb, &msWVb, nil, kT, &esWVb)
+var sU14V = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eU14V)
+var s1Ham = f("IpamPools", &i1msx, &m1msx, nil, kT, &e1Ham)
+var sXVR4 = f("RemoveIpamPools", &iQbHG, &mQbHG, nil, kL, &eXVR4)
+var s8MyQ = s(&i8MyQ, &m8MyQ, nil, kT, &e8MyQ)
+var sck0P = f("IpamPools", &i1msx, &m1msx, nil, kT, &eck0P)
+var sEwS2 = s(&iEwS2, &mEwS2, nil, kT, &eEwS2)
+var sLjqk = f("ListenerArn", &iOCv8, nil, nil, ks, &eLjqk)
+var sTn77 = f("Attributes", &ipLAC, &mpLAC, nil, kL, &eTn77)
+var sbogc = s(&ibogc, &mbogc, nil, kT, &ebogc)
+var s0eFI = f("Attributes", &ipLAC, &mpLAC, nil, kL, &e0eFI)
+var sfVY7 = s(&ifVY7, &mfVY7, nil, kT, &efVY7)
+var sRzHm = f("ListenerArn", &iOCv8, nil, nil, ks, &eRzHm)
+var st3oJ = f("Port", &iG7Zg, nil, nil, ki, &et3oJ)
+var ss5Ob = f("Protocol", &is6RO, &ms6RO, nil, ke, &es5Ob)
+var sjrdI = f("SslPolicy", &iPb8h, nil, nil, ks, &ejrdI)
+var sR2JB = f("Certificates", &i7F71, &m7F71, nil, kL, &eR2JB)
+var s8kTv = f("DefaultActions", &i8nBZ, &m8nBZ, nil, kL, &e8kTv)
+var sNAUI = f("AlpnPolicy", &iadvm, &madvm, nil, kL, &eNAUI)
+var sbL8F = f("MutualAuthentication", &iLxl5, &mLxl5, nil, kT, &ebL8F)
+var s07Ss = s(&i07Ss, &m07Ss, nil, kT, &e07Ss)
+var sVMzr = f("Listeners", &irk4k, &mrk4k, nil, kL, &eVMzr)
+var sJ6MT = s(&iJ6MT, &mJ6MT, nil, kT, &eJ6MT)
+var s3B6Q = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &e3B6Q)
+var saeit = f("Attributes", &idHKz, &mdHKz, nil, kL, &eaeit)
+var skz7K = s(&ikz7K, &mkz7K, nil, kT, &ekz7K)
+var szovG = f("Attributes", &idHKz, &mdHKz, nil, kL, &ezovG)
+var spkke = s(&ipkke, &mpkke, nil, kT, &epkke)
+var srHGW = f("RuleArn", &iT5Y6, nil, nil, ks, &erHGW)
+var sMqcz = f("Conditions", &izKrK, &mzKrK, nil, kL, &eMqcz)
+var sn58D = f("Actions", &i8nBZ, &m8nBZ, nil, kL, &en58D)
+var szwfF = f("Transforms", &ivY7o, &mvY7o, nil, kL, &ezwfF)
+var sse8N = f("ResetTransforms", &iiPu5, nil, nil, kz, &ese8N)
+var svHdr = s(&ivHdr, &mvHdr, nil, kT, &evHdr)
+var sPmGm = f("Rules", &igK67, &mgK67, nil, kL, &ePmGm)
+var sXtSg = s(&iXtSg, &mXtSg, nil, kT, &eXtSg)
+var sJ3Qc = f("TargetGroupArn", &iTVQR, nil, nil, ks, &eJ3Qc)
+var s2BJ0 = f("Attributes", &iMt0X, &mMt0X, nil, kL, &e2BJ0)
+var shpUy = s(&ihpUy, &mhpUy, nil, kT, &ehpUy)
+var sjNSd = f("Attributes", &iMt0X, &mMt0X, nil, kL, &ejNSd)
+var sDca6 = s(&iDca6, &mDca6, nil, kT, &eDca6)
+var sSMcp = f("TargetGroupArn", &iTVQR, nil, nil, ks, &eSMcp)
+var srGc9 = f("HealthCheckProtocol", &is6RO, &ms6RO, nil, ke, &erGc9)
+var s5SXq = f("HealthCheckPort", &iIAjD, nil, nil, ks, &e5SXq)
+var sK8U8 = f("HealthCheckPath", &i4gAu, nil, nil, ks, &eK8U8)
+var sbDCz = f("HealthCheckEnabled", &ip8ie, nil, nil, kz, &ebDCz)
+var so6nc = f("HealthCheckIntervalSeconds", &isde6, nil, nil, ki, &eo6nc)
+var ssLR6 = f("HealthCheckTimeoutSeconds", &ikGoF, nil, nil, ki, &esLR6)
+var sbVQo = f("HealthyThresholdCount", &iuN5z, nil, nil, ki, &ebVQo)
+var sjFMW = f("UnhealthyThresholdCount", &iuN5z, nil, nil, ki, &ejFMW)
+var sRVSL = f("Matcher", &ibsxB, &mbsxB, nil, kT, &eRVSL)
+var siJuw = s(&iiJuw, &miJuw, nil, kT, &eiJuw)
+var sQtDZ = f("TargetGroups", &ikNcM, &mkNcM, nil, kL, &eQtDZ)
+var soekr = s(&ioekr, &moekr, nil, kT, &eoekr)
+var sCRuU = f("TrustStoreArn", &iKobG, nil, nil, ks, &eCRuU)
+var s8SyF = f("CaCertificatesBundleS3Bucket", &iQbiU, nil, nil, ks, &e8SyF)
+var s5mE5 = f("CaCertificatesBundleS3Key", &iy6pM, nil, nil, ks, &e5mE5)
+var sO2OQ = f("CaCertificatesBundleS3ObjectVersion", &idngG, nil, nil, ks, &eO2OQ)
+var sMpLI = s(&iMpLI, &mMpLI, nil, kT, &eMpLI)
+var sph1N = f("TrustStores", &iJaE1, &mJaE1, nil, kL, &eph1N)
+var smJXk = s(&imJXk, &mmJXk, nil, kT, &emJXk)
+var sTRnO = f("TargetGroupArn", &iTVQR, nil, nil, ks, &eTRnO)
+var sMqsQ = f("Targets", &iDGHE, &mDGHE, nil, kL, &eMqsQ)
+var sdOcz = s(&idOcz, nil, nil, kT, &edOcz)
+var sHrvc = s(&iHrvc, &mHrvc, nil, kT, &eHrvc)
+var sXwW1 = f("ListenerArn", &iOCv8, nil, nil, ks, &eXwW1)
+var sWUBO = f("Certificates", &i7F71, &m7F71, nil, kL, &eWUBO)
+var s3e10 = s(&i3e10, nil, nil, kT, &e3e10)
+var sN8Ok = s(&iN8Ok, &mN8Ok, nil, kT, &eN8Ok)
+var s6Myc = f("ResourceArns", &iCmua, &mCmua, nil, kL, &e6Myc)
+var sNZXZ = f("TagKeys", &iZ7sN, &mZ7sN, nil, kL, &eNZXZ)
+var sYDWz = s(&iYDWz, nil, nil, kT, &eYDWz)
+var s6seJ = s(&i6seJ, &m6seJ, nil, kT, &e6seJ)
+var sGB2h = f("TrustStoreArn", &iKobG, nil, nil, ks, &eGB2h)
+var s4ol1 = f("RevocationIds", &iJLIZ, &mJLIZ, nil, kL, &e4ol1)
+var sfHtX = s(&ifHtX, nil, nil, kT, &efHtX)
+var srgTN = s(&irgTN, &mrgTN, nil, kT, &ergTN)
+var saIGM = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eaIGM)
+var sw8VC = f("IpAddressType", &i13cx, &m13cx, nil, ke, &ew8VC)
+var s8zTA = s(&i8zTA, &m8zTA, nil, kT, &e8zTA)
+var sATLE = f("IpAddressType", &i13cx, &m13cx, nil, ke, &eATLE)
+var sSUQL = s(&iSUQL, &mSUQL, nil, kT, &eSUQL)
+var sHr1Z = f("RulePriorities", &inY34, &mnY34, nil, kL, &eHr1Z)
+var sEEzs = s(&iEEzs, &mEEzs, nil, kT, &eEEzs)
+var sTnlu = f("Rules", &igK67, &mgK67, nil, kL, &eTnlu)
+var sOYD9 = s(&iOYD9, &mOYD9, nil, kT, &eOYD9)
+var sJRbT = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &eJRbT)
+var sImJ5 = f("SecurityGroups", &ij8jz, &mj8jz, nil, kL, &eImJ5)
+var sBWts = f("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic", &imjhh, &mmjhh, nil, ke, &eBWts)
+var sSiRY = s(&iSiRY, &mSiRY, nil, kT, &eSiRY)
+var sCOob = f("SecurityGroupIds", &ij8jz, &mj8jz, nil, kL, &eCOob)
+var sBdwa = f("EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic", &imjhh, &mmjhh, nil, ke, &eBdwa)
+var sBGTr = s(&iBGTr, &mBGTr, nil, kT, &eBGTr)
+var s3VQt = f("LoadBalancerArn", &i3mbM, nil, nil, ks, &e3VQt)
+var skalK = f("Subnets", &iqL0A, &mqL0A, nil, kL, &ekalK)
+var slsaO = f("SubnetMappings", &inB6N, &mnB6N, nil, kL, &elsaO)
+var sazbD = f("IpAddressType", &i13cx, &m13cx, nil, ke, &eazbD)
+var shirg = f("EnablePrefixForIpv6SourceNat", &iVNGa, &mVNGa, nil, ke, &ehirg)
+var s0FGA = s(&i0FGA, &m0FGA, nil, kT, &e0FGA)
+var sKOPS = f("AvailabilityZones", &itdYk, &mtdYk, nil, kL, &eKOPS)
+var sWrlV = f("IpAddressType", &i13cx, &m13cx, nil, ke, &eWrlV)
+var sfRQ8 = f("EnablePrefixForIpv6SourceNat", &iVNGa, &mVNGa, nil, ke, &efRQ8)
+
+var AddListenerCertificates = &sMMuV
+
+var AddTags = &sJ5jq
+
+var AddTrustStoreRevocations = &soDr1
+
+var CreateListener = &sFJTQ
+
+var CreateLoadBalancer = &sBsdo
+
+var CreateRule = &sbkne
+
+var CreateTargetGroup = &sn1aF
+
+var CreateTrustStore = &sB7Zq
+
+var DeleteListener = &sdpYP
+
+var DeleteLoadBalancer = &sIsDW
+
+var DeleteRule = &slJYD
+
+var DeleteSharedTrustStoreAssociation = &sAXBS
+
+var DeleteTargetGroup = &sP566
+
+var DeleteTrustStore = &sgRmq
+
+var DeregisterTargets = &sRscd
+
+var DescribeAccountLimits = &sEVej
+
+var DescribeCapacityReservation = &sO3IO
+
+var DescribeListenerAttributes = &se4j1
+
+var DescribeListenerCertificates = &srJ0s
+
+var DescribeListeners = &sB4WY
+
+var DescribeLoadBalancerAttributes = &sOIXP
+
+var DescribeLoadBalancers = &syMp0
+
+var DescribeRules = &skrry
+
+var DescribeSSLPolicies = &s50Wc
+
+var DescribeTags = &sQSk7
+
+var DescribeTargetGroupAttributes = &snecf
+
+var DescribeTargetGroups = &sN91G
+
+var DescribeTargetHealth = &sDzxf
+
+var DescribeTrustStoreAssociations = &s2v4i
+
+var DescribeTrustStoreRevocations = &sL494
+
+var DescribeTrustStores = &sPfpX
+
+var GetResourcePolicy = &sbnaL
+
+var GetTrustStoreCaCertificatesBundle = &smJlV
+
+var GetTrustStoreRevocationContent = &sdmK7
+
+var ModifyCapacityReservation = &sf5gY
+
+var ModifyIpPools = &s7uoU
+
+var ModifyListener = &swWPT
+
+var ModifyListenerAttributes = &slfPM
+
+var ModifyLoadBalancerAttributes = &sqJgc
+
+var ModifyRule = &sfWJh
+
+var ModifyTargetGroup = &sgye8
+
+var ModifyTargetGroupAttributes = &sIPcz
+
+var ModifyTrustStore = &sCifE
+
+var RegisterTargets = &sfK3B
+
+var RemoveListenerCertificates = &szfLI
+
+var RemoveTags = &sFwM0
+
+var RemoveTrustStoreRevocations = &skpb9
+
+var SetIpAddressType = &sxFSX
+
+var SetRulePriorities = &sVGD5
+
+var SetSecurityGroups = &sf13p
+
+var SetSubnets = &s3kNV
+
+var _ElasticLoadBalancing_v10 = &sAibm
+
+var Action = &swjkT
+var Action_Type = &sSsjm
+var Action_TargetGroupArn = &sxM01
+var Action_AuthenticateOidcConfig = &sfaji
+var Action_AuthenticateCognitoConfig = &s70Vg
+var Action_Order = &s5a4c
+var Action_RedirectConfig = &sf8W1
+var Action_FixedResponseConfig = &s1oBC
+var Action_ForwardConfig = &s8UNO
+var Action_JwtValidationConfig = &sPxAU
+
+var _ActionOrder = &s9ADQ
+
+var _Actions = &s8nBZ
+var _Actions_member = &soGLT
+
+var ActionTypeEnum = &sCiQy
+var ActionTypeEnum_FORWARD = &sZAY5
+var ActionTypeEnum_AUTHENTICATE_OIDC = &s9QV2
+var ActionTypeEnum_AUTHENTICATE_COGNITO = &sfJRM
+var ActionTypeEnum_REDIRECT = &sgfgO
+var ActionTypeEnum_FIXED_RESPONSE = &saLoM
+var ActionTypeEnum_JWT_VALIDATION = &s4XE5
+
+var AdministrativeOverride = &srOQJ
+var AdministrativeOverride_State = &sek95
+var AdministrativeOverride_Reason = &sezAx
+var AdministrativeOverride_Description = &sKmec
+
+var AdvertiseTrustStoreCaNamesEnum = &sEwns
+var AdvertiseTrustStoreCaNamesEnum_on = &sNRuE
+var AdvertiseTrustStoreCaNamesEnum_off = &skZUi
+
+var _AllocationId = &sEfte
+
+var AllocationIdNotFoundException = &siVSr
+var AllocationIdNotFoundException_Message = &s84UF
+
+var _AlpnPolicyName = &sadvm
+var _AlpnPolicyName_member = &sLkTQ
+
+var ALPNPolicyNotSupportedException = &sJmti
+var ALPNPolicyNotSupportedException_Message = &sC7qp
+
+var _AlpnPolicyValue = &sGUcE
+
+var AnomalyDetection = &sNXA3
+var AnomalyDetection_Result = &sgVQG
+var AnomalyDetection_MitigationInEffect = &sGrTa
+
+var AnomalyResultEnum = &sP6nf
+var AnomalyResultEnum_ANOMALOUS = &smVB5
+var AnomalyResultEnum_NORMAL = &srODo
+
+var _AuthenticateCognitoActionAuthenticationRequestExtraParams = &s8zP3
+var _AuthenticateCognitoActionAuthenticationRequestExtraParams_key = &sj4zs
+var _AuthenticateCognitoActionAuthenticationRequestExtraParams_value = &sHjjN
+
+var _AuthenticateCognitoActionAuthenticationRequestParamName = &spM7j
+
+var _AuthenticateCognitoActionAuthenticationRequestParamValue = &s6fnO
+
+var AuthenticateCognitoActionConditionalBehaviorEnum = &spyAi
+var AuthenticateCognitoActionConditionalBehaviorEnum_DENY = &sGG9P
+var AuthenticateCognitoActionConditionalBehaviorEnum_ALLOW = &sVDBT
+var AuthenticateCognitoActionConditionalBehaviorEnum_AUTHENTICATE = &sRVVs
+
+var AuthenticateCognitoActionConfig = &sHtAG
+var AuthenticateCognitoActionConfig_UserPoolArn = &sAOPC
+var AuthenticateCognitoActionConfig_UserPoolClientId = &scGlX
+var AuthenticateCognitoActionConfig_UserPoolDomain = &s8zXl
+var AuthenticateCognitoActionConfig_SessionCookieName = &s4ywX
+var AuthenticateCognitoActionConfig_Scope = &s12rQ
+var AuthenticateCognitoActionConfig_SessionTimeout = &sfeqM
+var AuthenticateCognitoActionConfig_AuthenticationRequestExtraParams = &sHja7
+var AuthenticateCognitoActionConfig_OnUnauthenticatedRequest = &sPuK9
+
+var _AuthenticateCognitoActionScope = &sG0uf
+
+var _AuthenticateCognitoActionSessionCookieName = &sEcLe
+
+var _AuthenticateCognitoActionSessionTimeout = &s88eO
+
+var _AuthenticateCognitoActionUserPoolArn = &sUgXf
+
+var _AuthenticateCognitoActionUserPoolClientId = &syJwg
+
+var _AuthenticateCognitoActionUserPoolDomain = &ssFxO
+
+var _AuthenticateOidcActionAuthenticationRequestExtraParams = &sO2wd
+var _AuthenticateOidcActionAuthenticationRequestExtraParams_key = &smiU7
+var _AuthenticateOidcActionAuthenticationRequestExtraParams_value = &su0nO
+
+var _AuthenticateOidcActionAuthenticationRequestParamName = &svvm4
+
+var _AuthenticateOidcActionAuthenticationRequestParamValue = &szvzq
+
+var _AuthenticateOidcActionAuthorizationEndpoint = &s4Aqq
+
+var _AuthenticateOidcActionClientId = &sM8j1
+
+var _AuthenticateOidcActionClientSecret = &su66P
+
+var AuthenticateOidcActionConditionalBehaviorEnum = &siUKU
+var AuthenticateOidcActionConditionalBehaviorEnum_DENY = &snBAG
+var AuthenticateOidcActionConditionalBehaviorEnum_ALLOW = &sbsi2
+var AuthenticateOidcActionConditionalBehaviorEnum_AUTHENTICATE = &sypg6
+
+var AuthenticateOidcActionConfig = &sRV1n
+var AuthenticateOidcActionConfig_Issuer = &sCo94
+var AuthenticateOidcActionConfig_AuthorizationEndpoint = &sS0Yd
+var AuthenticateOidcActionConfig_TokenEndpoint = &scpGh
+var AuthenticateOidcActionConfig_UserInfoEndpoint = &svuyk
+var AuthenticateOidcActionConfig_ClientId = &sghOt
+var AuthenticateOidcActionConfig_ClientSecret = &sKxrp
+var AuthenticateOidcActionConfig_SessionCookieName = &sYPux
+var AuthenticateOidcActionConfig_Scope = &sEdFt
+var AuthenticateOidcActionConfig_SessionTimeout = &sjNAn
+var AuthenticateOidcActionConfig_AuthenticationRequestExtraParams = &sJTHf
+var AuthenticateOidcActionConfig_OnUnauthenticatedRequest = &sJmLI
+var AuthenticateOidcActionConfig_UseExistingClientSecret = &sgxYv
+
+var _AuthenticateOidcActionIssuer = &sDJud
+
+var _AuthenticateOidcActionScope = &ssvjQ
+
+var _AuthenticateOidcActionSessionCookieName = &s0d3m
+
+var _AuthenticateOidcActionSessionTimeout = &sMkfn
+
+var _AuthenticateOidcActionTokenEndpoint = &sCaOz
+
+var _AuthenticateOidcActionUseExistingClientSecret = &sM9hR
+
+var _AuthenticateOidcActionUserInfoEndpoint = &sGf0R
+
+var AvailabilityZone = &sOryw
+var AvailabilityZone_ZoneName = &sMAwJ
+var AvailabilityZone_SubnetId = &szoRw
+var AvailabilityZone_OutpostId = &sRUCo
+var AvailabilityZone_LoadBalancerAddresses = &sJBum
+var AvailabilityZone_SourceNatIpv6Prefixes = &s5EnP
+
+var AvailabilityZoneNotSupportedException = &sf2cF
+var AvailabilityZoneNotSupportedException_Message = &sQ3wn
+
+var _AvailabilityZones = &stdYk
+var _AvailabilityZones_member = &sfJJ5
+
+var CaCertificatesBundleNotFoundException = &sZwrf
+var CaCertificatesBundleNotFoundException_Message = &sYpsb
+
+var _CanonicalHostedZoneId = &sWXMc
+
+var CapacityDecreaseRequestsLimitExceededException = &sxYrC
+var CapacityDecreaseRequestsLimitExceededException_Message = &sB7Hv
+
+var CapacityReservationPendingException = &sNl8g
+var CapacityReservationPendingException_Message = &s8LWo
+
+var CapacityReservationStateEnum = &shoMA
+var CapacityReservationStateEnum_PROVISIONED = &sH0eb
+var CapacityReservationStateEnum_PENDING = &se8HE
+var CapacityReservationStateEnum_REBALANCING = &sgSSo
+var CapacityReservationStateEnum_FAILED = &sJwUI
+
+var CapacityReservationStatus = &sqF0t
+var CapacityReservationStatus_Code = &s0usK
+var CapacityReservationStatus_Reason = &sqy4J
+
+var _CapacityUnits = &simcU
+
+var _CapacityUnitsDouble = &sp2bH
+
+var CapacityUnitsLimitExceededException = &suDd0
+var CapacityUnitsLimitExceededException_Message = &s0JIL
+
+var Certificate = &s0cLm
+var Certificate_CertificateArn = &sIpPh
+var Certificate_IsDefault = &sqEfk
+
+var _CertificateArn = &sWrKr
+
+var _CertificateList = &s7F71
+var _CertificateList_member = &sFg31
+
+var CertificateNotFoundException = &s86nx
+var CertificateNotFoundException_Message = &sZMza
+
+var Cipher = &scvMh
+var Cipher_Name = &so6M9
+var Cipher_Priority = &s3ajF
+
+var _CipherName = &sziLL
+
+var _CipherPriority = &sihLd
+
+var _Ciphers = &sGm3r
+var _Ciphers_member = &ssqE1
+
+var ClientCertificateIdentityFilter = &srWc7
+var ClientCertificateIdentityFilter_Field = &sC3PN
+var ClientCertificateIdentityFilter_Action = &s0Wzk
+var ClientCertificateIdentityFilter_MatchType = &sUb8C
+var ClientCertificateIdentityFilter_Value = &sPdl3
+
+var ClientCertificateIdentityFilterAction = &s8tPK
+var ClientCertificateIdentityFilterAction_ACCEPT = &sb7qL
+
+var ClientCertificateIdentityFilterField = &sAImT
+var ClientCertificateIdentityFilterField_SUBJECT_CN = &skJBL
+var ClientCertificateIdentityFilterField_SUBJECT_OU = &stn5k
+var ClientCertificateIdentityFilterField_SAN_DNS = &sdP9W
+var ClientCertificateIdentityFilterField_SAN_URI = &sdX0x
+
+var ClientCertificateIdentityFilterMatchType = &svOkT
+var ClientCertificateIdentityFilterMatchType_EXACT = &sXJUR
+var ClientCertificateIdentityFilterMatchType_PREFIX = &slx2G
+
+var _ClientCertificateIdentityFilters = &sLgqq
+var _ClientCertificateIdentityFilters_member = &sQx0G
+
+var _ClientCertificateIdentityFilterValue = &s92Ii
+
+var _ConditionFieldName = &sQRwh
+
+var _CreatedTime = &sSf2d
+
+var _CustomerOwnedIpv4Pool = &sI4fM
+
+var _DecreaseRequestsRemaining = &szpZu
+
+var _Default = &sTuCH
+
+var DeleteAssociationSameAccountException = &s4t1V
+var DeleteAssociationSameAccountException_Message = &sezsQ
+
+var DescribeTargetHealthInputIncludeEnum = &sbSz9
+var DescribeTargetHealthInputIncludeEnum_ANOMALY = &slt5r
+var DescribeTargetHealthInputIncludeEnum_ALL = &stMda
+
+var DescribeTrustStoreRevocation = &sbgzJ
+var DescribeTrustStoreRevocation_TrustStoreArn = &sjmCP
+var DescribeTrustStoreRevocation_RevocationId = &sc7BK
+var DescribeTrustStoreRevocation_RevocationType = &siFzp
+var DescribeTrustStoreRevocation_NumberOfRevokedEntries = &s1iaY
+
+var _DescribeTrustStoreRevocationResponse = &s1xEb
+var _DescribeTrustStoreRevocationResponse_member = &seEKf
+
+var _Description = &saKgY
+
+var _DNSName = &sLE4v
+
+var DuplicateListenerException = &srCX8
+var DuplicateListenerException_Message = &s9itz
+
+var DuplicateLoadBalancerNameException = &swTkc
+var DuplicateLoadBalancerNameException_Message = &s7q4C
+
+var DuplicateTagKeysException = &s0P9U
+var DuplicateTagKeysException_Message = &sVbuq
+
+var DuplicateTargetGroupNameException = &sCs8D
+var DuplicateTargetGroupNameException_Message = &szY4v
+
+var DuplicateTrustStoreNameException = &sXGoM
+var DuplicateTrustStoreNameException_Message = &sm0Zc
+
+var EnablePrefixForIpv6SourceNatEnum = &sVNGa
+var EnablePrefixForIpv6SourceNatEnum_ON = &sotfX
+var EnablePrefixForIpv6SourceNatEnum_OFF = &sKk0f
+
+var _EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = &s180A
+
+var EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum = &smjhh
+var EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum_on = &sXsR4
+var EnforceSecurityGroupInboundRulesOnPrivateLinkTrafficEnum_off = &sR1Bb
+
+var _ErrorDescription = &sEE6P
+
+var FixedResponseActionConfig = &sr7os
+var FixedResponseActionConfig_MessageBody = &sEvvG
+var FixedResponseActionConfig_StatusCode = &sdtMG
+var FixedResponseActionConfig_ContentType = &sgHbE
+
+var _FixedResponseActionContentType = &s5Kf3
+
+var _FixedResponseActionMessage = &stJGX
+
+var _FixedResponseActionStatusCode = &skYlo
+
+var ForwardActionConfig = &swytB
+var ForwardActionConfig_TargetGroups = &spypF
+var ForwardActionConfig_TargetGroupStickinessConfig = &sbEIG
+
+var _GrpcCode = &shqik
+
+var _HealthCheckEnabled = &sp8ie
+
+var _HealthCheckIntervalSeconds = &ssde6
+
+var _HealthCheckPort = &sIAjD
+
+var _HealthCheckThresholdCount = &suN5z
+
+var _HealthCheckTimeoutSeconds = &skGoF
+
+var HealthUnavailableException = &sB2f6
+var HealthUnavailableException_Message = &s1hDa
+
+var HostHeaderConditionConfig = &sQPDC
+var HostHeaderConditionConfig_Values = &sMFNl
+var HostHeaderConditionConfig_RegexValues = &s7YqE
+
+var HostHeaderRewriteConfig = &sphuB
+var HostHeaderRewriteConfig_Rewrites = &sX2Xy
+
+var _HttpCode = &sSJol
+
+var HttpHeaderConditionConfig = &sXnUT
+var HttpHeaderConditionConfig_HttpHeaderName = &swGUw
+var HttpHeaderConditionConfig_Values = &sjP9A
+var HttpHeaderConditionConfig_RegexValues = &s6Lzg
+
+var _HttpHeaderConditionName = &s0gj2
+
+var HttpRequestMethodConditionConfig = &s9iwI
+var HttpRequestMethodConditionConfig_Values = &s9kkR
+
+var _IgnoreClientCertificateExpiry = &sMpHu
+
+var IncompatibleProtocolsException = &smsEA
+var IncompatibleProtocolsException_Message = &s0oJl
+
+var InsufficientCapacityException = &sRXPv
+var InsufficientCapacityException_Message = &sAzm9
+
+var InvalidCaCertificatesBundleException = &sJmAx
+var InvalidCaCertificatesBundleException_Message = &sOU0A
+
+var InvalidConfigurationRequestException = &sZzBN
+var InvalidConfigurationRequestException_Message = &sXvtx
+
+var InvalidLoadBalancerActionException = &sgWiE
+var InvalidLoadBalancerActionException_Message = &s3NFX
+
+var InvalidRevocationContentException = &sn7jE
+var InvalidRevocationContentException_Message = &sW1Ka
+
+var InvalidSchemeException = &sFGO6
+var InvalidSchemeException_Message = &sreNY
+
+var InvalidSecurityGroupException = &sBQER
+var InvalidSecurityGroupException_Message = &sLtcc
+
+var InvalidSubnetException = &sodR1
+var InvalidSubnetException_Message = &sj7YZ
+
+var InvalidTargetException = &sWB0s
+var InvalidTargetException_Message = &sSvWG
+
+var _IpAddress = &so9yo
+
+var IpAddressType = &s13cx
+var IpAddressType_IPV4 = &sl5bP
+var IpAddressType_DUALSTACK = &sJk9K
+var IpAddressType_DUALSTACK_WITHOUT_PUBLIC_IPV4 = &sne7a
+
+var _IpamPoolId = &sa2eH
+
+var IpamPools = &s1msx
+var IpamPools_Ipv4IpamPoolId = &sLaac
+
+var _IPv6Address = &sFCTt
+
+var _IsDefault = &sALKB
+
+var JwtValidationActionAdditionalClaim = &svvcw
+var JwtValidationActionAdditionalClaim_Format = &sZcPq
+var JwtValidationActionAdditionalClaim_Name = &sm5bI
+var JwtValidationActionAdditionalClaim_Values = &sJTW4
+
+var JwtValidationActionAdditionalClaimFormatEnum = &sIGtG
+var JwtValidationActionAdditionalClaimFormatEnum_SINGLE_STRING = &sigoH
+var JwtValidationActionAdditionalClaimFormatEnum_STRING_ARRAY = &sYiZj
+var JwtValidationActionAdditionalClaimFormatEnum_SPACE_SEPARATED_VALUES = &sTEPg
+
+var _JwtValidationActionAdditionalClaimName = &su7pd
+
+var _JwtValidationActionAdditionalClaims = &saYXG
+var _JwtValidationActionAdditionalClaims_member = &sYjE0
+
+var _JwtValidationActionAdditionalClaimValue = &swzaq
+
+var _JwtValidationActionAdditionalClaimValues = &smkC1
+var _JwtValidationActionAdditionalClaimValues_member = &sZOxQ
+
+var JwtValidationActionConfig = &srzao
+var JwtValidationActionConfig_JwksEndpoint = &sAb6q
+var JwtValidationActionConfig_Issuer = &sU1UU
+var JwtValidationActionConfig_AdditionalClaims = &sAxfy
+
+var _JwtValidationActionIssuer = &s67rk
+
+var _JwtValidationActionJwksEndpoint = &svZO1
+
+var _LastModifiedTime = &sveR3
+
+var Limit = &stLOj
+var Limit_Name = &sS7Uj
+var Limit_Max = &sdj7q
+
+var _Limits = &sDWAh
+var _Limits_member = &ssbjM
+
+var Listener = &s4c1m
+var Listener_ListenerArn = &sQ7Mo
+var Listener_LoadBalancerArn = &sR4mq
+var Listener_Port = &sYqYw
+var Listener_Protocol = &sSdMs
+var Listener_Certificates = &sWiFd
+var Listener_SslPolicy = &sX7Hk
+var Listener_DefaultActions = &sklEl
+var Listener_AlpnPolicy = &sO10N
+var Listener_MutualAuthentication = &sd7PW
+
+var _ListenerArn = &sOCv8
+
+var _ListenerArns = &sUEhl
+var _ListenerArns_member = &sKBKh
+
+var ListenerAttribute = &seQyQ
+var ListenerAttribute_Key = &s37Kl
+var ListenerAttribute_Value = &s9GbA
+
+var _ListenerAttributeKey = &s0Pzg
+
+var _ListenerAttributes = &spLAC
+var _ListenerAttributes_member = &ses43
+
+var _ListenerAttributeValue = &sE8fj
+
+var ListenerNotFoundException = &sB0BR
+var ListenerNotFoundException_Message = &sVfnd
+
+var _Listeners = &srk4k
+var _Listeners_member = &sNF1J
+
+var _ListOfDescribeTargetHealthIncludeOptions = &szrOq
+var _ListOfDescribeTargetHealthIncludeOptions_member = &sxCgq
+
+var _ListOfString = &shWBK
+var _ListOfString_member = &smBIu
+
+var LoadBalancer = &sRqnm
+var LoadBalancer_LoadBalancerArn = &sVuHK
+var LoadBalancer_DNSName = &sxdZu
+var LoadBalancer_CanonicalHostedZoneId = &sGT9x
+var LoadBalancer_CreatedTime = &s6yui
+var LoadBalancer_LoadBalancerName = &sOfAQ
+var LoadBalancer_Scheme = &sRydh
+var LoadBalancer_VpcId = &s257w
+var LoadBalancer_State = &s3iBS
+var LoadBalancer_Type = &sTahu
+var LoadBalancer_AvailabilityZones = &sE57l
+var LoadBalancer_SecurityGroups = &sOaSA
+var LoadBalancer_IpAddressType = &s1dgq
+var LoadBalancer_CustomerOwnedIpv4Pool = &sIRhC
+var LoadBalancer_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = &sh99O
+var LoadBalancer_EnablePrefixForIpv6SourceNat = &sd7O3
+var LoadBalancer_IpamPools = &s4q49
+
+var LoadBalancerAddress = &skIjk
+var LoadBalancerAddress_IpAddress = &shTlB
+var LoadBalancerAddress_AllocationId = &srqEt
+var LoadBalancerAddress_PrivateIPv4Address = &s0SI2
+var LoadBalancerAddress_IPv6Address = &skBQD
+
+var _LoadBalancerAddresses = &s51UF
+var _LoadBalancerAddresses_member = &sok17
+
+var _LoadBalancerArn = &s3mbM
+
+var _LoadBalancerArns = &s49eL
+var _LoadBalancerArns_member = &s1KtZ
+
+var LoadBalancerAttribute = &sPxKL
+var LoadBalancerAttribute_Key = &sBWB3
+var LoadBalancerAttribute_Value = &sZRlb
+
+var _LoadBalancerAttributeKey = &sWDKo
+
+var _LoadBalancerAttributes = &sdHKz
+var _LoadBalancerAttributes_member = &soHCg
+
+var _LoadBalancerAttributeValue = &sE6Bg
+
+var _LoadBalancerName = &scdEu
+
+var _LoadBalancerNames = &sUVlb
+var _LoadBalancerNames_member = &sZga3
+
+var LoadBalancerNotFoundException = &sGETW
+var LoadBalancerNotFoundException_Message = &sAVnY
+
+var _LoadBalancers = &sIoB2
+var _LoadBalancers_member = &sydkX
+
+var LoadBalancerSchemeEnum = &sGJE0
+var LoadBalancerSchemeEnum_INTERNET_FACING = &sQ5Fa
+var LoadBalancerSchemeEnum_INTERNAL = &sFhYm
+
+var LoadBalancerState = &st1uN
+var LoadBalancerState_Code = &sHTV3
+var LoadBalancerState_Reason = &sabSb
+
+var LoadBalancerStateEnum = &sUurV
+var LoadBalancerStateEnum_ACTIVE = &sDHB4
+var LoadBalancerStateEnum_PROVISIONING = &soB31
+var LoadBalancerStateEnum_ACTIVE_IMPAIRED = &sakuZ
+var LoadBalancerStateEnum_FAILED = &s8jMP
+
+var LoadBalancerTypeEnum = &saAom
+var LoadBalancerTypeEnum_APPLICATION = &s2cZy
+var LoadBalancerTypeEnum_NETWORK = &sRyxh
+var LoadBalancerTypeEnum_GATEWAY = &s8iWM
+
+var _Location = &sL9j0
+
+var _Marker = &sPJ8K
+
+var Matcher = &sbsxB
+var Matcher_HttpCode = &sqizg
+var Matcher_GrpcCode = &sR10S
+
+var _Max = &s1Hpf
+
+var MinimumLoadBalancerCapacity = &slAAk
+var MinimumLoadBalancerCapacity_CapacityUnits = &sD1gS
+
+var MitigationInEffectEnum = &sd5Uq
+var MitigationInEffectEnum_YES = &sGD3R
+var MitigationInEffectEnum_NO = &sVpvZ
+
+var _Mode = &sTA5a
+
+var MutualAuthenticationAttributes = &sLxl5
+var MutualAuthenticationAttributes_Mode = &sIZQv
+var MutualAuthenticationAttributes_TrustStoreArn = &svyYH
+var MutualAuthenticationAttributes_IgnoreClientCertificateExpiry = &swdJx
+var MutualAuthenticationAttributes_TrustStoreAssociationStatus = &sFMwC
+var MutualAuthenticationAttributes_AdvertiseTrustStoreCaNames = &sNJsW
+var MutualAuthenticationAttributes_ClientCertificateIdentityFilters = &sJ8aJ
+
+var _Name = &sLDAO
+
+var _NumberOfCaCertificates = &s64UH
+
+var _NumberOfRevokedEntries = &sYDr4
+
+var OperationNotPermittedException = &sKGPL
+var OperationNotPermittedException_Message = &sv2kJ
+
+var _OutpostId = &sFVDI
+
+var _PageSize = &s8Rgu
+
+var _Path = &s4gAu
+
+var PathPatternConditionConfig = &sUoWk
+var PathPatternConditionConfig_Values = &s6zSO
+var PathPatternConditionConfig_RegexValues = &s7wTX
+
+var _Policy = &sSqGL
+
+var _Port = &sG7Zg
+
+var PriorityInUseException = &s8Qly
+var PriorityInUseException_Message = &sLVae
+
+var PriorRequestNotCompleteException = &sXequ
+var PriorRequestNotCompleteException_Message = &s3lxl
+
+var _PrivateIPv4Address = &si67U
+
+var ProtocolEnum = &ss6RO
+var ProtocolEnum_HTTP = &sldKW
+var ProtocolEnum_HTTPS = &spfFZ
+var ProtocolEnum_TCP = &szB3I
+var ProtocolEnum_TLS = &s2C2D
+var ProtocolEnum_UDP = &siDMO
+var ProtocolEnum_TCP_UDP = &sX4sL
+var ProtocolEnum_GENEVE = &s4JOt
+var ProtocolEnum_QUIC = &sFsXM
+var ProtocolEnum_TCP_QUIC = &sa2Ka
+
+var _ProtocolVersion = &s2aVu
+
+var QueryStringConditionConfig = &sksbA
+var QueryStringConditionConfig_Values = &s6dHn
+
+var QueryStringKeyValuePair = &sXvfv
+var QueryStringKeyValuePair_Key = &sJtWZ
+var QueryStringKeyValuePair_Value = &sQ0j3
+
+var _QueryStringKeyValuePairList = &sOn4k
+var _QueryStringKeyValuePairList_member = &s4a12
+
+var QuicCidEncryption = &sejIu
+var QuicCidEncryption_SecretArn = &sUfaj
+var QuicCidEncryption_SecretStatus = &smA1M
+var QuicCidEncryption_Reason = &sf2CT
+
+var _QuicCidEncryptionEnabled = &s2fqc
+
+var _QuicCidEncryptionSecretArn = &sazap
+
+var QuicCidEncryptionSecretReasonEnum = &swTOW
+var QuicCidEncryptionSecretReasonEnum_SECRET_ACCESS_DENIED = &sX67t
+var QuicCidEncryptionSecretReasonEnum_SECRET_DELETED = &shpcy
+
+var QuicCidEncryptionSecretStatusEnum = &sWFko
+var QuicCidEncryptionSecretStatusEnum_ACTIVE = &s9jYM
+var QuicCidEncryptionSecretStatusEnum_IMPAIRED = &sqNHd
+
+var _QuicServerId = &sO9SL
+
+var RedirectActionConfig = &s3Jag
+var RedirectActionConfig_Protocol = &sgjip
+var RedirectActionConfig_Port = &s72k3
+var RedirectActionConfig_Host = &sZurU
+var RedirectActionConfig_Path = &skbX0
+var RedirectActionConfig_Query = &sHmRy
+var RedirectActionConfig_StatusCode = &so4NR
+
+var _RedirectActionHost = &sI4hO
+
+var _RedirectActionPath = &s5tBE
+
+var _RedirectActionPort = &sEmnE
+
+var _RedirectActionProtocol = &sSmQK
+
+var _RedirectActionQuery = &snTtZ
+
+var RedirectActionStatusCodeEnum = &skjnI
+var RedirectActionStatusCodeEnum_HTTP_301 = &s36xc
+var RedirectActionStatusCodeEnum_HTTP_302 = &snIRY
+
+var RemoveIpamPoolEnum = &sb3ew
+var RemoveIpamPoolEnum_ipv4 = &sHxwz
+
+var _RemoveIpamPools = &sQbHG
+var _RemoveIpamPools_member = &sniSp
+
+var _ResetCapacityReservation = &s8hEO
+
+var _ResetTransforms = &siPu5
+
+var _ResourceArn = &sL3Ec
+
+var _ResourceArns = &sCmua
+var _ResourceArns_member = &skE7L
+
+var ResourceInUseException = &sLBAp
+var ResourceInUseException_Message = &sZKgt
+
+var ResourceNotFoundException = &svunP
+var ResourceNotFoundException_Message = &sYgrR
+
+var RevocationContent = &svDe1
+var RevocationContent_S3Bucket = &sB79r
+var RevocationContent_S3Key = &sB91q
+var RevocationContent_S3ObjectVersion = &sFfGO
+var RevocationContent_RevocationType = &stUwT
+
+var RevocationContentNotFoundException = &sessZ
+var RevocationContentNotFoundException_Message = &sb2qK
+
+var _RevocationContents = &soDNs
+var _RevocationContents_member = &sWpJr
+
+var _RevocationId = &sTZZ5
+
+var RevocationIdNotFoundException = &sQp2P
+var RevocationIdNotFoundException_Message = &souw8
+
+var _RevocationIds = &sJLIZ
+var _RevocationIds_member = &sMDKq
+
+var RevocationType = &s2hAh
+var RevocationType_CRL = &sgFCp
+
+var RewriteConfig = &sKC1Y
+var RewriteConfig_Regex = &saBMT
+var RewriteConfig_Replace = &sytvW
+
+var _RewriteConfigList = &sLAEF
+var _RewriteConfigList_member = &sRBTd
+
+var Rule = &sBU3s
+var Rule_RuleArn = &s6HBw
+var Rule_Priority = &sOYGY
+var Rule_Conditions = &srxey
+var Rule_Actions = &sbYgE
+var Rule_IsDefault = &shkn7
+var Rule_Transforms = &sBeD7
+
+var _RuleArn = &sT5Y6
+
+var _RuleArns = &sMaD1
+var _RuleArns_member = &sPdt6
+
+var RuleCondition = &sVWnV
+var RuleCondition_Field = &sXJo1
+var RuleCondition_Values = &sFlJb
+var RuleCondition_HostHeaderConfig = &sNdOx
+var RuleCondition_PathPatternConfig = &sMaa0
+var RuleCondition_HttpHeaderConfig = &sPSyB
+var RuleCondition_QueryStringConfig = &sZgup
+var RuleCondition_HttpRequestMethodConfig = &s3tNz
+var RuleCondition_SourceIpConfig = &sHynt
+var RuleCondition_RegexValues = &seviI
+
+var _RuleConditionList = &szKrK
+var _RuleConditionList_member = &shf8Q
+
+var RuleNotFoundException = &sO3Nw
+var RuleNotFoundException_Message = &szx7R
+
+var _RulePriority = &s9reb
+
+var _RulePriorityList = &snY34
+var _RulePriorityList_member = &scKMD
+
+var RulePriorityPair = &s7K66
+var RulePriorityPair_RuleArn = &s019K
+var RulePriorityPair_Priority = &sl3fQ
+
+var _Rules = &sgK67
+var _Rules_member = &sUbY7
+
+var RuleTransform = &s5kKF
+var RuleTransform_Type = &sVl6i
+var RuleTransform_HostHeaderRewriteConfig = &sdEtY
+var RuleTransform_UrlRewriteConfig = &sQiio
+
+var _RuleTransformList = &svY7o
+var _RuleTransformList_member = &ssdeW
+
+var _S3Bucket = &sQbiU
+
+var _S3Key = &sy6pM
+
+var _S3ObjectVersion = &sdngG
+
+var _SecurityGroupId = &sGTa8
+
+var _SecurityGroups = &sj8jz
+var _SecurityGroups_member = &sBhaC
+
+var SourceIpAddressTypeEnum = &serXL
+var SourceIpAddressTypeEnum_IPV4 = &skNJb
+var SourceIpAddressTypeEnum_IPV6 = &sXNi4
+
+var SourceIpConditionConfig = &sKQsX
+var SourceIpConditionConfig_Values = &sRQ9f
+var SourceIpConditionConfig_IpAddressType = &sOyxe
+
+var _SourceNatIpv6Prefix = &sXTDp
+
+var _SourceNatIpv6Prefixes = &srj9j
+var _SourceNatIpv6Prefixes_member = &sOje5
+
+var _SslPolicies = &sJCoi
+var _SslPolicies_member = &soayg
+
+var SslPolicy = &scy8c
+var SslPolicy_SslProtocols = &sIBN4
+var SslPolicy_Ciphers = &sfuL4
+var SslPolicy_Name = &sJP6m
+var SslPolicy_SupportedLoadBalancerTypes = &sFs0T
+
+var _SslPolicyName = &sPb8h
+
+var _SslPolicyNames = &sWVC7
+var _SslPolicyNames_member = &s3wCJ
+
+var SSLPolicyNotFoundException = &ssK5q
+var SSLPolicyNotFoundException_Message = &s63P7
+
+var _SslProtocol = &scHTz
+
+var _SslProtocols = &sKXbz
+var _SslProtocols_member = &srjtJ
+
+var _StateReason = &sm5Eb
+
+var _String = &sLdlk
+
+var _StringValue = &sDQwa
+
+var _SubnetId = &speDF
+
+var SubnetMapping = &suqtl
+var SubnetMapping_SubnetId = &sWIZB
+var SubnetMapping_AllocationId = &sWREe
+var SubnetMapping_PrivateIPv4Address = &s2xMb
+var SubnetMapping_IPv6Address = &suDsi
+var SubnetMapping_SourceNatIpv6Prefix = &snbvu
+
+var _SubnetMappings = &snB6N
+var _SubnetMappings_member = &sE5jr
+
+var SubnetNotFoundException = &snhfl
+var SubnetNotFoundException_Message = &skyrb
+
+var _Subnets = &sqL0A
+var _Subnets_member = &sF8Yu
+
+var Tag = &s40B7
+var Tag_Key = &stmIz
+var Tag_Value = &sevSQ
+
+var TagDescription = &sjM1J
+var TagDescription_ResourceArn = &sYg4z
+var TagDescription_Tags = &syeQK
+
+var _TagDescriptions = &s8RPg
+var _TagDescriptions_member = &svVHw
+
+var _TagKey = &snU9A
+
+var _TagKeys = &sZ7sN
+var _TagKeys_member = &sliN7
+
+var _TagList = &svT8A
+var _TagList_member = &suvtv
+
+var _TagValue = &sH8rv
+
+var TargetAdministrativeOverrideReasonEnum = &sOWjH
+var TargetAdministrativeOverrideReasonEnum_INTERNAL_ERROR = &sJvJI
+var TargetAdministrativeOverrideReasonEnum_NO_OVERRIDE_ENGAGED = &sUZlb
+var TargetAdministrativeOverrideReasonEnum_ZONAL_SHIFT_ENGAGED = &sBGUu
+var TargetAdministrativeOverrideReasonEnum_ZONAL_SHIFT_DELEGATED_TO_DNS = &sXswz
+
+var TargetAdministrativeOverrideStateEnum = &sDUhh
+var TargetAdministrativeOverrideStateEnum_UNKNOWN = &s3xiM
+var TargetAdministrativeOverrideStateEnum_NO_OVERRIDE = &si9Ug
+var TargetAdministrativeOverrideStateEnum_ZONAL_SHIFT_ACTIVE = &sfaAK
+var TargetAdministrativeOverrideStateEnum_ZONAL_SHIFT_DELEGATED_TO_DNS = &shshr
+
+var _TargetControlPort = &sBdur
+
+var TargetDescription = &s65c8
+var TargetDescription_Id = &sYJVB
+var TargetDescription_Port = &s7jFc
+var TargetDescription_AvailabilityZone = &sz6PI
+var TargetDescription_QuicServerId = &s4kWr
+
+var _TargetDescriptions = &sDGHE
+var _TargetDescriptions_member = &sUXlp
+
+var TargetGroup = &sYcvb
+var TargetGroup_TargetGroupArn = &sLibw
+var TargetGroup_TargetGroupName = &stEkJ
+var TargetGroup_Protocol = &sryPL
+var TargetGroup_Port = &s7YMK
+var TargetGroup_VpcId = &sVUM1
+var TargetGroup_HealthCheckProtocol = &sLDwI
+var TargetGroup_HealthCheckPort = &sOt6A
+var TargetGroup_HealthCheckEnabled = &sB3zw
+var TargetGroup_HealthCheckIntervalSeconds = &s2wHk
+var TargetGroup_HealthCheckTimeoutSeconds = &sRt5Z
+var TargetGroup_HealthyThresholdCount = &snmVL
+var TargetGroup_UnhealthyThresholdCount = &sP1mp
+var TargetGroup_HealthCheckPath = &sKKz2
+var TargetGroup_Matcher = &sTwJw
+var TargetGroup_LoadBalancerArns = &soK9t
+var TargetGroup_TargetType = &sXACf
+var TargetGroup_ProtocolVersion = &s68j0
+var TargetGroup_IpAddressType = &sbNUU
+var TargetGroup_TargetControlPort = &s6iqg
+var TargetGroup_QuicCidEncryption = &sBEqO
+
+var _TargetGroupArn = &sTVQR
+
+var _TargetGroupArns = &s5aNP
+var _TargetGroupArns_member = &sf79C
+
+var TargetGroupAssociationLimitException = &sf05s
+var TargetGroupAssociationLimitException_Message = &sMYJ7
+
+var TargetGroupAttribute = &sFWZU
+var TargetGroupAttribute_Key = &snWDr
+var TargetGroupAttribute_Value = &sQJtI
+
+var _TargetGroupAttributeKey = &suoVZ
+
+var _TargetGroupAttributes = &sMt0X
+var _TargetGroupAttributes_member = &s32tC
+
+var _TargetGroupAttributeValue = &s9L6K
+
+var TargetGroupIpAddressTypeEnum = &sdx2Y
+var TargetGroupIpAddressTypeEnum_IPV4 = &sCM3Q
+var TargetGroupIpAddressTypeEnum_IPV6 = &srfE7
+
+var _TargetGroupList = &su9x1
+var _TargetGroupList_member = &sL9zA
+
+var _TargetGroupName = &s3Dyj
+
+var _TargetGroupNames = &spgIq
+var _TargetGroupNames_member = &sATs0
+
+var TargetGroupNotFoundException = &sfhBN
+var TargetGroupNotFoundException_Message = &sXWbv
+
+var _TargetGroups = &skNcM
+var _TargetGroups_member = &sQisC
+
+var TargetGroupStickinessConfig = &sv4wl
+var TargetGroupStickinessConfig_Enabled = &sk3C0
+var TargetGroupStickinessConfig_DurationSeconds = &s9Ech
+
+var _TargetGroupStickinessDurationSeconds = &sB5Pi
+
+var _TargetGroupStickinessEnabled = &suY36
+
+var TargetGroupTuple = &sLg3h
+var TargetGroupTuple_TargetGroupArn = &sX6LI
+var TargetGroupTuple_Weight = &s2lHB
+
+var _TargetGroupWeight = &sAhrx
+
+var TargetHealth = &sO7r3
+var TargetHealth_State = &sUPgi
+var TargetHealth_Reason = &sJx0y
+var TargetHealth_Description = &siEwV
+
+var TargetHealthDescription = &sWv7q
+var TargetHealthDescription_Target = &s08nF
+var TargetHealthDescription_HealthCheckPort = &sJU0H
+var TargetHealthDescription_TargetHealth = &sXQR9
+var TargetHealthDescription_AnomalyDetection = &sHLrn
+var TargetHealthDescription_AdministrativeOverride = &sWuI1
+
+var _TargetHealthDescriptions = &s7lPy
+var _TargetHealthDescriptions_member = &sdYBg
+
+var TargetHealthReasonEnum = &sSEHB
+var TargetHealthReasonEnum_REGISTRATION_IN_PROGRESS = &smdSI
+var TargetHealthReasonEnum_INITIAL_HEALTH_CHECKING = &srh5A
+var TargetHealthReasonEnum_RESPONSE_CODE_MISMATCH = &sd4Su
+var TargetHealthReasonEnum_TIMEOUT = &svJNj
+var TargetHealthReasonEnum_FAILED_HEALTH_CHECKS = &sC0Zw
+var TargetHealthReasonEnum_NOT_REGISTERED = &sEht3
+var TargetHealthReasonEnum_NOT_IN_USE = &sUN3C
+var TargetHealthReasonEnum_DEREGISTRATION_IN_PROGRESS = &sCzFw
+var TargetHealthReasonEnum_INVALID_STATE = &sCaJ1
+var TargetHealthReasonEnum_IP_UNUSABLE = &sqaie
+var TargetHealthReasonEnum_HEALTH_CHECK_DISABLED = &spqBv
+var TargetHealthReasonEnum_INTERNAL_ERROR = &sH3SS
+
+var TargetHealthStateEnum = &sIqj9
+var TargetHealthStateEnum_INITIAL = &sAYfB
+var TargetHealthStateEnum_HEALTHY = &scIg4
+var TargetHealthStateEnum_UNHEALTHY = &sq2YK
+var TargetHealthStateEnum_UNHEALTHY_DRAINING = &sSNlX
+var TargetHealthStateEnum_UNUSED = &sojLH
+var TargetHealthStateEnum_DRAINING = &sYpTI
+var TargetHealthStateEnum_UNAVAILABLE = &sipzf
+
+var _TargetId = &sIs3n
+
+var TargetTypeEnum = &sTR8E
+var TargetTypeEnum_INSTANCE = &sWTBh
+var TargetTypeEnum_IP = &sXS5Z
+var TargetTypeEnum_LAMBDA = &schM8
+var TargetTypeEnum_ALB = &sgfIV
+
+var TooManyActionsException = &sfCGx
+var TooManyActionsException_Message = &sCHEz
+
+var TooManyCertificatesException = &s3wk3
+var TooManyCertificatesException_Message = &sr2Mw
+
+var TooManyListenersException = &smlZC
+var TooManyListenersException_Message = &sh1IF
+
+var TooManyLoadBalancersException = &sDws6
+var TooManyLoadBalancersException_Message = &sWAJQ
+
+var TooManyRegistrationsForTargetIdException = &swKOH
+var TooManyRegistrationsForTargetIdException_Message = &sxjAb
+
+var TooManyRulesException = &seaiv
+var TooManyRulesException_Message = &stQgR
+
+var TooManyTagsException = &sMPOC
+var TooManyTagsException_Message = &s6tpU
+
+var TooManyTargetGroupsException = &sT28u
+var TooManyTargetGroupsException_Message = &sa3e7
+
+var TooManyTargetsException = &sMBCg
+var TooManyTargetsException_Message = &sKf7i
+
+var TooManyTrustStoreRevocationEntriesException = &sOfSW
+var TooManyTrustStoreRevocationEntriesException_Message = &stMV1
+
+var TooManyTrustStoresException = &sp2Yi
+var TooManyTrustStoresException_Message = &sIrYd
+
+var TooManyUniqueTargetGroupsPerLoadBalancerException = &sQNva
+var TooManyUniqueTargetGroupsPerLoadBalancerException_Message = &sEkkS
+
+var _TotalRevokedEntries = &sBLoY
+
+var TransformTypeEnum = &sT59P
+var TransformTypeEnum_HOST_HEADER_REWRITE = &sL5Qr
+var TransformTypeEnum_URL_REWRITE = &spFP1
+
+var TrustStore = &shvzK
+var TrustStore_Name = &sX9rR
+var TrustStore_TrustStoreArn = &sQG3P
+var TrustStore_Status = &s8ZOu
+var TrustStore_NumberOfCaCertificates = &sYCDc
+var TrustStore_TotalRevokedEntries = &sIAeL
+
+var _TrustStoreArn = &sKobG
+
+var _TrustStoreArns = &s6QJz
+var _TrustStoreArns_member = &s5ksu
+
+var TrustStoreAssociation = &smi4B
+var TrustStoreAssociation_ResourceArn = &sVVNl
+
+var TrustStoreAssociationNotFoundException = &snkyO
+var TrustStoreAssociationNotFoundException_Message = &sDFne
+
+var _TrustStoreAssociationResourceArn = &s8clN
+
+var _TrustStoreAssociations = &sOxLi
+var _TrustStoreAssociations_member = &snnul
+
+var TrustStoreAssociationStatusEnum = &sqw64
+var TrustStoreAssociationStatusEnum_ACTIVE = &sQN0r
+var TrustStoreAssociationStatusEnum_REMOVED = &sqXfr
+
+var TrustStoreInUseException = &smv0G
+var TrustStoreInUseException_Message = &stkqg
+
+var _TrustStoreName = &s4fb5
+
+var _TrustStoreNames = &s2nyX
+var _TrustStoreNames_member = &ssT6s
+
+var TrustStoreNotFoundException = &spTTQ
+var TrustStoreNotFoundException_Message = &sjqI3
+
+var TrustStoreNotReadyException = &sUlPL
+var TrustStoreNotReadyException_Message = &sLoZa
+
+var TrustStoreRevocation = &sjDSI
+var TrustStoreRevocation_TrustStoreArn = &sNX8a
+var TrustStoreRevocation_RevocationId = &sDeUN
+var TrustStoreRevocation_RevocationType = &s3JCk
+var TrustStoreRevocation_NumberOfRevokedEntries = &sYWEp
+
+var _TrustStoreRevocations = &sovoe
+var _TrustStoreRevocations_member = &sB1NY
+
+var _TrustStores = &sJaE1
+var _TrustStores_member = &sHPUr
+
+var TrustStoreStatus = &sXR7Z
+var TrustStoreStatus_ACTIVE = &sETq1
+var TrustStoreStatus_CREATING = &sl3DW
+
+var UnsupportedProtocolException = &sARFs
+var UnsupportedProtocolException_Message = &sDDMw
+
+var UrlRewriteConfig = &snvXr
+var UrlRewriteConfig_Rewrites = &sGLGV
+
+var _VpcId = &sbhaQ
+
+var ZonalCapacityReservationState = &sfJTg
+var ZonalCapacityReservationState_State = &sDHww
+var ZonalCapacityReservationState_AvailabilityZone = &snVxa
+var ZonalCapacityReservationState_EffectiveCapacityUnits = &sNhtH
+
+var _ZonalCapacityReservationStates = &sbgLY
+var _ZonalCapacityReservationStates_member = &sztDB
+
+var _ZoneName = &sOSrJ
+
+var AddListenerCertificatesInput = &sHNGL
+var AddListenerCertificatesInput_ListenerArn = &sP8lx
+var AddListenerCertificatesInput_Certificates = &s0AoL
+
+var AddListenerCertificatesOutput = &s9zer
+var AddListenerCertificatesOutput_Certificates = &sp8lz
+
+var AddTagsInput = &soJaL
+var AddTagsInput_ResourceArns = &sW4zH
+var AddTagsInput_Tags = &sy8kr
+
+var AddTagsOutput = &sH4Ro
+
+var AddTrustStoreRevocationsInput = &s0Fob
+var AddTrustStoreRevocationsInput_TrustStoreArn = &sYXfl
+var AddTrustStoreRevocationsInput_RevocationContents = &siOAO
+
+var AddTrustStoreRevocationsOutput = &sj504
+var AddTrustStoreRevocationsOutput_TrustStoreRevocations = &s57uu
+
+var CreateListenerInput = &srg5j
+var CreateListenerInput_LoadBalancerArn = &seAhX
+var CreateListenerInput_Protocol = &spcSN
+var CreateListenerInput_Port = &sT4xY
+var CreateListenerInput_SslPolicy = &sVaUp
+var CreateListenerInput_Certificates = &sh0yH
+var CreateListenerInput_DefaultActions = &s3MLZ
+var CreateListenerInput_AlpnPolicy = &sCn7d
+var CreateListenerInput_Tags = &sxZ5d
+var CreateListenerInput_MutualAuthentication = &saj6t
+
+var CreateListenerOutput = &s32Oo
+var CreateListenerOutput_Listeners = &siZng
+
+var CreateLoadBalancerInput = &sjuym
+var CreateLoadBalancerInput_Name = &sNPi4
+var CreateLoadBalancerInput_Subnets = &szEWC
+var CreateLoadBalancerInput_SubnetMappings = &s2j6Q
+var CreateLoadBalancerInput_SecurityGroups = &sgwKy
+var CreateLoadBalancerInput_Scheme = &s0vKV
+var CreateLoadBalancerInput_Tags = &szuVj
+var CreateLoadBalancerInput_Type = &sf8qp
+var CreateLoadBalancerInput_IpAddressType = &sTp6I
+var CreateLoadBalancerInput_CustomerOwnedIpv4Pool = &s8up7
+var CreateLoadBalancerInput_EnablePrefixForIpv6SourceNat = &sVwnG
+var CreateLoadBalancerInput_IpamPools = &sxTjP
+
+var CreateLoadBalancerOutput = &sJQIH
+var CreateLoadBalancerOutput_LoadBalancers = &smxun
+
+var CreateRuleInput = &sAHoD
+var CreateRuleInput_ListenerArn = &snMY1
+var CreateRuleInput_Conditions = &sfyyg
+var CreateRuleInput_Priority = &sri01
+var CreateRuleInput_Actions = &sHzrL
+var CreateRuleInput_Tags = &sfTTa
+var CreateRuleInput_Transforms = &sBLxA
+
+var CreateRuleOutput = &sp7ZC
+var CreateRuleOutput_Rules = &sMgr0
+
+var CreateTargetGroupInput = &sSHoX
+var CreateTargetGroupInput_Name = &sjEXq
+var CreateTargetGroupInput_Protocol = &sg7Rk
+var CreateTargetGroupInput_ProtocolVersion = &sUBmm
+var CreateTargetGroupInput_Port = &sskvp
+var CreateTargetGroupInput_VpcId = &s46dg
+var CreateTargetGroupInput_HealthCheckProtocol = &sW29p
+var CreateTargetGroupInput_HealthCheckPort = &sGmYC
+var CreateTargetGroupInput_HealthCheckEnabled = &sjQwu
+var CreateTargetGroupInput_HealthCheckPath = &swnqW
+var CreateTargetGroupInput_HealthCheckIntervalSeconds = &swem5
+var CreateTargetGroupInput_HealthCheckTimeoutSeconds = &sQgfU
+var CreateTargetGroupInput_HealthyThresholdCount = &s9Oj7
+var CreateTargetGroupInput_UnhealthyThresholdCount = &sBOQx
+var CreateTargetGroupInput_Matcher = &saGSz
+var CreateTargetGroupInput_TargetType = &sRrUm
+var CreateTargetGroupInput_Tags = &soCUT
+var CreateTargetGroupInput_IpAddressType = &sPMlg
+var CreateTargetGroupInput_TargetControlPort = &sCdw1
+var CreateTargetGroupInput_QuicCidEncryptionEnabled = &spbLz
+
+var CreateTargetGroupOutput = &sBtBI
+var CreateTargetGroupOutput_TargetGroups = &svceO
+
+var CreateTrustStoreInput = &spgIw
+var CreateTrustStoreInput_Name = &s2v2c
+var CreateTrustStoreInput_CaCertificatesBundleS3Bucket = &svl9r
+var CreateTrustStoreInput_CaCertificatesBundleS3Key = &stYv0
+var CreateTrustStoreInput_CaCertificatesBundleS3ObjectVersion = &sbRrT
+var CreateTrustStoreInput_Tags = &sHeA0
+
+var CreateTrustStoreOutput = &sXAJj
+var CreateTrustStoreOutput_TrustStores = &smzBe
+
+var DeleteListenerInput = &szwap
+var DeleteListenerInput_ListenerArn = &sVY7X
+
+var DeleteListenerOutput = &sHwcZ
+
+var DeleteLoadBalancerInput = &sy8XC
+var DeleteLoadBalancerInput_LoadBalancerArn = &sydDf
+
+var DeleteLoadBalancerOutput = &stX5m
+
+var DeleteRuleInput = &suKUp
+var DeleteRuleInput_RuleArn = &sOF6M
+
+var DeleteRuleOutput = &si0Pw
+
+var DeleteSharedTrustStoreAssociationInput = &s5dhy
+var DeleteSharedTrustStoreAssociationInput_TrustStoreArn = &skX9C
+var DeleteSharedTrustStoreAssociationInput_ResourceArn = &s4Spd
+
+var DeleteSharedTrustStoreAssociationOutput = &sveEp
+
+var DeleteTargetGroupInput = &stxGV
+var DeleteTargetGroupInput_TargetGroupArn = &shFLZ
+
+var DeleteTargetGroupOutput = &szOSU
+
+var DeleteTrustStoreInput = &sPy8b
+var DeleteTrustStoreInput_TrustStoreArn = &s3RqQ
+
+var DeleteTrustStoreOutput = &szj8k
+
+var DeregisterTargetsInput = &skoSR
+var DeregisterTargetsInput_TargetGroupArn = &smLKk
+var DeregisterTargetsInput_Targets = &sLw6k
+
+var DeregisterTargetsOutput = &sMuGV
+
+var DescribeAccountLimitsInput = &sQnEx
+var DescribeAccountLimitsInput_Marker = &sfp2z
+var DescribeAccountLimitsInput_PageSize = &sKVXv
+
+var DescribeAccountLimitsOutput = &sdU3k
+var DescribeAccountLimitsOutput_Limits = &sjJB4
+var DescribeAccountLimitsOutput_NextMarker = &sdBMZ
+
+var DescribeCapacityReservationInput = &sGpnQ
+var DescribeCapacityReservationInput_LoadBalancerArn = &s7S2U
+
+var DescribeCapacityReservationOutput = &sMfFi
+var DescribeCapacityReservationOutput_LastModifiedTime = &stdaH
+var DescribeCapacityReservationOutput_DecreaseRequestsRemaining = &saSVw
+var DescribeCapacityReservationOutput_MinimumLoadBalancerCapacity = &sq8sd
+var DescribeCapacityReservationOutput_CapacityReservationState = &sqD9I
+
+var DescribeListenerAttributesInput = &siI4M
+var DescribeListenerAttributesInput_ListenerArn = &sSkxp
+
+var DescribeListenerAttributesOutput = &sFUR4
+var DescribeListenerAttributesOutput_Attributes = &stp69
+
+var DescribeListenerCertificatesInput = &sNdFA
+var DescribeListenerCertificatesInput_ListenerArn = &sTkR9
+var DescribeListenerCertificatesInput_Marker = &s9ypq
+var DescribeListenerCertificatesInput_PageSize = &sMXnV
+
+var DescribeListenerCertificatesOutput = &sZzNb
+var DescribeListenerCertificatesOutput_Certificates = &s7lVG
+var DescribeListenerCertificatesOutput_NextMarker = &sZ7lC
+
+var DescribeListenersInput = &sfH2O
+var DescribeListenersInput_LoadBalancerArn = &sedhq
+var DescribeListenersInput_ListenerArns = &sV1oJ
+var DescribeListenersInput_Marker = &sugBy
+var DescribeListenersInput_PageSize = &sWrUe
+
+var DescribeListenersOutput = &so5oh
+var DescribeListenersOutput_Listeners = &sOPES
+var DescribeListenersOutput_NextMarker = &sYNOv
+
+var DescribeLoadBalancerAttributesInput = &suEtH
+var DescribeLoadBalancerAttributesInput_LoadBalancerArn = &sloOS
+
+var DescribeLoadBalancerAttributesOutput = &sPt7C
+var DescribeLoadBalancerAttributesOutput_Attributes = &sSXOx
+
+var DescribeLoadBalancersInput = &sS33F
+var DescribeLoadBalancersInput_LoadBalancerArns = &sxWPA
+var DescribeLoadBalancersInput_Names = &sh30w
+var DescribeLoadBalancersInput_Marker = &sW9m3
+var DescribeLoadBalancersInput_PageSize = &siTw5
+
+var DescribeLoadBalancersOutput = &s94tZ
+var DescribeLoadBalancersOutput_LoadBalancers = &s9rDz
+var DescribeLoadBalancersOutput_NextMarker = &sNKah
+
+var DescribeRulesInput = &sz7uZ
+var DescribeRulesInput_ListenerArn = &shR0k
+var DescribeRulesInput_RuleArns = &sRCxe
+var DescribeRulesInput_Marker = &s0OCF
+var DescribeRulesInput_PageSize = &swMeS
+
+var DescribeRulesOutput = &s9dhs
+var DescribeRulesOutput_Rules = &s2C0H
+var DescribeRulesOutput_NextMarker = &sw4pu
+
+var DescribeSSLPoliciesInput = &s5Bnl
+var DescribeSSLPoliciesInput_Names = &sQY7w
+var DescribeSSLPoliciesInput_Marker = &sA9ve
+var DescribeSSLPoliciesInput_PageSize = &sbn49
+var DescribeSSLPoliciesInput_LoadBalancerType = &seAno
+
+var DescribeSSLPoliciesOutput = &supov
+var DescribeSSLPoliciesOutput_SslPolicies = &sA7y7
+var DescribeSSLPoliciesOutput_NextMarker = &sJaIg
+
+var DescribeTagsInput = &sy39U
+var DescribeTagsInput_ResourceArns = &sCEff
+
+var DescribeTagsOutput = &s251Y
+var DescribeTagsOutput_TagDescriptions = &spn6Y
+
+var DescribeTargetGroupAttributesInput = &sqZjb
+var DescribeTargetGroupAttributesInput_TargetGroupArn = &sEdlR
+
+var DescribeTargetGroupAttributesOutput = &sad8g
+var DescribeTargetGroupAttributesOutput_Attributes = &sHDeZ
+
+var DescribeTargetGroupsInput = &s7wbF
+var DescribeTargetGroupsInput_LoadBalancerArn = &sgR1o
+var DescribeTargetGroupsInput_TargetGroupArns = &sh10y
+var DescribeTargetGroupsInput_Names = &sk3xF
+var DescribeTargetGroupsInput_Marker = &sE5IU
+var DescribeTargetGroupsInput_PageSize = &sSvV2
+
+var DescribeTargetGroupsOutput = &sIaWr
+var DescribeTargetGroupsOutput_TargetGroups = &sqfbp
+var DescribeTargetGroupsOutput_NextMarker = &snOPC
+
+var DescribeTargetHealthInput = &si3ds
+var DescribeTargetHealthInput_TargetGroupArn = &s2njW
+var DescribeTargetHealthInput_Targets = &sROgH
+var DescribeTargetHealthInput_Include = &s8iz4
+
+var DescribeTargetHealthOutput = &scH0y
+var DescribeTargetHealthOutput_TargetHealthDescriptions = &sPm9X
+
+var DescribeTrustStoreAssociationsInput = &sMElw
+var DescribeTrustStoreAssociationsInput_TrustStoreArn = &sFk8d
+var DescribeTrustStoreAssociationsInput_Marker = &sasex
+var DescribeTrustStoreAssociationsInput_PageSize = &sJ9gH
+
+var DescribeTrustStoreAssociationsOutput = &sU7pL
+var DescribeTrustStoreAssociationsOutput_TrustStoreAssociations = &sdvU5
+var DescribeTrustStoreAssociationsOutput_NextMarker = &sEAJF
+
+var DescribeTrustStoreRevocationsInput = &ss2BJ
+var DescribeTrustStoreRevocationsInput_TrustStoreArn = &sX6ce
+var DescribeTrustStoreRevocationsInput_RevocationIds = &sLw2E
+var DescribeTrustStoreRevocationsInput_Marker = &smnYC
+var DescribeTrustStoreRevocationsInput_PageSize = &ssE2Q
+
+var DescribeTrustStoreRevocationsOutput = &s5krs
+var DescribeTrustStoreRevocationsOutput_TrustStoreRevocations = &sCTMz
+var DescribeTrustStoreRevocationsOutput_NextMarker = &sjo7H
+
+var DescribeTrustStoresInput = &sFABS
+var DescribeTrustStoresInput_TrustStoreArns = &shzjn
+var DescribeTrustStoresInput_Names = &slARk
+var DescribeTrustStoresInput_Marker = &sVai0
+var DescribeTrustStoresInput_PageSize = &sFPyp
+
+var DescribeTrustStoresOutput = &sgsLD
+var DescribeTrustStoresOutput_TrustStores = &s3Nxs
+var DescribeTrustStoresOutput_NextMarker = &siBhf
+
+var GetResourcePolicyInput = &s186K
+var GetResourcePolicyInput_ResourceArn = &siSEi
+
+var GetResourcePolicyOutput = &s119K
+var GetResourcePolicyOutput_Policy = &sgGbR
+
+var GetTrustStoreCaCertificatesBundleInput = &s4A48
+var GetTrustStoreCaCertificatesBundleInput_TrustStoreArn = &srnDO
+
+var GetTrustStoreCaCertificatesBundleOutput = &sf0SM
+var GetTrustStoreCaCertificatesBundleOutput_Location = &ssOcg
+
+var GetTrustStoreRevocationContentInput = &sWxi4
+var GetTrustStoreRevocationContentInput_TrustStoreArn = &s5kqb
+var GetTrustStoreRevocationContentInput_RevocationId = &s8Hi1
+
+var GetTrustStoreRevocationContentOutput = &swj77
+var GetTrustStoreRevocationContentOutput_Location = &sOa2j
+
+var ModifyCapacityReservationInput = &sYaeS
+var ModifyCapacityReservationInput_LoadBalancerArn = &sEjBY
+var ModifyCapacityReservationInput_MinimumLoadBalancerCapacity = &sewEg
+var ModifyCapacityReservationInput_ResetCapacityReservation = &szfJJ
+
+var ModifyCapacityReservationOutput = &svkuL
+var ModifyCapacityReservationOutput_LastModifiedTime = &s1EpC
+var ModifyCapacityReservationOutput_DecreaseRequestsRemaining = &sWGtJ
+var ModifyCapacityReservationOutput_MinimumLoadBalancerCapacity = &sNsFb
+var ModifyCapacityReservationOutput_CapacityReservationState = &suXNB
+
+var ModifyIpPoolsInput = &ssWVb
+var ModifyIpPoolsInput_LoadBalancerArn = &sU14V
+var ModifyIpPoolsInput_IpamPools = &s1Ham
+var ModifyIpPoolsInput_RemoveIpamPools = &sXVR4
+
+var ModifyIpPoolsOutput = &s8MyQ
+var ModifyIpPoolsOutput_IpamPools = &sck0P
+
+var ModifyListenerAttributesInput = &sEwS2
+var ModifyListenerAttributesInput_ListenerArn = &sLjqk
+var ModifyListenerAttributesInput_Attributes = &sTn77
+
+var ModifyListenerAttributesOutput = &sbogc
+var ModifyListenerAttributesOutput_Attributes = &s0eFI
+
+var ModifyListenerInput = &sfVY7
+var ModifyListenerInput_ListenerArn = &sRzHm
+var ModifyListenerInput_Port = &st3oJ
+var ModifyListenerInput_Protocol = &ss5Ob
+var ModifyListenerInput_SslPolicy = &sjrdI
+var ModifyListenerInput_Certificates = &sR2JB
+var ModifyListenerInput_DefaultActions = &s8kTv
+var ModifyListenerInput_AlpnPolicy = &sNAUI
+var ModifyListenerInput_MutualAuthentication = &sbL8F
+
+var ModifyListenerOutput = &s07Ss
+var ModifyListenerOutput_Listeners = &sVMzr
+
+var ModifyLoadBalancerAttributesInput = &sJ6MT
+var ModifyLoadBalancerAttributesInput_LoadBalancerArn = &s3B6Q
+var ModifyLoadBalancerAttributesInput_Attributes = &saeit
+
+var ModifyLoadBalancerAttributesOutput = &skz7K
+var ModifyLoadBalancerAttributesOutput_Attributes = &szovG
+
+var ModifyRuleInput = &spkke
+var ModifyRuleInput_RuleArn = &srHGW
+var ModifyRuleInput_Conditions = &sMqcz
+var ModifyRuleInput_Actions = &sn58D
+var ModifyRuleInput_Transforms = &szwfF
+var ModifyRuleInput_ResetTransforms = &sse8N
+
+var ModifyRuleOutput = &svHdr
+var ModifyRuleOutput_Rules = &sPmGm
+
+var ModifyTargetGroupAttributesInput = &sXtSg
+var ModifyTargetGroupAttributesInput_TargetGroupArn = &sJ3Qc
+var ModifyTargetGroupAttributesInput_Attributes = &s2BJ0
+
+var ModifyTargetGroupAttributesOutput = &shpUy
+var ModifyTargetGroupAttributesOutput_Attributes = &sjNSd
+
+var ModifyTargetGroupInput = &sDca6
+var ModifyTargetGroupInput_TargetGroupArn = &sSMcp
+var ModifyTargetGroupInput_HealthCheckProtocol = &srGc9
+var ModifyTargetGroupInput_HealthCheckPort = &s5SXq
+var ModifyTargetGroupInput_HealthCheckPath = &sK8U8
+var ModifyTargetGroupInput_HealthCheckEnabled = &sbDCz
+var ModifyTargetGroupInput_HealthCheckIntervalSeconds = &so6nc
+var ModifyTargetGroupInput_HealthCheckTimeoutSeconds = &ssLR6
+var ModifyTargetGroupInput_HealthyThresholdCount = &sbVQo
+var ModifyTargetGroupInput_UnhealthyThresholdCount = &sjFMW
+var ModifyTargetGroupInput_Matcher = &sRVSL
+
+var ModifyTargetGroupOutput = &siJuw
+var ModifyTargetGroupOutput_TargetGroups = &sQtDZ
+
+var ModifyTrustStoreInput = &soekr
+var ModifyTrustStoreInput_TrustStoreArn = &sCRuU
+var ModifyTrustStoreInput_CaCertificatesBundleS3Bucket = &s8SyF
+var ModifyTrustStoreInput_CaCertificatesBundleS3Key = &s5mE5
+var ModifyTrustStoreInput_CaCertificatesBundleS3ObjectVersion = &sO2OQ
+
+var ModifyTrustStoreOutput = &sMpLI
+var ModifyTrustStoreOutput_TrustStores = &sph1N
+
+var RegisterTargetsInput = &smJXk
+var RegisterTargetsInput_TargetGroupArn = &sTRnO
+var RegisterTargetsInput_Targets = &sMqsQ
+
+var RegisterTargetsOutput = &sdOcz
+
+var RemoveListenerCertificatesInput = &sHrvc
+var RemoveListenerCertificatesInput_ListenerArn = &sXwW1
+var RemoveListenerCertificatesInput_Certificates = &sWUBO
+
+var RemoveListenerCertificatesOutput = &s3e10
+
+var RemoveTagsInput = &sN8Ok
+var RemoveTagsInput_ResourceArns = &s6Myc
+var RemoveTagsInput_TagKeys = &sNZXZ
+
+var RemoveTagsOutput = &sYDWz
+
+var RemoveTrustStoreRevocationsInput = &s6seJ
+var RemoveTrustStoreRevocationsInput_TrustStoreArn = &sGB2h
+var RemoveTrustStoreRevocationsInput_RevocationIds = &s4ol1
+
+var RemoveTrustStoreRevocationsOutput = &sfHtX
+
+var SetIpAddressTypeInput = &srgTN
+var SetIpAddressTypeInput_LoadBalancerArn = &saIGM
+var SetIpAddressTypeInput_IpAddressType = &sw8VC
+
+var SetIpAddressTypeOutput = &s8zTA
+var SetIpAddressTypeOutput_IpAddressType = &sATLE
+
+var SetRulePrioritiesInput = &sSUQL
+var SetRulePrioritiesInput_RulePriorities = &sHr1Z
+
+var SetRulePrioritiesOutput = &sEEzs
+var SetRulePrioritiesOutput_Rules = &sTnlu
+
+var SetSecurityGroupsInput = &sOYD9
+var SetSecurityGroupsInput_LoadBalancerArn = &sJRbT
+var SetSecurityGroupsInput_SecurityGroups = &sImJ5
+var SetSecurityGroupsInput_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = &sBWts
+
+var SetSecurityGroupsOutput = &sSiRY
+var SetSecurityGroupsOutput_SecurityGroupIds = &sCOob
+var SetSecurityGroupsOutput_EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic = &sBdwa
+
+var SetSubnetsInput = &sBGTr
+var SetSubnetsInput_LoadBalancerArn = &s3VQt
+var SetSubnetsInput_Subnets = &skalK
+var SetSubnetsInput_SubnetMappings = &slsaO
+var SetSubnetsInput_IpAddressType = &sazbD
+var SetSubnetsInput_EnablePrefixForIpv6SourceNat = &shirg
+
+var SetSubnetsOutput = &s0FGA
+var SetSubnetsOutput_AvailabilityZones = &sKOPS
+var SetSubnetsOutput_IpAddressType = &sWrlV
+var SetSubnetsOutput_EnablePrefixForIpv6SourceNat = &sfRQ8
+
+var ElasticLoadBalancing_v10 = &smithy.ServiceSchema{Schema: &sAibm, Version: "2015-12-01"}
