@@ -113,6 +113,7 @@ holodeck create -f cluster.yaml --provision -k kubeconfig.yaml
 | `instanceType` | string | g4dn.xlarge | EC2 instance type |
 | `labels` | map | - | Custom Kubernetes labels |
 | `rootVolumeSizeGB` | int32 | 64 | Root volume size in GB |
+| `nodePortAllowedCidrs` | []string | - | IPv4 CIDRs outside the VPC that may reach worker NodePorts, at most 24 (see [Exposing NodePort Services](#exposing-nodeport-services)) |
 
 ### High Availability Config
 
@@ -301,7 +302,8 @@ scale.
 |------|----------|--------|---------|
 | 22 | TCP | Caller public IP | SSH access |
 | 10250 | TCP | CP SG | kubelet (from control-plane only) |
-| 30000-32767 | TCP | 0.0.0.0/0 | NodePort services |
+| 30000-32767 | TCP, UDP | 10.0.0.0/16 (VPC) | NodePort services, in-cluster |
+| 30000-32767 | TCP, UDP | `nodePortAllowedCidrs` (opt-in) | NodePort services from outside the VPC |
 | 4789 | UDP | CP SG + Worker SG | Calico VXLAN |
 | 179 | TCP | CP SG + Worker SG | Calico BGP |
 | 5473 | TCP | CP SG + Worker SG | Calico Typha |
@@ -310,6 +312,63 @@ scale.
 The control-plane security group is created first. After the worker security
 group is created, cross-references are added back to the CP group for ports that
 workers must reach (K8s API, kubelet, Calico overlay ports).
+
+## Exposing NodePort Services
+
+By default the worker NodePort range (30000-32767, TCP and UDP) accepts traffic
+from the cluster VPC (10.0.0.0/16) only. Cluster nodes, pods and other
+addresses in the VPC can reach NodePort services; addresses outside the VPC
+cannot, even though worker nodes have public IP addresses. The HA load balancer
+is not affected: it forwards the API server port (6443) to control-plane nodes.
+
+To reach NodePort services from outside the VPC, list the source ranges:
+
+```yaml
+spec:
+  cluster:
+    workers:
+      count: 2
+      nodePortAllowedCidrs:
+        - 203.0.113.0/24    # office network
+        - 198.51.100.7/32   # CI runner
+```
+
+Holodeck adds each CIDR as a source of the TCP and UDP NodePort rules, next to
+the VPC CIDR. `holodeck create`, `holodeck dryrun` and the GitHub Action reject
+the environment file before any cloud call when:
+
+- an entry is not an IPv4 CIDR, has host bits set (`203.0.113.9/24`; use
+  `203.0.113.0/24`), or appears more than once
+- the list has more than 24 entries, the most that fit in the default AWS quota
+  of 60 inbound rules per security group
+
+`0.0.0.0/0` is accepted, and makes every NodePort service reachable from any
+address. List narrower ranges when you can.
+
+### Migrating from Internet-Wide NodePorts
+
+Holodeck v0.8.0 and earlier opened the worker NodePort range to `0.0.0.0/0`.
+New clusters no longer do.
+
+- If your tests reach NodePort services from outside the VPC, list the source
+  ranges they use in `nodePortAllowedCidrs`. To keep the earlier behavior, set
+  `nodePortAllowedCidrs: ["0.0.0.0/0"]`.
+- Existing clusters keep the rules they were created with. Holodeck sets
+  security group rules only at creation, so `holodeck update` does not change
+  them. Recreate the cluster to apply the new default, or edit the worker group
+  (`<name>-worker`) by hand. Authorize the VPC CIDR before you revoke
+  `0.0.0.0/0`, so in-cluster NodePort traffic keeps working:
+
+```bash
+aws ec2 authorize-security-group-ingress --region <region> --group-id <worker-sg-id> \
+  --ip-permissions \
+  'IpProtocol=tcp,FromPort=30000,ToPort=32767,IpRanges=[{CidrIp=10.0.0.0/16}]' \
+  'IpProtocol=udp,FromPort=30000,ToPort=32767,IpRanges=[{CidrIp=10.0.0.0/16}]'
+aws ec2 revoke-security-group-ingress --region <region> --group-id <worker-sg-id> \
+  --ip-permissions \
+  'IpProtocol=tcp,FromPort=30000,ToPort=32767,IpRanges=[{CidrIp=0.0.0.0/0}]' \
+  'IpProtocol=udp,FromPort=30000,ToPort=32767,IpRanges=[{CidrIp=0.0.0.0/0}]'
+```
 
 ## SSH Transport
 

@@ -44,12 +44,16 @@ func eksAMITypes() []EKSAMIType {
 // Validate checks the rules that need no cloud call and returns the first one
 // that fails. For provider eks it requires a valid spec.eks and rejects every
 // field that the eks provider would otherwise ignore; under any other provider
-// it rejects spec.eks.
+// it rejects spec.eks and an invalid
+// spec.cluster.workers.nodePortAllowedCidrs.
 func (e *Environment) Validate() error {
 	s := &e.Spec
 	if s.Provider != ProviderEKS {
 		if s.EKS != nil {
 			return errors.New("spec.eks is only supported for provider eks")
+		}
+		if s.Cluster != nil && s.Cluster.Workers != nil {
+			return s.Cluster.Workers.ValidateNodePortAllowedCIDRs()
 		}
 		return nil
 	}

@@ -117,6 +117,11 @@ func (p *Provider) CreateCluster() (err error) {
 	if !p.IsMultinode() {
 		return fmt.Errorf("cluster spec not defined, use Create() for single-node")
 	}
+	// Refuse an invalid nodePortAllowedCidrs list before any request, for
+	// callers that did not run Environment.Validate.
+	if _, err := p.workerNodePortSources(); err != nil {
+		return err
+	}
 
 	// Validate instance type before creating any resources (same rationale as Create())
 	if err := p.checkInstanceTypes(); err != nil {
@@ -484,13 +489,20 @@ func (p *Provider) createControlPlaneSecurityGroup(cache *ClusterCache) error {
 }
 
 // createWorkerSecurityGroup creates a security group for worker nodes
-// with least-privilege rules: kubelet from CP only, NodePort open to all
+// with least-privilege rules: kubelet from CP only, NodePort from the VPC
+// plus any sources the spec opts in to (see workerNodePortSources)
 func (p *Provider) createWorkerSecurityGroup(cache *ClusterCache) error {
 	cancelLoading := p.log.Loading("Creating worker security group")
 
 	if cache.CPSecurityGroupid == "" {
 		cancelLoading(logger.ErrLoadingFailed)
 		return fmt.Errorf("control-plane security group must be created before worker security group")
+	}
+
+	nodePortSources, err := p.workerNodePortSources()
+	if err != nil {
+		cancelLoading(logger.ErrLoadingFailed)
+		return err
 	}
 
 	sgInput := &ec2.CreateSecurityGroupInput{
@@ -543,19 +555,19 @@ func (p *Provider) createWorkerSecurityGroup(cache *ClusterCache) error {
 			IpProtocol:       aws.String("tcp"),
 			UserIdGroupPairs: cpSGRef,
 		},
-		// NodePort TCP: open to all
+		// NodePort TCP: VPC plus nodePortAllowedCidrs
 		{
 			FromPort:   aws.Int32(portNodePortStart),
 			ToPort:     aws.Int32(portNodePortEnd),
 			IpProtocol: aws.String("tcp"),
-			IpRanges:   []types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+			IpRanges:   nodePortSources,
 		},
-		// NodePort UDP: open to all
+		// NodePort UDP: VPC plus nodePortAllowedCidrs
 		{
 			FromPort:   aws.Int32(portNodePortStart),
 			ToPort:     aws.Int32(portNodePortEnd),
 			IpProtocol: aws.String("udp"),
-			IpRanges:   []types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+			IpRanges:   nodePortSources,
 		},
 		// Calico VXLAN: from CP + Worker
 		{
@@ -654,6 +666,28 @@ func (p *Provider) createWorkerSecurityGroup(cache *ClusterCache) error {
 
 	cancelLoading(nil)
 	return nil
+}
+
+// workerNodePortSources returns the IPv4 sources for the worker NodePort
+// rules: the VPC CIDR, which in-cluster traffic needs, followed by the CIDRs in
+// spec.cluster.workers.nodePortAllowedCidrs.
+func (p *Provider) workerNodePortSources() ([]types.IpRange, error) {
+	sources := []types.IpRange{{CidrIp: aws.String(vpcCIDR)}}
+	if p.Spec.Cluster == nil || p.Spec.Cluster.Workers == nil {
+		return sources, nil
+	}
+	workers := p.Spec.Cluster.Workers
+	if err := workers.ValidateNodePortAllowedCIDRs(); err != nil {
+		return nil, err
+	}
+	for _, cidr := range workers.NodePortAllowedCIDRs {
+		// Validation requires canonical prefixes, so string equality is exact.
+		if cidr == vpcCIDR {
+			continue
+		}
+		sources = append(sources, types.IpRange{CidrIp: aws.String(cidr)})
+	}
+	return sources, nil
 }
 
 // createControlPlaneInstances creates control-plane instances
