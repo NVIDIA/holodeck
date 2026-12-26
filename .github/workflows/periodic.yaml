@@ -9,6 +9,7 @@ on:
     - cron: '0 0,12 * * *' # Runs daily at 12AM and 12PM
 
 permissions:
+  actions: read # the cleanup reads the workflow run of each VPC
   contents: read
   id-token: write
 
@@ -50,6 +51,7 @@ jobs:
           aws_region: ${{ matrix.aws-region }}
           aws_access_key_id: ${{ env.AWS_ACCESS_KEY_ID }}
           aws_secret_access_key: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          aws_session_token: ${{ env.AWS_SESSION_TOKEN }}
           force_cleanup: 'true'
 
       - name: Post cleanup
