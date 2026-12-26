@@ -400,7 +400,7 @@ var _ = Describe("Cleanup Package", func() {
 			})
 
 			It("should revoke cross-referencing SG rules before deleting", func() {
-				revokedIngress := []string{}
+				revokedIngress := map[string][]types.IpPermission{}
 				revokedEgress := []string{}
 				deletedSGs := []string{}
 
@@ -456,7 +456,7 @@ var _ = Describe("Cleanup Package", func() {
 				mockEC.RevokeSecurityGroupIngressFunc = func(ctx context.Context,
 					params *ec2.RevokeSecurityGroupIngressInput,
 					optFns ...func(*ec2.Options)) (*ec2.RevokeSecurityGroupIngressOutput, error) {
-					revokedIngress = append(revokedIngress, *params.GroupId)
+					revokedIngress[*params.GroupId] = params.IpPermissions
 					return &ec2.RevokeSecurityGroupIngressOutput{}, nil
 				}
 				mockEC.RevokeSecurityGroupEgressFunc = func(ctx context.Context,
@@ -478,8 +478,18 @@ var _ = Describe("Cleanup Package", func() {
 				err = cleaner.deleteVPCResources(context.Background(), "vpc-12345")
 				Expect(err).NotTo(HaveOccurred())
 
-				Expect(revokedIngress).To(ConsistOf("sg-cp", "sg-worker"))
-				Expect(revokedEgress).To(ConsistOf("sg-cp", "sg-worker"))
+				Expect(revokedIngress).To(Equal(map[string][]types.IpPermission{
+					"sg-cp": {{
+						IpProtocol:       aws.String("-1"),
+						UserIdGroupPairs: []types.UserIdGroupPair{{GroupId: aws.String("sg-worker")}},
+					}},
+					"sg-worker": {{
+						IpProtocol:       aws.String("-1"),
+						UserIdGroupPairs: []types.UserIdGroupPair{{GroupId: aws.String("sg-cp")}},
+					}},
+				}))
+				// The egress rules name no group, so they block no delete.
+				Expect(revokedEgress).To(BeEmpty())
 				Expect(deletedSGs).To(ConsistOf("sg-cp", "sg-worker"))
 			})
 

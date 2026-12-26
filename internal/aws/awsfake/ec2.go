@@ -100,6 +100,13 @@ func (f *FakeEC2) DeleteVpc(ctx context.Context, params *ec2.DeleteVpcInput, opt
 	if _, ok := f.store.Vpcs[id]; !ok {
 		return nil, notFound("InvalidVpcID.NotFound", id)
 	}
+	if f.store.strictSecurityGroups {
+		for _, sg := range f.store.SecurityGroups {
+			if aws.ToString(sg.VpcId) == id && aws.ToString(sg.GroupName) != "default" {
+				return nil, fmt.Errorf("DependencyViolation: The vpc '%s' has dependencies and cannot be deleted", id)
+			}
+		}
+	}
 	delete(f.store.Vpcs, id)
 	return &ec2.DeleteVpcOutput{}, nil
 }
@@ -498,8 +505,24 @@ func (f *FakeEC2) DeleteSecurityGroup(ctx context.Context, params *ec2.DeleteSec
 	if _, ok := f.store.SecurityGroups[id]; !ok {
 		return nil, notFound("InvalidGroup.NotFound", id)
 	}
+	if f.store.strictSecurityGroups {
+		for other, sg := range f.store.SecurityGroups {
+			if other != id && (namesGroup(sg.IpPermissions, id) || namesGroup(sg.IpPermissionsEgress, id)) {
+				return nil, fmt.Errorf("DependencyViolation: resource %s has a dependent object", id)
+			}
+		}
+	}
 	delete(f.store.SecurityGroups, id)
 	return &ec2.DeleteSecurityGroupOutput{}, nil
+}
+
+// namesGroup reports whether one of perms names security group id.
+func namesGroup(perms []ec2types.IpPermission, id string) bool {
+	return slices.ContainsFunc(perms, func(p ec2types.IpPermission) bool {
+		return slices.ContainsFunc(p.UserIdGroupPairs, func(g ec2types.UserIdGroupPair) bool {
+			return aws.ToString(g.GroupId) == id
+		})
+	})
 }
 
 func (f *FakeEC2) DescribeSecurityGroups(ctx context.Context, params *ec2.DescribeSecurityGroupsInput, optFns ...func(*ec2.Options)) (*ec2.DescribeSecurityGroupsOutput, error) {
@@ -537,6 +560,44 @@ func (f *FakeEC2) DescribeSecurityGroups(ctx context.Context, params *ec2.Descri
 	return &ec2.DescribeSecurityGroupsOutput{SecurityGroups: out}, nil
 }
 
+// withoutRules returns perms without the sources and destinations that
+// revoked names for the same protocol and ports. A permission it leaves with
+// none is dropped. It modifies neither argument: describe outputs and
+// recorded inputs share them.
+func withoutRules(perms, revoked []ec2types.IpPermission) []ec2types.IpPermission {
+	var out []ec2types.IpPermission
+	for _, p := range perms {
+		matched := false
+		for _, r := range revoked {
+			if aws.ToString(p.IpProtocol) != aws.ToString(r.IpProtocol) ||
+				aws.ToInt32(p.FromPort) != aws.ToInt32(r.FromPort) || aws.ToInt32(p.ToPort) != aws.ToInt32(r.ToPort) {
+				continue
+			}
+			matched = true
+			p.IpRanges = without(p.IpRanges, r.IpRanges, func(v ec2types.IpRange) string { return aws.ToString(v.CidrIp) })
+			p.Ipv6Ranges = without(p.Ipv6Ranges, r.Ipv6Ranges, func(v ec2types.Ipv6Range) string { return aws.ToString(v.CidrIpv6) })
+			p.PrefixListIds = without(p.PrefixListIds, r.PrefixListIds, func(v ec2types.PrefixListId) string { return aws.ToString(v.PrefixListId) })
+			p.UserIdGroupPairs = without(p.UserIdGroupPairs, r.UserIdGroupPairs, func(v ec2types.UserIdGroupPair) string { return aws.ToString(v.GroupId) })
+		}
+		if matched && len(p.IpRanges)+len(p.Ipv6Ranges)+len(p.PrefixListIds)+len(p.UserIdGroupPairs) == 0 {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// without returns the elements of have whose key no element of drop has.
+func without[T any](have, drop []T, key func(T) string) []T {
+	var out []T
+	for _, h := range have {
+		if !slices.ContainsFunc(drop, func(d T) bool { return key(d) == key(h) }) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 func (f *FakeEC2) RevokeSecurityGroupIngress(ctx context.Context, params *ec2.RevokeSecurityGroupIngressInput, optFns ...func(*ec2.Options)) (*ec2.RevokeSecurityGroupIngressOutput, error) {
 	f.store.mu.Lock()
 	defer f.store.mu.Unlock()
@@ -545,7 +606,7 @@ func (f *FakeEC2) RevokeSecurityGroupIngress(ctx context.Context, params *ec2.Re
 		return nil, err
 	}
 	if sg, ok := f.store.SecurityGroups[aws.ToString(params.GroupId)]; ok {
-		sg.IpPermissions = nil
+		sg.IpPermissions = withoutRules(sg.IpPermissions, params.IpPermissions)
 	}
 	return &ec2.RevokeSecurityGroupIngressOutput{Return: aws.Bool(true)}, nil
 }
@@ -558,7 +619,7 @@ func (f *FakeEC2) RevokeSecurityGroupEgress(ctx context.Context, params *ec2.Rev
 		return nil, err
 	}
 	if sg, ok := f.store.SecurityGroups[aws.ToString(params.GroupId)]; ok {
-		sg.IpPermissionsEgress = nil
+		sg.IpPermissionsEgress = withoutRules(sg.IpPermissionsEgress, params.IpPermissions)
 	}
 	return &ec2.RevokeSecurityGroupEgressOutput{Return: aws.Bool(true)}, nil
 }

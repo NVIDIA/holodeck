@@ -43,13 +43,19 @@ func notVerified(s *vpcScope, kind, id string) error {
 	return &unverifiedError{msg: fmt.Sprintf("%s %s was not verified as part of vpc %s", kind, id, s.vpc)}
 }
 
+// isUnverified reports whether err is a write the scope refused.
+func isUnverified(err error) bool {
+	var unverified *unverifiedError
+	return errors.As(err, &unverified)
+}
+
 // stopsCleanup reports whether err ends a VPC cleanup at the write that
 // returned it, where other write errors are only logged: a write the scope
 // refused, or one AWS denied. The cleanup then stops with what it did so
-// far, and a later run resumes from what is left.
+// far, and a later run resumes from what is left. A denied revoke of
+// security group rules does not end it (deleteSecurityGroups).
 func stopsCleanup(err error) bool {
-	var unverified *unverifiedError
-	if errors.As(err, &unverified) || isAccessDenied(err) {
+	if isUnverified(err) || isAccessDenied(err) {
 		return true
 	}
 	var apiErr smithy.APIError

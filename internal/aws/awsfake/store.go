@@ -175,6 +175,10 @@ type Store struct {
 	// still has a subnet association (StrictDependencies).
 	strictDependencies bool
 
+	// strictSecurityGroups makes DeleteSecurityGroup and DeleteVpc refuse one
+	// that is still in use (StrictSecurityGroups).
+	strictSecurityGroups bool
+
 	// strictLoadBalancers applies the ELBv2 delete rules (StrictLoadBalancers).
 	strictLoadBalancers bool
 
@@ -493,6 +497,18 @@ func (s *Store) StrictDependencies() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.strictDependencies = true
+}
+
+// StrictSecurityGroups makes two deletes fail with "DependencyViolation", as
+// the real API does: DeleteSecurityGroup while a rule of another security
+// group names the group, and DeleteVpc while the VPC still has a security
+// group other than the default one. It is opt-in: a rollback test of the aws
+// provider leaves another party's group in the VPC and expects the VPC's
+// delete to succeed.
+func (s *Store) StrictSecurityGroups() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictSecurityGroups = true
 }
 
 // StrictLoadBalancers makes the ELBv2 deletes follow the API reference:

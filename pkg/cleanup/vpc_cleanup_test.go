@@ -1101,9 +1101,10 @@ func TestCleanupRefusesUnprovenOwnership(t *testing.T) {
 // cleanup at that write, and a later cleanup, forced or not, deletes only
 // what is left of the environment and nothing of the other run's. EC2
 // denies with UnauthorizedOperation, Elastic Load Balancing with
-// AccessDenied.
-// Mutations: log a denied load balancer, internet gateway or VPC delete
-// instead of stopping -> its row writes past it -> RED; stop only on
+// AccessDenied. A denied revoke of security group rules is the exception
+// (TestCleanupGoesOnAfterDeniedRevoke).
+// Mutations: log a denied load balancer, security group, internet gateway
+// or VPC delete instead of stopping -> its row writes past it -> RED; stop only on
 // UnauthorizedOperation -> the "load balancer" row writes past it -> RED.
 func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
 	ec2Denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
@@ -1120,14 +1121,14 @@ func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
 		stopped, resumed func(e sweepEnv, lb string) []string
 	}{
 		{
-			name:   "security group egress",
-			method: "RevokeSecurityGroupEgress",
+			name:   "security group",
+			method: "DeleteSecurityGroup",
 			denied: ec2Denied,
 			want: func(e sweepEnv, _ string) string {
-				return fmt.Sprintf("failed to delete security groups: revoke egress rules of security group %s: %v", e.sg, ec2Denied)
+				return fmt.Sprintf("failed to delete security groups: delete security group %s: %v", e.sg, ec2Denied)
 			},
-			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e)[:3] },
-			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[2:] },
+			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e)[:2] },
+			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[1:] },
 		},
 		{
 			name:   "load balancer",
@@ -1149,8 +1150,8 @@ func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
 			want: func(e sweepEnv, _ string) string {
 				return fmt.Sprintf("failed to delete internet gateways: detach internet gateway %s: %v", e.igw, ec2Denied)
 			},
-			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e)[:7] },
-			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[6:] },
+			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e)[:5] },
+			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[4:] },
 		},
 		{
 			name:   "vpc",
@@ -1160,7 +1161,7 @@ func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
 				return fmt.Sprintf("failed to delete VPC: delete vpc %s: %v", e.vpc, ec2Denied)
 			},
 			stopped: func(e sweepEnv, _ string) []string { return fullDelete(e) },
-			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[8:] },
+			resumed: func(e sweepEnv, _ string) []string { return fullDelete(e)[6:] },
 		},
 	}
 	entries := map[string]func(c *cleanup.Cleaner, ctx context.Context, vpc string) error{
@@ -1195,6 +1196,366 @@ func TestCleanupStopsAtDeniedWriteAndResumes(t *testing.T) {
 			})
 		}
 	}
+}
+
+// namingRule returns one rule that allows all traffic with security group
+// id.
+func namingRule(id string) []ec2types.IpPermission {
+	return []ec2types.IpPermission{{IpProtocol: aws.String("-1"), UserIdGroupPairs: []ec2types.UserIdGroupPair{{GroupId: aws.String(id)}}}}
+}
+
+// peerGroup adds to e's VPC a security group of the same run with the
+// ingress rules ingress.
+func peerGroup(f *awsfake.Fake, e sweepEnv, id string, ingress []ec2types.IpPermission) *ec2types.SecurityGroup {
+	sg := &ec2types.SecurityGroup{
+		GroupId: aws.String(id), GroupName: aws.String("ci-main-" + id), VpcId: aws.String(e.vpc),
+		OwnerId: aws.String(sweepAccount), Tags: sweepTags(mainEnvName, "1"), IpPermissions: ingress,
+	}
+	f.Store.SecurityGroups[id] = sg
+	return sg
+}
+
+// TestCleanupGoesOnAfterDeniedRevoke: revoking the rules of a security group
+// only prepares its delete, so a caller who may not revoke them gets a
+// warning that names the group and the permission, and the cleanup deletes
+// the VPC. The revoke names only the references to other groups. Address
+// ranges, prefix lists and references of a group to itself cannot keep a
+// group from being deleted, so the rules of a single-node environment need
+// no revoke.
+// Mutations: stop at a denied egress or ingress revoke -> its rows return
+// the error -> RED; keep the address ranges, the prefix lists or the group's
+// own pair in the request, or drop its IpPermissions -> the "mixed" rows are
+// RED; count a group's own pair as a reference -> the first two rows are RED;
+// clear the described rules in place -> the "mixed" rows are RED.
+func TestCleanupGoesOnAfterDeniedRevoke(t *testing.T) {
+	ec2Denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
+	accessDenied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "denied"}
+	// mixed returns a rule that names the group itself, the default group,
+	// address ranges and a prefix list.
+	mixed := func(e sweepEnv) ec2types.IpPermission {
+		return ec2types.IpPermission{
+			IpProtocol: aws.String("tcp"), FromPort: aws.Int32(8080), ToPort: aws.Int32(8081),
+			IpRanges:         []ec2types.IpRange{{CidrIp: aws.String("192.0.2.0/24")}},
+			Ipv6Ranges:       []ec2types.Ipv6Range{{CidrIpv6: aws.String("2001:db8::/32")}},
+			PrefixListIds:    []ec2types.PrefixListId{{PrefixListId: aws.String("pl-1")}},
+			UserIdGroupPairs: []ec2types.UserIdGroupPair{{GroupId: aws.String(e.sg)}, {GroupId: aws.String(e.defaultSG)}},
+		}
+	}
+	mixedRevoked := func(e sweepEnv) []ec2types.IpPermission {
+		return []ec2types.IpPermission{{
+			IpProtocol: aws.String("tcp"), FromPort: aws.Int32(8080), ToPort: aws.Int32(8081),
+			UserIdGroupPairs: []ec2types.UserIdGroupPair{{GroupId: aws.String(e.defaultSG)}},
+		}}
+	}
+	tests := []struct {
+		name string
+		// rules changes the environment's security group, which has the
+		// rules of a single-node environment.
+		rules func(sg *ec2types.SecurityGroup, e sweepEnv)
+		// method is the revoke AWS denies. revoked is what it names, nil
+		// when the cleanup makes no revoke.
+		method  string
+		denied  error
+		revoked func(e sweepEnv) []ec2types.IpPermission
+	}{
+		{
+			name:   "single-node rules, egress denied",
+			method: "RevokeSecurityGroupEgress",
+			denied: ec2Denied,
+		},
+		{
+			name:   "single-node rules, ingress denied",
+			method: "RevokeSecurityGroupIngress",
+			denied: ec2Denied,
+		},
+		{
+			name: "mixed egress rule",
+			rules: func(sg *ec2types.SecurityGroup, e sweepEnv) {
+				sg.IpPermissionsEgress = append(sg.IpPermissionsEgress, mixed(e))
+			},
+			method:  "RevokeSecurityGroupEgress",
+			denied:  ec2Denied,
+			revoked: mixedRevoked,
+		},
+		{
+			name: "egress rule that names a group, AccessDenied",
+			rules: func(sg *ec2types.SecurityGroup, e sweepEnv) {
+				sg.IpPermissionsEgress = namingRule(e.defaultSG)
+			},
+			method:  "RevokeSecurityGroupEgress",
+			denied:  accessDenied,
+			revoked: func(e sweepEnv) []ec2types.IpPermission { return namingRule(e.defaultSG) },
+		},
+		{
+			name: "mixed ingress rule",
+			rules: func(sg *ec2types.SecurityGroup, e sweepEnv) {
+				sg.IpPermissions = append(sg.IpPermissions, mixed(e))
+			},
+			method:  "RevokeSecurityGroupIngress",
+			denied:  ec2Denied,
+			revoked: mixedRevoked,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictSecurityGroups()
+			env, foreign := seedSweep(t, f, nil)
+			writes := fullDelete(env)
+			var warnings []string
+			sg := f.Store.SecurityGroups[env.sg]
+			if tc.rules != nil {
+				tc.rules(sg, env)
+			}
+			if tc.revoked != nil {
+				writes = slices.Insert(writes, 1, tc.method+" "+env.sg)
+				direction := strings.ToLower(strings.TrimPrefix(tc.method, "RevokeSecurityGroup"))
+				warnings = []string{fmt.Sprintf("Failed to revoke %s rules for %s (ec2:%s): %v", direction, env.sg, tc.method, tc.denied)}
+			}
+			described, err := json.Marshal(sg)
+			require.NoError(t, err)
+			f.Store.FailNext(tc.method, tc.denied)
+			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()))
+			from := len(f.Store.CallLog())
+
+			msgs := stdoutMessages(t, func() { err = c.CleanupVPC(t.Context(), env.vpc) })
+
+			require.NoError(t, err)
+			assert.Equal(t, warnings, msgs)
+			assert.Equal(t, writes, writesSince(f, from))
+			if tc.revoked != nil {
+				assert.Equal(t, tc.revoked(env), revokedRules(t, f, tc.method, 0))
+			}
+			after, err := json.Marshal(sg)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(described), string(after))
+			assert.NotContains(t, f.Store.SecurityGroups, env.sg)
+			assert.NotContains(t, f.Store.Vpcs, env.vpc)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// revokedRules returns the rules that the request number i of the revoke
+// method names.
+func revokedRules(t *testing.T, f *awsfake.Fake, method string, i int) []ec2types.IpPermission {
+	t.Helper()
+	inputs := f.Store.Inputs(method)
+	require.Greater(t, len(inputs), i)
+	switch in := inputs[i].(type) {
+	case *ec2.RevokeSecurityGroupIngressInput:
+		return in.IpPermissions
+	case *ec2.RevokeSecurityGroupEgressInput:
+		return in.IpPermissions
+	}
+	require.Fail(t, "not a revoke: "+method)
+	return nil
+}
+
+// orderedEC2 lists the security groups named in order first, in that order.
+// The fake lists them in no fixed order.
+type orderedEC2 struct {
+	internalaws.EC2Client
+	order []string
+}
+
+func (c orderedEC2) DescribeSecurityGroups(ctx context.Context, in *ec2.DescribeSecurityGroupsInput,
+	opts ...func(*ec2.Options)) (*ec2.DescribeSecurityGroupsOutput, error) {
+	out, err := c.EC2Client.DescribeSecurityGroups(ctx, in, opts...)
+	if err != nil {
+		return nil, err
+	}
+	rank := func(sg ec2types.SecurityGroup) int {
+		if i := slices.Index(c.order, aws.ToString(sg.GroupId)); i >= 0 {
+			return i
+		}
+		return len(c.order)
+	}
+	slices.SortStableFunc(out.SecurityGroups, func(a, b ec2types.SecurityGroup) int { return rank(a) - rank(b) })
+	return out, nil
+}
+
+// TestCleanupDeletesOneWayReferencesInAnyOrder: when the references between
+// groups run one way, the groups can be deleted without a revoke, the one
+// with the rule first. With every revoke denied, the cleanup deletes the VPC
+// whatever order AWS lists the groups in, and does not report a group that a
+// later pass deleted.
+// Mutations: one pass over the groups, or only one more -> the "named first"
+// row keeps a group -> RED; log a DependencyViolation of a pass that is not
+// the last -> the "named first" row has more warnings -> RED.
+func TestCleanupDeletesOneWayReferencesInAnyOrder(t *testing.T) {
+	denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
+	// sg-far names sg-near, which names the environment's group.
+	const near, far = "sg-near", "sg-far"
+	tests := []struct {
+		name    string
+		order   func(e sweepEnv) []string
+		deletes func(e sweepEnv) []string
+	}{
+		{
+			name:    "named first",
+			order:   func(e sweepEnv) []string { return []string{e.sg, near, far} },
+			deletes: func(e sweepEnv) []string { return []string{e.sg, near, far, e.sg, near, e.sg} },
+		},
+		{
+			name:    "naming first",
+			order:   func(e sweepEnv) []string { return []string{far, near, e.sg} },
+			deletes: func(e sweepEnv) []string { return []string{far, near, e.sg} },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictSecurityGroups()
+			env, foreign := seedSweep(t, f, nil)
+			peerGroup(f, env, near, namingRule(env.sg))
+			peerGroup(f, env, far, namingRule(near))
+			f.Store.FailNext("RevokeSecurityGroupIngress", denied)
+			f.Store.FailNext("RevokeSecurityGroupIngress", denied)
+			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()),
+				cleanup.WithEC2Client(orderedEC2{EC2Client: f.EC2, order: tc.order(env)}))
+
+			var err error
+			msgs := stdoutMessages(t, func() { err = c.CleanupVPC(t.Context(), env.vpc) })
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{
+				fmt.Sprintf("Failed to revoke ingress rules for %s (ec2:RevokeSecurityGroupIngress): %v", near, denied),
+				fmt.Sprintf("Failed to revoke ingress rules for %s (ec2:RevokeSecurityGroupIngress): %v", far, denied),
+			}, msgs)
+			assert.Equal(t, tc.deletes(env), groupDeletes(f))
+			assert.NotContains(t, f.Store.Vpcs, env.vpc)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// groupDeletes returns the group of each DeleteSecurityGroup request, in
+// call order.
+func groupDeletes(f *awsfake.Fake) []string {
+	var ids []string
+	for _, in := range f.Store.Inputs("DeleteSecurityGroup") {
+		ids = append(ids, writeTarget(in))
+	}
+	return ids
+}
+
+// TestCleanupRetriesOnlyBlockedGroups: a group delete that fails with
+// anything but DependencyViolation is logged and not tried again, though the
+// same pass deleted another group. A denied delete stops the cleanup, which
+// still reports the group that was blocked before it.
+// Mutations: try every failed group again -> the first row has a third delete
+// -> RED; return at a denied delete without the blocked groups -> the second
+// row has no warning -> RED.
+func TestCleanupRetriesOnlyBlockedGroups(t *testing.T) {
+	const peer = "sg-peer"
+	failed := &smithy.GenericAPIError{Code: "InternalError", Message: "injected"}
+	blocked := &smithy.GenericAPIError{Code: "DependencyViolation", Message: "injected"}
+	denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "injected"}
+	tests := []struct {
+		name string
+		// errs are the errors of the first deletes, nil for one that works.
+		errs     []error
+		wantErr  func(e sweepEnv) string
+		warnings func(e sweepEnv) []string
+	}{
+		{
+			name: "other error",
+			errs: []error{failed, nil},
+			wantErr: func(e sweepEnv) string {
+				return "failed to delete VPC: failed to delete VPC " + e.vpc + " after 3 attempts"
+			},
+			warnings: func(e sweepEnv) []string {
+				inUse := "DependencyViolation: The vpc '" + e.vpc + "' has dependencies and cannot be deleted"
+				return []string{
+					fmt.Sprintf("Failed to delete security group %s: %v", e.sg, failed),
+					fmt.Sprintf("Failed to delete VPC %s (attempt 1/3): %s. Retrying in 30s...", e.vpc, inUse),
+					fmt.Sprintf("Failed to delete VPC %s (attempt 2/3): %s. Retrying in 30s...", e.vpc, inUse),
+				}
+			},
+		},
+		{
+			name: "denied after a blocked one",
+			errs: []error{blocked, denied},
+			wantErr: func(sweepEnv) string {
+				return fmt.Sprintf("failed to delete security groups: delete security group %s: %v", peer, denied)
+			},
+			warnings: func(e sweepEnv) []string {
+				return []string{fmt.Sprintf("Failed to delete security group %s: %v", e.sg, blocked)}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictSecurityGroups()
+			env, foreign := seedSweep(t, f, nil)
+			peerGroup(f, env, peer, nil)
+			for _, err := range tc.errs {
+				f.Store.FailNext("DeleteSecurityGroup", err)
+			}
+			c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()),
+				cleanup.WithEC2Client(orderedEC2{EC2Client: f.EC2, order: []string{env.sg, peer}}))
+
+			var err error
+			msgs := stdoutMessages(t, func() { err = c.CleanupVPC(t.Context(), env.vpc) })
+
+			require.EqualError(t, err, tc.wantErr(env))
+			assert.Equal(t, tc.warnings(env), msgs)
+			assert.Equal(t, []string{env.sg, peer}, groupDeletes(f))
+			assert.Contains(t, f.Store.SecurityGroups, env.sg)
+			requireIntact(t, f, foreign)
+		})
+	}
+}
+
+// TestCleanupReportsGroupsADeniedRevokeKeeps: two security groups whose
+// rules name each other cannot be deleted while the revoke is denied. The
+// cleanup deletes the third group, warns once about each of the two and fails
+// at the VPC, which still holds them, touches nothing of the other run's, and
+// a later cleanup with the permission deletes the rest.
+// Mutations: stop at a denied revoke -> the error is the revoke's -> RED;
+// revoke no egress rules that name a group, or name no rule in the request ->
+// the later cleanup fails too -> RED; log a blocked group at each pass ->
+// more warnings -> RED.
+func TestCleanupReportsGroupsADeniedRevokeKeeps(t *testing.T) {
+	denied := &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "You are not authorized to perform this operation."}
+	f := awsfake.New()
+	f.Store.StrictSecurityGroups()
+	env, foreign := seedSweep(t, f, nil)
+	const peer, free = "sg-peer", "sg-free"
+	peerGroup(f, env, peer, nil).IpPermissionsEgress = namingRule(env.sg)
+	peerGroup(f, env, free, nil)
+	f.Store.SecurityGroups[env.sg].IpPermissionsEgress = namingRule(peer)
+	f.Store.FailNext("RevokeSecurityGroupEgress", denied)
+	f.Store.FailNext("RevokeSecurityGroupEgress", denied)
+	c := newSweepCleaner(t, f, serveGitHub(t, finishedRun()))
+
+	var err error
+	msgs := stdoutMessages(t, func() { err = c.CleanupVPC(t.Context(), env.vpc) })
+
+	require.EqualError(t, err, "failed to delete VPC: failed to delete VPC "+env.vpc+" after 3 attempts")
+	vpcInUse := "DependencyViolation: The vpc '" + env.vpc + "' has dependencies and cannot be deleted"
+	assert.ElementsMatch(t, []string{
+		fmt.Sprintf("Failed to revoke egress rules for %s (ec2:RevokeSecurityGroupEgress): %v", env.sg, denied),
+		fmt.Sprintf("Failed to revoke egress rules for %s (ec2:RevokeSecurityGroupEgress): %v", peer, denied),
+		fmt.Sprintf("Failed to delete security group %[1]s: DependencyViolation: resource %[1]s has a dependent object", env.sg),
+		fmt.Sprintf("Failed to delete security group %[1]s: DependencyViolation: resource %[1]s has a dependent object", peer),
+		fmt.Sprintf("Failed to delete VPC %s (attempt 1/3): %s. Retrying in 30s...", env.vpc, vpcInUse),
+		fmt.Sprintf("Failed to delete VPC %s (attempt 2/3): %s. Retrying in 30s...", env.vpc, vpcInUse),
+	}, msgs)
+	assert.Contains(t, f.Store.Vpcs, env.vpc)
+	assert.Contains(t, f.Store.SecurityGroups, env.sg)
+	assert.Contains(t, f.Store.SecurityGroups, peer)
+	assert.NotContains(t, f.Store.SecurityGroups, free)
+	requireIntact(t, f, foreign)
+
+	require.NoError(t, c.CleanupVPC(t.Context(), env.vpc))
+
+	assert.NotContains(t, f.Store.Vpcs, env.vpc)
+	assert.NotContains(t, f.Store.SecurityGroups, env.sg)
+	assert.NotContains(t, f.Store.SecurityGroups, peer)
+	requireIntact(t, f, foreign)
 }
 
 // TestCleanupDeletesClusterMadeSecurityGroup: a security group that
@@ -1289,7 +1650,16 @@ func (c plantingEC2) TerminateInstances(ctx context.Context, in *ec2.TerminateIn
 // TestDeleteVPCResourcesRefusesUnverifiedTarget: a resource that appears in
 // the VPC after the cleanup checked it is not written to: the cleanup stops
 // at it, before deleting the VPC.
+// Mutation: log a refused revoke like a denied one -> the two "rule" rows
+// stop only at the delete -> RED.
 func TestDeleteVPCResourcesRefusesUnverifiedTarget(t *testing.T) {
+	plantGroup := func(f *awsfake.Fake, e sweepEnv, ingress, egress []ec2types.IpPermission) {
+		f.Store.SecurityGroups["sg-planted"] = &ec2types.SecurityGroup{
+			GroupId: aws.String("sg-planted"), GroupName: aws.String("planted"), VpcId: aws.String(e.vpc),
+			Tags:          withTag(sweepTags(mainEnvName, "1"), "GitHubRunId", "5151"),
+			IpPermissions: ingress, IpPermissionsEgress: egress,
+		}
+	}
 	tests := []struct {
 		name   string
 		target string
@@ -1300,17 +1670,29 @@ func TestDeleteVPCResourcesRefusesUnverifiedTarget(t *testing.T) {
 			name:   "security group",
 			target: "sg-planted",
 			plant: func(f *awsfake.Fake, e sweepEnv) {
-				f.Store.SecurityGroups["sg-planted"] = &ec2types.SecurityGroup{
-					GroupId: aws.String("sg-planted"), GroupName: aws.String("planted"), VpcId: aws.String(e.vpc),
-					Tags: withTag(sweepTags(mainEnvName, "1"), "GitHubRunId", "5151"),
-					IpPermissions: []ec2types.IpPermission{{
-						IpProtocol: aws.String("tcp"), FromPort: aws.Int32(443), ToPort: aws.Int32(443),
-						IpRanges: []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
-					}},
-				}
+				open := []ec2types.IpPermission{{IpProtocol: aws.String("-1"), IpRanges: []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}}}}
+				plantGroup(f, e, open, open)
 			},
 			want: func(e sweepEnv) string {
+				return "failed to delete security groups: delete security group sg-planted: " +
+					"security group sg-planted was not verified as part of vpc " + e.vpc
+			},
+		},
+		{
+			name:   "security group with an ingress rule that names a group",
+			target: "sg-planted",
+			plant:  func(f *awsfake.Fake, e sweepEnv) { plantGroup(f, e, namingRule(e.sg), nil) },
+			want: func(e sweepEnv) string {
 				return "failed to delete security groups: revoke ingress rules of security group sg-planted: " +
+					"security group sg-planted was not verified as part of vpc " + e.vpc
+			},
+		},
+		{
+			name:   "security group with an egress rule that names a group",
+			target: "sg-planted",
+			plant:  func(f *awsfake.Fake, e sweepEnv) { plantGroup(f, e, nil, namingRule(e.sg)) },
+			want: func(e sweepEnv) string {
+				return "failed to delete security groups: revoke egress rules of security group sg-planted: " +
 					"security group sg-planted was not verified as part of vpc " + e.vpc
 			},
 		},

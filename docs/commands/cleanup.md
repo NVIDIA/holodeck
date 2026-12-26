@@ -201,6 +201,21 @@ they needed before EKS support, and also `ec2:DeleteNetworkInterface` for the
 network interfaces in state `available`, `sts:GetCallerIdentity`, and
 `elasticloadbalancing:DescribeTags` for the load balancer and target group
 tags. When a delete is denied, the cleanup of that VPC stops with the error.
+
+`ec2:RevokeSecurityGroupIngress` and `ec2:RevokeSecurityGroupEgress` are needed
+only when security groups in the VPC name each other in their rules, as the
+control-plane and worker groups of a multinode environment do, because AWS does
+not delete a group that a rule of another group names. The cleanup revokes only
+the references to other groups. Rules for address ranges or prefix lists, such
+as the default allow-all egress rule, and references of a group to itself keep
+no group from being deleted and are not revoked. When a revoke is denied, the
+cleanup warns, naming the group and the permission, and goes on to delete the
+groups. References in one direction do not stop it: it deletes the group with
+the rule first, then the group that the rule names. Groups that name each other
+stay, and the cleanup of that VPC fails at the VPC. To finish it, grant the
+permission that the warning names, or have the rules that name the other group
+removed, and run the cleanup again.
+
 The EKS and IAM read actions
 below are optional: without them the cleanup warns and cleans as before; with
 them it also tears down the EKS clusters in each VPC, and the GitHub Action
