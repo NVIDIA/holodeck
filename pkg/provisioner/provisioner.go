@@ -64,7 +64,7 @@ type Provisioner struct {
 	transport Transport
 	dialer    *sshutil.Dialer
 	sshConfig *v1alpha1.SSHConfig
-	secrets   []string // replaced in the output of provision
+	secrets   []string // replaced in the output of runScript
 
 	log *logger.FunLogger
 }
@@ -115,7 +115,7 @@ func New(log *logger.FunLogger, keyPath, userName, hostUrl string, opts ...Optio
 // ensureClient guarantees p.Client is a live SSH connection. A live client is
 // reused (cheap NewSession liveness probe); a dead one is closed and re-dialed
 // through p.transport. This is the reuse-with-heal primitive shared by New,
-// provision, and waitForNodeReboot.
+// newSession, and waitForNodeReboot.
 func (p *Provisioner) ensureClient(ctx context.Context) error {
 	if p.Client != nil {
 		if sess, err := p.Client.NewSession(); err == nil {
@@ -131,6 +131,37 @@ func (p *Provisioner) ensureClient(ctx context.Context) error {
 	}
 	p.Client = client
 	return nil
+}
+
+// newSession opens the channel for one command. If that fails on a connection kept
+// from an earlier command, it reconnects once. No command has started by then, so
+// none can run twice.
+func (p *Provisioner) newSession(ctx context.Context) (*ssh.Session, error) {
+	if client := p.Client; client != nil {
+		// On a connection that went silent, NewSession would block until TCP
+		// gives up. Closing the client ends it on a direct connection. Through a
+		// bastion it does not: that close waits for an answer from the bastion,
+		// so NewSession still blocks when the path to the bastion is silent.
+		timeout := p.dialer.Timeouts.Handshake
+		if timeout <= 0 {
+			timeout = sshutil.DefaultHandshakeTimeout
+		}
+		timer := time.AfterFunc(timeout, func() { _ = client.Close() })
+		session, err := client.NewSession()
+		if timer.Stop() && err == nil {
+			return session, nil
+		}
+		_ = client.Close()
+		p.Client = nil
+	}
+	if err := p.ensureClient(ctx); err != nil {
+		return nil, err
+	}
+	session, err := p.Client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create session: %w", err)
+	}
+	return session, nil
 }
 
 // Close tears down the resources the provisioner owns: the SSH client and the
@@ -304,17 +335,16 @@ func (p *Provisioner) startError(command string, err error) error {
 }
 
 func (p *Provisioner) provision() error {
+	return p.runScript(p.tpl.String())
+}
+
+// runScript runs script on the node and copies its output to stdout.
+func (p *Provisioner) runScript(script string) error {
 	// Reuse a live connection, heal a dropped one (resetConnection between
 	// dependencies force-refreshes by nil-ing p.Client, which makes this re-dial).
-	//nolint:contextcheck // Run/provision have no ctx parameter (follow-up); Background is the adoption boundary.
-	if err := p.ensureClient(context.Background()); err != nil {
-		return err
-	}
-
-	// Create a session
-	session, err := p.Client.NewSession()
+	session, err := p.newSession(context.Background())
 	if err != nil {
-		return fmt.Errorf("failed to create session: %w", err)
+		return err
 	}
 	defer func() { _ = session.Close() }()
 
@@ -336,8 +366,6 @@ func (p *Provisioner) provision() error {
 			_, _ = io.Copy(io.Discard, reader) // the script must not block on its output
 		}
 	}()
-
-	script := p.tpl.String()
 
 	// run the script
 	if err = session.Start(script); err != nil {

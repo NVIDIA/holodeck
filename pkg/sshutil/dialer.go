@@ -274,15 +274,25 @@ func expandPath(p string) (string, error) {
 	return filepath.Join(home, p[2:]), nil
 }
 
-// startKeepalive sends periodic keepalive@holodeck requests; the goroutine
-// self-terminates when the client connection closes.
+// startKeepalive sends periodic keepalive@holodeck requests; its goroutines
+// self-terminate when the client connection closes.
 func startKeepalive(client *ssh.Client, interval time.Duration) {
+	closed := make(chan struct{})
+	go func() {
+		_ = client.Wait()
+		close(closed)
+	}()
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for range ticker.C {
-			if _, _, err := client.SendRequest("keepalive@holodeck", true, nil); err != nil {
+		for {
+			select {
+			case <-closed:
 				return
+			case <-ticker.C:
+				if _, _, err := client.SendRequest("keepalive@holodeck", true, nil); err != nil {
+					return
+				}
 			}
 		}
 	}()

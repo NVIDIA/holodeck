@@ -44,6 +44,8 @@ type Server struct {
 	execOutput  string
 	exec        ExecHandler
 	refuse      func(command string) bool
+	lateReply   bool
+	sessions    int
 	forwarding  bool
 	sftp        bool
 	keepalives  atomic.Int32
@@ -69,6 +71,14 @@ func WithExec(h ExecHandler) Option { return func(srv *Server) { srv.exec = h } 
 func WithExecRefusal(refuse func(command string) bool) Option {
 	return func(srv *Server) { srv.refuse = refuse }
 }
+
+// WithLateExecReply confirms an exec request only when its handler returns, so the
+// handler can end the connection while the client still waits to start.
+func WithLateExecReply() Option { return func(srv *Server) { srv.lateReply = true } }
+
+// WithSessionLimit refuses every session channel after the first n on each
+// connection. A negative n refuses all of them.
+func WithSessionLimit(n int) Option { return func(srv *Server) { srv.sessions = n } }
 
 // WithForwarding enables direct-tcpip channel forwarding (bastion behavior).
 func WithForwarding() Option { return func(srv *Server) { srv.forwarding = true } }
@@ -176,9 +186,14 @@ func (s *Server) handleConn(nConn net.Conn, cfg *ssh.ServerConfig) {
 		return
 	}
 	go s.handleGlobalRequests(reqs)
+	sessions := 0
 	for newCh := range chans {
 		switch newCh.ChannelType() {
 		case "session":
+			if sessions++; s.sessions != 0 && sessions > s.sessions {
+				_ = newCh.Reject(ssh.ResourceShortage, "session limit reached")
+				continue
+			}
 			ch, chReqs, err := newCh.Accept()
 			if err != nil {
 				continue
@@ -222,11 +237,14 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			if s.exec == nil {
 				_, _ = io.WriteString(ch, s.execOutput)
 			}
-			if req.WantReply {
+			if req.WantReply && !s.lateReply {
 				_ = req.Reply(true, nil)
 			}
 			if s.exec != nil {
 				status = s.exec(p.Command, ch, ch.Stderr())
+			}
+			if req.WantReply && s.lateReply {
+				_ = req.Reply(true, nil)
 			}
 			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{status}))
 			_ = ch.Close()

@@ -63,6 +63,8 @@ You can now join any number of control-plane nodes running the following command
 // clusterPhase names the provisioning step a remote command belongs to.
 func clusterPhase(command string) string {
 	switch {
+	case strings.Contains(command, `COMPONENT="docker"`):
+		return "docker"
 	case strings.Contains(command, `COMPONENT="kubernetes-prereq"`):
 		return "prereq"
 	case strings.Contains(command, `COMPONENT="kubernetes-kubeadm-init"`):
@@ -81,6 +83,7 @@ func clusterPhase(command string) string {
 // testNode is a synthetic cluster node that records the commands it is sent.
 type testNode struct {
 	NodeInfo
+	on       map[string]sshtest.ExecHandler // answers for some phases
 	mu       sync.Mutex
 	commands []string
 }
@@ -117,6 +120,9 @@ func newTestCluster(t *testing.T, ha bool, credentials string, onJoin sshtest.Ex
 			n.mu.Lock()
 			n.commands = append(n.commands, command)
 			n.mu.Unlock()
+			if answer := n.on[clusterPhase(command)]; answer != nil {
+				return answer(command, stdout, stderr)
+			}
 			switch clusterPhase(command) {
 			case "init":
 				_, _ = io.WriteString(stdout, kubeadmInitOutput)
