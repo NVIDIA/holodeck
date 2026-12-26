@@ -36,6 +36,7 @@ jobs:
         shell: bash
         env:
           AWS_REGION: ${{ matrix.aws-region }}
+          GH_TOKEN: ${{ github.token }} # reads the workflow run of a VPC with no instance
         run: |
           # 6h floor: the cron is 12-hourly, so a true leak is still removed within about 18h.
           vpcs=$(bash scripts/select-stale-vpcs.sh 6)

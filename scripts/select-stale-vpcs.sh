@@ -18,12 +18,22 @@
 # Prints, space-separated on stdout, the IDs of the VPCs in $AWS_REGION
 # tagged Project=holodeck, Environment=cicd, a non-empty GitHubRepository and
 # a non-empty GitHubRunId that hold no EKS cluster created and no
-# non-terminated instance launched less than <min-age-hours> ago. A VPC with
-# neither is a leak and is selected. A VPC without the two GitHub tags was not
-# created by a GitHub Actions run and is never selected. Skipped VPCs are
-# logged on stderr. The EKS clusters are listed only when there is a VPC to
-# check; a cluster deleted between list-clusters and describe-cluster is
-# skipped.
+# non-terminated instance launched less than <min-age-hours> ago. A VPC
+# without the two GitHub tags was not created by a GitHub Actions run and is
+# never selected. Skipped VPCs are logged on stderr. The EKS clusters are
+# listed only when there is a VPC to check; a cluster deleted between
+# list-clusters and describe-cluster is skipped.
+#
+# A VPC with no non-terminated instance is a leak, or belongs to a run that has
+# not launched its instance yet. AWS does not say when a VPC was created, so
+# gh reads the status of the workflow run that the tags name:
+#   completed               the VPC is selected
+#   any other status        it is skipped
+#   not found               it is selected, with a line on stderr: the run was
+#                           deleted, or the token cannot see its repository
+#   not read, or bad tags   it is skipped, with a ::warning:: line on stderr
+# gh takes its token from GH_TOKEN.
+#
 # When list-clusters fails with AccessDeniedException, one warning is
 # printed on stderr and the VPCs are selected by their instances alone.
 #
@@ -72,6 +82,30 @@ created_epoch() {
 	to_epoch "$ts"
 }
 
+# run_over <vpc> <repository> <run-id>: returns 0 when the workflow run that
+# made <vpc> no longer uses it, as far as GitHub says; or says why not on
+# stderr and returns 1.
+run_over() {
+	local vpc=$1 repo=$2 run_id=$3 status
+	if [[ ! $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || /$repo/ == */./* || /$repo/ == */../* ||
+		! $run_id =~ ^[1-9][0-9]*$ ]]; then
+		echo "::warning::skip $vpc: no instance, and its tags name no GitHub run: '$repo' '$run_id'" >&2
+		return 1
+	fi
+	if ! status=$(gh api "repos/$repo/actions/runs/$run_id" --jq .status 2>"$errfile"); then
+		if grep -qF '(HTTP 404)' "$errfile"; then
+			echo "select-stale-vpcs: GitHub run $run_id of $repo not found; selecting $vpc, which has no instance" >&2
+			return 0
+		fi
+		echo "::warning::skip $vpc: no instance, and cannot read GitHub run $run_id of $repo: $(head -n 1 "$errfile")" >&2
+		return 1
+	fi
+	if [[ $status != completed ]]; then
+		echo "skip $vpc: no instance, and GitHub run $run_id of $repo is $status" >&2
+		return 1
+	fi
+}
+
 if [[ $# -ne 1 || ! $1 =~ ^[1-9][0-9]*$ ]]; then
 	die 2 "usage: select-stale-vpcs.sh <min-age-hours>"
 fi
@@ -87,17 +121,19 @@ if [[ ! $now =~ ^[1-9][0-9]*$ ]]; then
 	die 2 "HOLODECK_NOW_EPOCH is not an epoch: '$now'"
 fi
 
-if ! vpc_ids=$(aws ec2 describe-vpcs --region "$AWS_REGION" \
+# One "<vpc> <GitHubRepository> <GitHubRunId>" line, tab-separated, per VPC.
+if ! vpcs=$(aws ec2 describe-vpcs --region "$AWS_REGION" \
 	--filters "Name=tag:Project,Values=holodeck" "Name=tag:Environment,Values=cicd" \
 	"Name=tag:GitHubRepository,Values=?*" "Name=tag:GitHubRunId,Values=?*" \
-	--query "Vpcs[].VpcId" --output text); then
+	--query "Vpcs[].[VpcId,Tags[?Key=='GitHubRepository']|[0].Value,Tags[?Key=='GitHubRunId']|[0].Value]" \
+	--output text); then
 	die 3 "aws ec2 describe-vpcs failed in $AWS_REGION"
 fi
 
 # young_clusters holds one "<vpc> <name> <createdAt>" line, tab-separated,
 # per EKS cluster created less than <min-age-hours> ago.
 young_clusters=""
-if [[ -n $vpc_ids ]]; then
+if [[ -n $vpcs ]]; then
 	errfile=$(mktemp)
 	trap 'rm -f "$errfile"' EXIT
 	# A principal without eks:ListClusters cannot see EKS: holodeck is open
@@ -135,7 +171,8 @@ if [[ -n $vpc_ids ]]; then
 fi
 
 selected=""
-for vpc in $vpc_ids; do
+while IFS=$'\t' read -r vpc repo run_id <&3; do
+	[[ -n $vpc ]] || continue
 	young=""
 	while IFS=$'\t' read -r cluster_vpc name created_at; do
 		if [[ $cluster_vpc == "$vpc" ]]; then
@@ -163,10 +200,10 @@ for vpc in $vpc_ids; do
 
 	if [[ -n $young ]]; then
 		echo "skip $vpc: $young, younger than ${min_age_hours}h" >&2
-	else
+	elif [[ -n $instances ]] || run_over "$vpc" "$repo" "$run_id"; then
 		selected="${selected:+$selected }$vpc"
 	fi
-done
+done 3<<<"$vpcs"
 
 if [[ -n $selected ]]; then
 	printf '%s\n' "$selected"

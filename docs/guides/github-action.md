@@ -307,7 +307,8 @@ For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
 leaves the rest of that VPC in place. It does not check the cluster's age, so
 pass only VPCs you mean to delete: Holodeck's periodic workflow selects them
 with `scripts/select-stale-vpcs.sh`, which skips a VPC whose cluster is younger
-than the hours it is given.
+than the hours it is given, and a VPC with no instance whose GitHub Actions run
+is not completed.
 
 After the VPCs, and also when one failed, the action deletes the IAM roles
 under `/holodeck/`, tagged for the cleanup's region, whose EKS cluster no
@@ -342,7 +343,11 @@ The stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
 `aws eks list-clusters` and `aws eks describe-cluster` too. When
 `eks:ListClusters` is denied, it warns and selects VPCs by their instances
 alone, as before EKS support; any other failure of either call exits 3 and
-selects no VPC.
+selects no VPC. For a VPC with no instance it also reads the GitHub Actions run
+that the VPC's tags name, with `gh` and the token in `GH_TOKEN`, which needs
+`permissions: actions: read`. It selects the VPC when the run is completed or
+not found. When it cannot read the run for another reason, it keeps the VPC
+with a warning.
 
 ## Tips
 

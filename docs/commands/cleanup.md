@@ -247,7 +247,10 @@ stale-VPC selector (`scripts/select-stale-vpcs.sh`) runs
 `aws eks list-clusters` and `aws eks describe-cluster`. When
 `eks:ListClusters` is denied, it warns on stderr and selects VPCs by their
 instances alone, as before EKS support; any other failure of either call
-exits 3 and selects no VPC.
+exits 3 and selects no VPC. It also skips a VPC with no instance while the
+GitHub Actions run that its tags name is not completed. The
+[GitHub Action guide](../guides/github-action.md) says what it does when it
+cannot read that run.
 
 ## Notes
 

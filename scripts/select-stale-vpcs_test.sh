@@ -13,9 +13,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Tests for select-stale-vpcs.sh. A PATH-shim `aws` stub serves canned
-# describe-vpcs, describe-instances, eks list-clusters and eks
-# describe-cluster text, and logs every call; no AWS call is ever made.
+# Tests for select-stale-vpcs.sh. PATH-shim `aws` and `gh` stubs serve canned
+# describe-vpcs, describe-instances, eks list-clusters, eks describe-cluster
+# and workflow run text, and log every call; no AWS or GitHub call is ever
+# made.
 #
 # Needs GNU date (as on the Linux CI runners). On macOS, put a `date` shim
 # that execs gdate first on PATH.
@@ -48,7 +49,7 @@ set -euo pipefail
 args="$*"
 printf '%s\n' "$args" >>"$FIXTURES/calls"
 case "$args" in
-"ec2 describe-vpcs --region us-west-2 --filters Name=tag:Project,Values=holodeck Name=tag:Environment,Values=cicd Name=tag:GitHubRepository,Values=?* Name=tag:GitHubRunId,Values=?* --query Vpcs[].VpcId --output text")
+"ec2 describe-vpcs --region us-west-2 --filters Name=tag:Project,Values=holodeck Name=tag:Environment,Values=cicd Name=tag:GitHubRepository,Values=?* Name=tag:GitHubRunId,Values=?* --query Vpcs[].[VpcId,Tags[?Key=='GitHubRepository']|[0].Value,Tags[?Key=='GitHubRunId']|[0].Value] --output text")
 	f="$FIXTURES/vpcs"
 	;;
 "ec2 describe-instances --region us-west-2 --filters Name=vpc-id,Values="*" Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down --query Reservations[].Instances[].[InstanceId,LaunchTime] --output text")
@@ -83,12 +84,40 @@ if [[ ! -f "$f" ]]; then
 fi
 cat "$f"
 STUB
-chmod +x "$WORK/bin/aws"
-
-if [[ "$(PATH="$WORK/bin:$PATH" command -v aws)" != "$WORK/bin/aws" ]]; then
-	echo "FATAL: aws stub is not first on PATH" >&2
+cat >"$WORK/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+# Fake gh. Appends "gh " and each call's arguments to $FIXTURES/calls and
+# serves $FIXTURES/run-<id>, the status of that workflow run. A sibling
+# <file>.stderr makes the call fail as gh does for an HTTP error: the answer's
+# JSON on stdout, that text on stderr, rc 1. Any other call is rejected with
+# rc 97.
+set -euo pipefail
+args="$*"
+printf 'gh %s\n' "$args" >>"$FIXTURES/calls"
+if [[ ! $args =~ ^api\ repos/[^/\ ]+/[^/\ ]+/actions/runs/([^/\ ]+)\ --jq\ \.status$ ]]; then
+	echo "gh stub: unexpected call: $args" >&2
+	exit 97
+fi
+f="$FIXTURES/run-${BASH_REMATCH[1]}"
+if [[ -f "$f.stderr" ]]; then
+	printf '{"message":"simulated failure"}'
+	cat "$f.stderr" >&2
 	exit 1
 fi
+if [[ ! -f "$f" ]]; then
+	echo "gh stub: no fixture $f" >&2
+	exit 98
+fi
+cat "$f"
+STUB
+chmod +x "$WORK/bin/aws" "$WORK/bin/gh"
+
+for tool in aws gh; do
+	if [[ "$(PATH="$WORK/bin:$PATH" command -v "$tool")" != "$WORK/bin/$tool" ]]; then
+		echo "FATAL: $tool stub is not first on PATH" >&2
+		exit 1
+	fi
+done
 
 pass=0
 fail=0
@@ -96,22 +125,37 @@ rc=0
 FIX=""
 
 # new_fixtures: a new fixture directory whose eks list-clusters lists no
-# cluster.
+# cluster, and whose workflow run 101 is completed.
 new_fixtures() {
 	FIX=$(mktemp -d "$WORK/fix.XXXXXX")
 	: >"$FIX/clusters"
+	run_status 101 completed
 }
 
-# vpcs <id>...: describe-vpcs text output (one tab-separated line, or empty).
+# vpcs <id>...: describe-vpcs text output (one line per VPC, or empty), each
+# VPC tagged with run 101 of o/r.
 vpcs() {
-	if [[ $# -eq 0 ]]; then
-		: >"$FIX/vpcs"
-	else
-		(
-			IFS=$'\t'
-			printf '%s\n' "$*"
-		) >"$FIX/vpcs"
-	fi
+	: >"$FIX/vpcs"
+	while [[ $# -gt 0 ]]; do
+		vpc_of_run "$1" o/r 101
+		shift
+	done
+}
+
+# vpc_of_run <vpc> <repository> <run-id>: adds a VPC with those tags to the
+# describe-vpcs text output.
+vpc_of_run() {
+	printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$FIX/vpcs"
+}
+
+# run_status <run-id> <status>: the GitHub API's status of that workflow run.
+run_status() {
+	printf '%s\n' "$2" >"$FIX/run-$1"
+}
+
+# run_fails <run-id> <stderr>: gh cannot read that run and prints <stderr>.
+run_fails() {
+	printf '%s\n' "$2" >"$FIX/run-$1.stderr"
 }
 
 # instances <vpc> [<instance-id> <launch-time>]...: describe-instances text output.
@@ -238,12 +282,81 @@ instances vpc-0b2 i-0b2 "$T_7H"
 run_default
 check old_7h_selected 0 "vpc-0b2" ""
 
-# A VPC with no live instance is a leak: selected.
+# A VPC with no live instance whose workflow run is completed is a leak:
+# selected.
 new_fixtures
 vpcs vpc-0c3
 instances vpc-0c3
 run_default
-check no_instances_selected 0 "vpc-0c3" ""
+check no_instances_selected 0 "vpc-0c3" "" "gh api repos/o/r/actions/runs/101 --jq .status"
+
+# While the workflow run is in progress, a VPC with no live instance may be
+# one whose instance is not launched yet: not selected.
+new_fixtures
+vpc_of_run vpc-0c3 o/r 102
+instances vpc-0c3
+run_status 102 in_progress
+run_default
+check_only_stderr no_instances_run_in_progress_skipped 0 "" "skip vpc-0c3: no instance, and GitHub run 102 of o/r is in_progress"
+
+# Every status but completed keeps the VPC, as a rerun that waits for a runner.
+new_fixtures
+vpc_of_run vpc-0c3 o/r 102
+instances vpc-0c3
+run_status 102 queued
+run_default
+check_only_stderr no_instances_run_queued_skipped 0 "" "skip vpc-0c3: no instance, and GitHub run 102 of o/r is queued"
+
+# Each VPC goes by its own run, of its own repository.
+new_fixtures
+vpc_of_run vpc-0c3 o/r 102
+vpc_of_run vpc-0d4 o/other.repo 103
+instances vpc-0c3
+instances vpc-0d4
+run_status 102 in_progress
+run_status 103 completed
+run_default
+check own_run_decides 0 "vpc-0d4" "skip vpc-0c3: no instance, and GitHub run 102 of o/r is in_progress" "gh api repos/o/other.repo/actions/runs/103 --jq .status"
+
+# The run is read only for a VPC with no live instance: the age of its
+# instance decides for this one, as before.
+new_fixtures
+vpc_of_run vpc-0b2 o/r 102
+instances vpc-0b2 i-0b2 "$T_7H"
+run_status 102 in_progress
+run_default
+check old_7h_run_in_progress_selected 0 "vpc-0b2" ""
+
+# GitHub does not know the run: it was deleted, or the token cannot see the
+# repository. The VPC would never be removed if this kept it: selected.
+new_fixtures
+vpc_of_run vpc-0c3 o/r 102
+instances vpc-0c3
+run_fails 102 "gh: Not Found (HTTP 404)"
+run_default
+check_only_stderr no_instances_run_not_found_selected 0 "vpc-0c3" "select-stale-vpcs: GitHub run 102 of o/r not found; selecting vpc-0c3, which has no instance"
+
+# Any other failure to read the run keeps that VPC with a warning, and the
+# others are still selected.
+new_fixtures
+vpc_of_run vpc-0c3 o/r 102
+vpc_of_run vpc-0d4 o/r 101
+instances vpc-0c3
+instances vpc-0d4
+run_fails 102 "gh: Server Error (HTTP 502)"
+run_default
+check_only_stderr no_instances_run_unreadable_skipped 0 "vpc-0d4" "::warning::skip vpc-0c3: no instance, and cannot read GitHub run 102 of o/r: gh: Server Error (HTTP 502)"
+
+# Tags that name no run: kept with a warning, and no GitHub call is made (it
+# would add gh's error to stderr).
+for tags in "o/r/x 102" "../r 102" "o/.. 102" "o 102" "o/r?x 102" "o/r 0102" "o/r 1/2" "o/r x"; do
+	read -r repo id <<<"$tags"
+	new_fixtures
+	vpc_of_run vpc-0c3 "$repo" "$id"
+	instances vpc-0c3
+	run_default
+	check_only_stderr "no_instances_bad_tags_skipped ($tags)" 0 "" "::warning::skip vpc-0c3: no instance, and its tags name no GitHub run: '$repo' '$id'"
+done
 
 # Mixed: only the empty and the 7h VPCs, in input order (not sorted).
 new_fixtures
