@@ -45,11 +45,35 @@ jobs:
         languages: go
         build-mode: manual
 
+    # Build the CLI and the Action by package path. `make build-cli` names a
+    # file instead, and CodeQL then extracts nothing outside cmd/cli.
     - shell: bash
-      run: |
-        make build-cli
+      run: go build ./cmd/...
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         category: "/language:go"
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    # The standard library is scanned too, so use the Go that builds releases.
+    - name: Get Golang version
+      id: go_version
+      run: |
+        GOLANG_VERSION=$(./hack/golang-version.sh)
+        echo "GOLANG_VERSION=$GOLANG_VERSION" >> "$GITHUB_OUTPUT"
+
+    - name: Install Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.go_version.outputs.GOLANG_VERSION }}
+
+    - name: Run govulncheck
+      run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
