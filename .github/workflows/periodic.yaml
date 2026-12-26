@@ -44,7 +44,7 @@ jobs:
 
       - name: Clean up VPCs
         if: steps.identify-resources.outputs.AWS_VPC_IDS != ''
-        uses: NVIDIA/holodeck@4d18f1ce124250e44b7055ce1727e44f478ff251 # v0.7.0
+        uses: NVIDIA/holodeck@814b3e09d7bb5a3b211736de0e2edc4f7c3503e1 # v0.9.0
         with:
           action: cleanup
           vpc_ids: ${{ steps.identify-resources.outputs.AWS_VPC_IDS }}
