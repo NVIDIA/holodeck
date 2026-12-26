@@ -27,7 +27,10 @@ import (
 func TestSpliceSection_AppendsWhenAbsent(t *testing.T) {
 	existing := []byte("# Top of file\n\nSome content.\n")
 	section := []byte("<!-- BEGIN holodeck-skill:demo -->\n## demo\n\nbody\n<!-- END holodeck-skill:demo -->\n")
-	got := spliceSection(existing, section, "demo")
+	got, err := spliceSection(existing, section, "demo")
+	if err != nil {
+		t.Fatalf("spliceSection: %v", err)
+	}
 	if !bytes.Contains(got, []byte("Some content.")) {
 		t.Errorf("existing content lost; got:\n%s", got)
 	}
@@ -44,7 +47,10 @@ func TestSpliceSection_ReplacesWhenPresent(t *testing.T) {
 		"<!-- BEGIN holodeck-skill:demo -->\nOLD CONTENT\n<!-- END holodeck-skill:demo -->\n" +
 		"# Bottom\n")
 	section := []byte("<!-- BEGIN holodeck-skill:demo -->\nNEW CONTENT\n<!-- END holodeck-skill:demo -->\n")
-	got := spliceSection(existing, section, "demo")
+	got, err := spliceSection(existing, section, "demo")
+	if err != nil {
+		t.Fatalf("spliceSection: %v", err)
+	}
 	if bytes.Contains(got, []byte("OLD CONTENT")) {
 		t.Errorf("old section not replaced; got:\n%s", got)
 	}
@@ -62,7 +68,10 @@ func TestSpliceSection_ReplacesWhenPresent(t *testing.T) {
 func TestSpliceSection_OnlyTouchesNamedSkill(t *testing.T) {
 	existing := []byte("<!-- BEGIN holodeck-skill:other -->\nOTHER\n<!-- END holodeck-skill:other -->\n")
 	section := []byte("<!-- BEGIN holodeck-skill:demo -->\nDEMO\n<!-- END holodeck-skill:demo -->\n")
-	got := spliceSection(existing, section, "demo")
+	got, err := spliceSection(existing, section, "demo")
+	if err != nil {
+		t.Fatalf("spliceSection: %v", err)
+	}
 	if !bytes.Contains(got, []byte("OTHER")) {
 		t.Errorf("other skill's section was modified; got:\n%s", got)
 	}
@@ -75,7 +84,7 @@ func TestInstall_PerFile_NewFile(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "out", "SKILL.md")
 	content := []byte("hello\n")
-	err := writeFileAtomic(dest, content)
+	err := writeFileAtomic(hostFS{}, dest, content)
 	if err != nil {
 		t.Fatalf("writeFileAtomic: %v", err)
 	}
@@ -91,7 +100,7 @@ func TestInstall_PerFile_NewFile(t *testing.T) {
 func TestInstall_PerFile_CreatesParentDirs(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "a", "b", "c", "SKILL.md")
-	if err := writeFileAtomic(dest, []byte("x")); err != nil {
+	if err := writeFileAtomic(hostFS{}, dest, []byte("x")); err != nil {
 		t.Fatalf("writeFileAtomic: %v", err)
 	}
 	if _, err := os.Stat(dest); err != nil {
@@ -107,7 +116,7 @@ func TestInstall_SingleFile_AppendsToExisting(t *testing.T) {
 	}
 	section := []byte("<!-- BEGIN holodeck-skill:demo -->\nDEMO\n<!-- END holodeck-skill:demo -->\n")
 
-	if err := installSingleFile(dest, section, "demo"); err != nil {
+	if err := installSingleFile(hostFS{}, dest, section, "demo"); err != nil {
 		t.Fatalf("installSingleFile: %v", err)
 	}
 
@@ -129,7 +138,7 @@ func TestInstall_SingleFile_CreatesIfMissing(t *testing.T) {
 	dest := filepath.Join(dir, "AGENTS.md")
 	section := []byte("<!-- BEGIN holodeck-skill:demo -->\nDEMO\n<!-- END holodeck-skill:demo -->\n")
 
-	if err := installSingleFile(dest, section, "demo"); err != nil {
+	if err := installSingleFile(hostFS{}, dest, section, "demo"); err != nil {
 		t.Fatalf("installSingleFile: %v", err)
 	}
 	got, err := os.ReadFile(dest) // #nosec G304 -- dest is constructed from t.TempDir()
@@ -144,7 +153,7 @@ func TestInstall_SingleFile_CreatesIfMissing(t *testing.T) {
 func TestInstall_OverwriteCheck_NoFile(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "missing.md")
-	exists, err := destinationExists(dest)
+	exists, err := destinationExists(hostFS{}, dest)
 	if err != nil {
 		t.Fatalf("destinationExists: %v", err)
 	}
@@ -159,7 +168,7 @@ func TestInstall_OverwriteCheck_FileExists(t *testing.T) {
 	if err := os.WriteFile(dest, []byte("x"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	exists, err := destinationExists(dest)
+	exists, err := destinationExists(hostFS{}, dest)
 	if err != nil {
 		t.Fatalf("destinationExists: %v", err)
 	}

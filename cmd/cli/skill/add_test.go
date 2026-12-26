@@ -170,6 +170,109 @@ func TestRunAdd_AllAgents_SetsAllFour(t *testing.T) {
 	}
 }
 
+// TestRunAdd_ReportsWrittenFile verifies that the command names the file it
+// wrote when a project link redirects the install, and that two agents whose
+// files link to the same target end with one section in it.
+func TestRunAdd_ReportsWrittenFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("CLAUDE.md", []byte("# Shared rules\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	for _, link := range []string{"AGENTS.md", "GEMINI.md"} {
+		if err := os.Symlink("CLAUDE.md", link); err != nil {
+			t.Fatalf("Symlink: %v", err)
+		}
+	}
+
+	var buf bytes.Buffer
+	c := &command{log: logger.NewLogger(), out: &buf, codex: true, gemini: true}
+	if err := c.runAdd(context.Background(), newAddCommand(t, []string{"using-holodeck"})); err != nil {
+		t.Fatalf("runAdd: %v", err)
+	}
+	c = &command{log: logger.NewLogger(), out: &buf, cursor: true}
+	if err := c.runAdd(context.Background(), newAddCommand(t, []string{"using-holodeck"})); err != nil {
+		t.Fatalf("runAdd: %v", err)
+	}
+
+	want := "installed using-holodeck for codex -> AGENTS.md (written to CLAUDE.md)\n" +
+		"installed using-holodeck for gemini -> GEMINI.md (written to CLAUDE.md)\n" +
+		"installed using-holodeck for cursor -> .cursor/rules/using-holodeck.mdc\n"
+	if got := buf.String(); got != want {
+		t.Errorf("output =\n%s\nwant\n%s", got, want)
+	}
+	data, err := os.ReadFile("CLAUDE.md")
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if n := strings.Count(string(data), "<!-- BEGIN holodeck-skill:using-holodeck -->"); n != 1 {
+		t.Errorf("CLAUDE.md holds %d sections, want 1", n)
+	}
+}
+
+// TestRunAdd_KeepsFileOfOtherAgent verifies that --force does not replace the
+// Claude file with the Cursor one when the Cursor path links to it.
+func TestRunAdd_KeepsFileOfOtherAgent(t *testing.T) {
+	const claudeFile = ".claude/skills/using-holodeck/SKILL.md"
+	tests := []struct {
+		name string
+		cmd  command
+		want string // output before the error
+	}{
+		{name: "cursor", cmd: command{cursor: true}},
+		{
+			name: "claude and cursor",
+			cmd:  command{claude: true, cursor: true},
+			want: "installed using-holodeck for claude -> " + claudeFile + "\n",
+		},
+		{
+			name: "all agents",
+			cmd:  command{allAgents: true},
+			want: "installed using-holodeck for claude -> " + claudeFile + "\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var buf bytes.Buffer
+			first := &command{log: logger.NewLogger(), out: &buf, claude: true}
+			if err := first.runAdd(context.Background(), newAddCommand(t, []string{"using-holodeck"})); err != nil {
+				t.Fatalf("runAdd: %v", err)
+			}
+			before, err := os.ReadFile(claudeFile)
+			if err != nil {
+				t.Fatalf("ReadFile: %v", err)
+			}
+			if err := os.MkdirAll(".cursor/rules", 0o750); err != nil {
+				t.Fatalf("MkdirAll: %v", err)
+			}
+			if err := os.Symlink("../../"+claudeFile, ".cursor/rules/using-holodeck.mdc"); err != nil {
+				t.Fatalf("Symlink: %v", err)
+			}
+
+			buf.Reset()
+			c := tc.cmd
+			c.log, c.out, c.force = logger.NewLogger(), &buf, true
+			err = c.runAdd(context.Background(), newAddCommand(t, []string{"using-holodeck"}))
+
+			wantErr := ".cursor/rules/using-holodeck.mdc resolves to " + claudeFile + ", which another agent, skill or rule" +
+				" may use; remove the link or point it at a file whose path ends in using-holodeck.mdc, then rerun"
+			if err == nil || err.Error() != wantErr {
+				t.Errorf("error = %v\nwant %s", err, wantErr)
+			}
+			if got := buf.String(); got != tc.want {
+				t.Errorf("output = %q, want %q", got, tc.want)
+			}
+			after, err := os.ReadFile(claudeFile)
+			if err != nil {
+				t.Fatalf("ReadFile: %v", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Errorf("%s changed:\n%s", claudeFile, after)
+			}
+		})
+	}
+}
+
 // TestBuildAddCommand_DescriptionUsesNaturalOrderExamples verifies the
 // in-binary --help shows natural (positional-first) ordering now that v3
 // parses interspersed flags (#813). Guards against reverting the examples to

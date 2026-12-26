@@ -102,7 +102,15 @@ func (c *command) runAdd(_ context.Context, cmd *cli.Command) error {
 				return err
 			}
 			if !c.dryRun {
-				if _, err := fmt.Fprintf(c.out, "installed %s for %s -> %s\n", s.Name, r.AgentName(), path); err != nil {
+				dest, err := r.InstallPath(s, c.global)
+				if err != nil {
+					return err
+				}
+				note := ""
+				if path != dest {
+					note = fmt.Sprintf(" (written to %s)", path)
+				}
+				if _, err := fmt.Fprintf(c.out, "installed %s for %s -> %s%s\n", s.Name, r.AgentName(), dest, note); err != nil {
 					return err
 				}
 			}
