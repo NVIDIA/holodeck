@@ -552,10 +552,10 @@ func runSingleNodeProvision(log *logger.FunLogger, opts *options) error {
 		}
 		data, err := jyaml.MarshalYAML(opts.cfg)
 		if err != nil {
-			return fmt.Errorf("failed to marshal environment: %w", err)
+			return fmt.Errorf("failed to run provisioner: %w; failed to marshal environment: %w", runErr, err)
 		}
 		if err := os.WriteFile(opts.cacheFile, data, 0600); err != nil {
-			return fmt.Errorf("failed to update cache file with provisioning status: %w", err)
+			return fmt.Errorf("failed to run provisioner: %w; failed to update cache file with provisioning status: %w", runErr, err)
 		}
 		return fmt.Errorf("failed to run provisioner: %w", runErr)
 	}
@@ -618,7 +618,7 @@ func runMultinodeProvision(log *logger.FunLogger, opts *options) error {
 	)
 
 	// Provision the cluster
-	if err := cp.ProvisionCluster(nodes); err != nil {
+	if runErr := cp.ProvisionCluster(nodes); runErr != nil {
 		// Set degraded condition when provisioning fails
 		opts.cfg.Status.Conditions = []metav1.Condition{
 			{
@@ -626,17 +626,17 @@ func runMultinodeProvision(log *logger.FunLogger, opts *options) error {
 				Status:             metav1.ConditionTrue,
 				LastTransitionTime: metav1.Now(),
 				Reason:             "ProvisioningFailed",
-				Message:            fmt.Sprintf("Failed to provision multinode cluster: %v", err),
+				Message:            fmt.Sprintf("Failed to provision multinode cluster: %v", runErr),
 			},
 		}
 		data, err := jyaml.MarshalYAML(opts.cfg)
 		if err != nil {
-			return fmt.Errorf("failed to marshal environment: %w", err)
+			return fmt.Errorf("failed to provision multinode cluster: %w; failed to marshal environment: %w", runErr, err)
 		}
 		if err := os.WriteFile(opts.cacheFile, data, 0600); err != nil {
-			return fmt.Errorf("failed to update cache file with provisioning status: %w", err)
+			return fmt.Errorf("failed to provision multinode cluster: %w; failed to update cache file with provisioning status: %w", runErr, err)
 		}
-		return fmt.Errorf("failed to provision multinode cluster: %w", err)
+		return fmt.Errorf("failed to provision multinode cluster: %w", runErr)
 	}
 
 	// Set provisioning status to true after successful provisioning
