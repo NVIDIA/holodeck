@@ -2,6 +2,46 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v0.9.0] - 2026-12-26
+
+### Upgrade notes
+
+- Cluster NodePorts: new clusters accept NodePort traffic (TCP and UDP 30000-32767) only from the VPC. To reach NodePorts from outside, list IPv4 CIDRs in `spec.cluster.workers.nodePortAllowedCidrs`; `["0.0.0.0/0"]` keeps the old behavior. Existing clusters keep their rules (#1010).
+- EC2 instances: `create` now requires IMDSv2 (hop limit 2) and encrypts the root volume with the account's default EBS key. Requests to `169.254.169.254` without a session token fail, and a custom AMI needs cloud-init 19.4 or later. If the account's default EBS key is a customer managed key, the identity that runs `create` needs permission to use it. Existing instances are not changed. See "Instance Metadata and Root Volume" in `docs/commands/create.md` (#1016).
+- GitHub Action image: `curl`, `git`, `openssl`, `python3`, `ssh`, `wget` and the build tools are no longer in the container. This affects only an AWS `credential_process` helper that calls them (#1014).
+- Kubeadm installs: `create` prints `[REDACTED]` in place of join tokens and certificate keys. Run `sudo kubeadm token create --print-join-command` on the control plane to get a join command (#1018).
+- Cleanup permissions: v0.8.0 stopped at a denied `ec2:RevokeSecurityGroupEgress` or `ec2:RevokeSecurityGroupIngress`, which its upgrade notes did not mention. It is a warning again, as in v0.7.0. The permissions are needed only for security groups with rules that name another security group (#1017).
+- `holodeck skill add`: a project install stops at an absolute link, a dangling link or a link that leaves the project. Relative links inside the project still work (#1019).
+
+### Security
+
+- **aws: limit worker NodePort ingress to the VPC by default (#1010, @ArangoGutierrez)**: The cluster worker security group allowed NodePorts from `0.0.0.0/0`. It now allows the VPC, or the CIDRs in the new `nodePortAllowedCidrs`. An invalid entry, or more than 24 entries, is refused before any AWS request.
+- **aws: require IMDSv2 and encrypt the root volume of EC2 instances (#1016, @ArangoGutierrez)**: The `RunInstances` requests for single nodes and clusters set neither option, so instances accepted IMDSv1 and had unencrypted root volumes unless the account or the AMI set them. EKS node groups need a launch template for these options; the EKS guide documents their current defaults.
+- **provisioner: validate join data and keep it out of the output (#1018, @ArangoGutierrez)**: The join token, CA certificate hash and certificate key that the first control plane returns, and the control plane endpoint, must match their exact formats before they reach a script on another node. Join tokens and certificate keys in script output are replaced with `[REDACTED]`, also for single-node kubeadm. Before this, every kubeadm cluster create printed them.
+- **skill: keep project installs inside the working directory (#1019, @ArangoGutierrez)**: `holodeck skill add` read and wrote through links that leave the project, replaced a linked `AGENTS.md` with a copy, and could delete user text between mismatched section markers. Project installs now use `os.Root`, follow and keep relative links inside the project, and refuse malformed markers with a message that says what to fix. `--global` path handling is unchanged.
+- **GitHub Action: run from a Debian slim image (#1014, @ArangoGutierrez)**: The image was the Go build stage, with the toolchain, a C compiler and the source tree. It now holds the Action binary and the CA bundle: 88 Debian packages instead of 204, and 57 MB of compressed layers instead of 429 MB. Both base images are pinned by digest.
+- **ci: pin actions to commit SHAs (#1011, @ArangoGutierrez)**: Workflows name external actions by commit SHA with the version in a comment, and a check fails on any other reference.
+- **ci: analyze all shipped Go code and run govulncheck (#1012, @ArangoGutierrez)**: CodeQL read only `cmd/cli`; it now reads every package. A new job reports known vulnerabilities in dependencies and the standard library on pull requests, on main and weekly.
+- **docs: support the latest minor release (#1013, @ArangoGutierrez)**: `SECURITY.md` listed only 0.3.x as supported.
+
+### Performance
+
+- **instances: take EKS status from the cache already decoded (#1009, @ArangoGutierrez)**: `holodeck list` and `status` read each EKS cache file once instead of twice. Listing 1,000 EKS environments allocates 54 MiB instead of 111 MiB.
+- **provisioner: keep one SSH connection per cluster node (#1020, @ArangoGutierrez)**: `ProvisionCluster` dialed each node again for every phase. A three-node cluster now needs 6 dials with Docker, and 3 without base dependencies, instead of 10. The commands and their order are unchanged.
+
+### Bug Fixes
+
+- **aws: terminate Xen instances without `SkipOsShutdown` (#1015, @ArangoGutierrez)**: EC2 refuses that option on Xen instance types, so `holodeck delete` and the VPC cleanup terminated nothing and left the VPC. Only for this error, the request is sent again without the option.
+- **cleanup: go on when revoking security group rules is denied (#1017, @ArangoGutierrez)**: A denied revoke ended the cleanup of the VPC. It is now a warning that names the group and the permission, and the group deletes decide. Only rules that name another security group are revoked. Denied deletes and writes to unverified resources still stop the cleanup.
+- **cli: keep the cause when a cluster create fails (#1021, @ArangoGutierrez)**: A failed multi-node `create --provision` ended with `%!w(<nil>)` in place of the provisioning error. When the cache file cannot be written either, multi-node and single-node `create` now name both failures.
+- **sshutil: close the ssh-agent connection with the dial that opened it (#1007, @ArangoGutierrez)**: With `useAgent`, every dial left a socket and a goroutine open for the life of the process.
+- **provisioner: read SSM stderr after the child is reaped (#1008, @ArangoGutierrez)**: When an SSM tunnel failed to start, the error could miss the last output of the `aws` command.
+- **homebrew: audit tap files by name and fix what it finds (#1006, @ArangoGutierrez)**: The formula test and the cask's quarantine hook pass Homebrew's audit.
+
+### Dependencies
+
+- Go module bumps (#1005): `aws-sdk-go-v2` `config` v1.34.2 (with `credentials`, `sso` and `sts`), `service/iam` v1.72.2 and `service/elasticloadbalancingv2` v1.68.2, and `smithy-go` v1.32.0.
+
 ## [v0.8.0] - 2026-12-24
 
 ### Upgrade notes
