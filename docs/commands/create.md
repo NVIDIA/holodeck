@@ -149,6 +149,39 @@ Choosing a zone needs the `ec2:DescribeAvailabilityZones` and
 `ec2:DescribeInstanceTypeOfferings` permissions; without them Holodeck lets AWS
 choose the zone and rejects a pinned `availabilityZone`.
 
+### Instance Metadata and Root Volume
+
+Holodeck launches every EC2 instance, single-node or cluster, with these
+settings, whatever the defaults of the AWS account or the AMI are:
+
+- **IMDSv2 is required**, with a hop limit of 2, so containers and pods on the
+  instance can still read the instance metadata. Requests to
+  `169.254.169.254` without a session token are refused.
+- **The root volume is encrypted** with the account's default EBS key for the
+  region. An AMI that you own and that is already encrypted keeps its key.
+
+A custom AMI needs a cloud-init that supports IMDSv2 (19.4 or later). An older
+one cannot read your SSH public key from the metadata service.
+
+Pods of a `kind` cluster are one hop further away than the limit allows. If
+they need the metadata service, raise the limit on the running instance:
+
+```bash
+aws ec2 modify-instance-metadata-options --instance-id <instance-id> \
+  --http-put-response-hop-limit 3
+```
+
+The AWS managed key `aws/ebs`, the default EBS key unless you changed it, needs
+no extra IAM permissions. When the default is a customer managed key, the
+identity that runs `create` needs `kms:CreateGrant`, `kms:Decrypt`,
+`kms:DescribeKey`, `kms:GenerateDataKeyWithoutPlaintext` and `kms:ReEncrypt*`
+on it. Without them the instance terminates right after launch with
+`Client.InternalError`, and `create` fails while it waits for the instance to
+run.
+
+EKS node groups do not use these settings, see
+[EKS node defaults](../guides/eks.md#node-metadata-and-root-volume-defaults).
+
 ## Automated IP Detection
 
 Holodeck now automatically detects your public IP address when creating AWS

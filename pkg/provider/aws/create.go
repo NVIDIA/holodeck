@@ -465,6 +465,30 @@ func (p *Provider) createSecurityGroup(cache *AWS) error {
 	return nil
 }
 
+// setInstanceOptions sets the root volume and the instance metadata options of
+// a RunInstances request, so that they do not depend on account or AMI
+// defaults. The root volume is encrypted; without a KmsKeyId, EC2 uses the
+// account's default EBS key, or keeps the key of an encrypted AMI the account
+// owns. IMDSv2 is required, with a hop limit of 2 because a limit of 1 keeps
+// the token response from containers and pods on the instance.
+func setInstanceOptions(in *ec2.RunInstancesInput, rootDevice string, volumeSizeGB int32) {
+	in.BlockDeviceMappings = []types.BlockDeviceMapping{
+		{
+			DeviceName: aws.String(rootDevice),
+			Ebs: &types.EbsBlockDevice{
+				Encrypted:  aws.Bool(true),
+				VolumeSize: aws.Int32(volumeSizeGB),
+				VolumeType: types.VolumeTypeGp2,
+			},
+		},
+	}
+	in.MetadataOptions = &types.InstanceMetadataOptionsRequest{
+		HttpEndpoint:            types.InstanceMetadataEndpointStateEnabled,
+		HttpTokens:              types.HttpTokensStateRequired,
+		HttpPutResponseHopLimit: aws.Int32(2),
+	}
+}
+
 // createEC2Instance creates an EC2 instance with proper Network configuration
 func (p *Provider) createEC2Instance(cache *AWS) error {
 	cancelLoading := p.log.Loading("Creating EC2 instance")
@@ -498,15 +522,6 @@ func (p *Provider) createEC2Instance(cache *AWS) error {
 		MaxCount:                          &minMaxCount,
 		MinCount:                          &minMaxCount,
 		InstanceInitiatedShutdownBehavior: types.ShutdownBehaviorTerminate,
-		BlockDeviceMappings: []types.BlockDeviceMapping{
-			{
-				DeviceName: aws.String(rootDevice),
-				Ebs: &types.EbsBlockDevice{
-					VolumeSize: &volumeSize,
-					VolumeType: types.VolumeTypeGp2,
-				},
-			},
-		},
 		NetworkInterfaces: []types.InstanceNetworkInterfaceSpecification{
 			{
 				AssociatePublicIpAddress: &yes,
@@ -526,6 +541,7 @@ func (p *Provider) createEC2Instance(cache *AWS) error {
 			},
 		},
 	}
+	setInstanceOptions(instanceIn, rootDevice, volumeSize)
 	instanceOut, err := p.ec2.RunInstances(context.Background(), instanceIn)
 	if err != nil {
 		cancelLoading(logger.ErrLoadingFailed)

@@ -115,6 +115,9 @@ holodeck create -f cluster.yaml --provision -k kubeconfig.yaml
 | `rootVolumeSizeGB` | int32 | 64 | Root volume size in GB |
 | `nodePortAllowedCidrs` | []string | - | IPv4 CIDRs outside the VPC that may reach worker NodePorts, at most 24 (see [Exposing NodePort Services](#exposing-nodeport-services)) |
 
+Every node requires IMDSv2 and has an encrypted root volume, see
+[Instance Metadata and Root Volume](../commands/create.md#instance-metadata-and-root-volume).
+
 ### High Availability Config
 
 | Field | Type | Default | Description |

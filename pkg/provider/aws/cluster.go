@@ -864,15 +864,6 @@ func (p *Provider) launchInstances(
 				MaxCount:                          aws.Int32(1),
 				MinCount:                          aws.Int32(1),
 				InstanceInitiatedShutdownBehavior: types.ShutdownBehaviorTerminate,
-				BlockDeviceMappings: []types.BlockDeviceMapping{
-					{
-						DeviceName: aws.String(rootDevice),
-						Ebs: &types.EbsBlockDevice{
-							VolumeSize: aws.Int32(volumeSize),
-							VolumeType: types.VolumeTypeGp2,
-						},
-					},
-				},
 				NetworkInterfaces: []types.InstanceNetworkInterfaceSpecification{
 					{
 						AssociatePublicIpAddress: aws.Bool(true),
@@ -890,6 +881,8 @@ func (p *Provider) launchInstances(
 					},
 				},
 			}
+
+			setInstanceOptions(instanceIn, rootDevice, volumeSize)
 
 			ctxRun, cancelRun := context.WithTimeout(context.Background(), ec2APITimeout)
 			instanceOut, err := p.ec2.RunInstances(ctxRun, instanceIn)
