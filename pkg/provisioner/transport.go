@@ -108,6 +108,7 @@ func (s *SSMTransport) DialContext(ctx context.Context) (net.Conn, error) {
 	s.cmd = exec.CommandContext(ctx, "aws", args...) //nolint:gosec // args are constructed from validated fields
 	s.stderrBuf.Reset()
 	s.cmd.Stderr = &s.stderrBuf
+	s.cmd.WaitDelay = 5 * time.Second // a session plugin that outlives aws holds stderr open
 	if err := s.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("ssm transport: start session for %s (stderr: %s): %w", s.InstanceID, s.stderrBuf.String(), err)
 	}
@@ -116,9 +117,10 @@ func (s *SSMTransport) DialContext(ctx context.Context) (net.Conn, error) {
 	addr := fmt.Sprintf("127.0.0.1:%s", s.localPort)
 	conn, err := retryDial(ctx, addr, ssmDialMaxRetries, ssmDialBaseDelay)
 	if err != nil {
-		stderrOutput := s.stderrBuf.String()
-		// Clean up the SSM process on dial failure
+		// Stop and reap the SSM process first: Wait returns only after the
+		// stderr copy finishes, so the buffer is complete and no longer written.
 		_ = s.Close()
+		stderrOutput := s.stderrBuf.String()
 		if stderrOutput != "" {
 			return nil, fmt.Errorf("ssm transport: dial tunnel for %s (stderr: %s): %w", s.InstanceID, stderrOutput, err)
 		}

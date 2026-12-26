@@ -17,9 +17,11 @@
 package v1alpha1
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestClusterSpec_Validate(t *testing.T) {
@@ -578,6 +580,10 @@ func TestHAConfig_Validate(t *testing.T) {
 	}
 }
 
+// testRunfileSHA256 is the SHA-256 of an empty input, used as a well-formed
+// digest.
+const testRunfileSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
 func TestNVIDIADriver_Validate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -636,13 +642,50 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 				Install: true,
 				Source:  DriverSourceRunfile,
 				Runfile: &DriverRunfileSpec{
-					URL: "https://download.nvidia.com/driver.run",
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "sha256:" + testRunfileSHA256,
 				},
 			},
 			wantErr: false,
 		},
 		{
-			name: "Runfile source - with checksum",
+			name: "Runfile source - bare digest",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: testRunfileSHA256,
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "Runfile source - upper-case prefix and digest",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "SHA256:" + strings.ToUpper(testRunfileSHA256),
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "Runfile source - missing checksum",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL: "https://download.nvidia.com/driver.run",
+				},
+			},
+			wantErr: true,
+			errMsg:  "driver runfile source requires 'checksum' (sha256:<64 hex digits>)",
+		},
+		{
+			name: "Runfile source - short checksum",
 			driver: NVIDIADriver{
 				Install: true,
 				Source:  DriverSourceRunfile,
@@ -651,7 +694,60 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 					Checksum: "sha256:abc123",
 				},
 			},
-			wantErr: false,
+			wantErr: true,
+			errMsg:  `driver runfile checksum "sha256:abc123" is not sha256:<64 hex digits>`,
+		},
+		{
+			name: "Runfile source - other algorithm",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/driver.run",
+					Checksum: "md5:0123456789abcdef0123456789abcdef",
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile checksum "md5:0123456789abcdef0123456789abcdef" is not sha256:<64 hex digits>`,
+		},
+		{
+			name: "Runfile source - plain HTTP URL",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "http://download.nvidia.com/driver.run",
+					Checksum: "sha256:" + testRunfileSHA256,
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile url "http://download.nvidia.com/driver.run" must be an https URL with a host`,
+		},
+		{
+			name: "Runfile source - URL without host",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https:///driver.run",
+					Checksum: "sha256:" + testRunfileSHA256,
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile url "https:///driver.run" must be an https URL with a host`,
+		},
+		{
+			name: "Runfile source - URL with shell syntax",
+			driver: NVIDIADriver{
+				Install: true,
+				Source:  DriverSourceRunfile,
+				Runfile: &DriverRunfileSpec{
+					URL:      "https://download.nvidia.com/$(id).run",
+					Checksum: "sha256:" + testRunfileSHA256,
+				},
+			},
+			wantErr: true,
+			errMsg:  `driver runfile url "https://download.nvidia.com/$(id).run" contains a quote, backslash, dollar sign, backquote or whitespace`,
 		},
 		{
 			name: "Runfile source - missing config",
@@ -729,7 +825,7 @@ func TestNVIDIADriver_Validate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.driver.Validate()
 			if tt.wantErr {
-				assert.Error(t, err)
+				require.Error(t, err)
 				if tt.errMsg != "" {
 					assert.Contains(t, err.Error(), tt.errMsg)
 				}
@@ -1020,6 +1116,64 @@ func TestNVIDIAContainerToolkit_Validate(t *testing.T) {
 	}
 }
 
+func TestNVIDIAContainerToolkit_ValidateImageDigest(t *testing.T) {
+	const digest = "sha256:221214735ff4e28551b1f7041af66d0b699d9fc9bf5ef7cef7479b14256229ee"
+	tests := []struct {
+		name        string
+		imageDigest string
+		wantErr     string
+	}{
+		{name: "no digest builds from source", imageDigest: ""},
+		{name: "sha256 digest", imageDigest: digest},
+		{
+			name:        "tag instead of digest",
+			imageDigest: "13bccdda-packaging",
+			wantErr:     `CTK git imageDigest "13bccdda-packaging" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "digest without algorithm",
+			imageDigest: digest[len("sha256:"):],
+			wantErr:     `CTK git imageDigest "` + digest[len("sha256:"):] + `" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "upper-case hex",
+			imageDigest: "sha256:221214735FF4E28551B1F7041AF66D0B699D9FC9BF5EF7CEF7479B14256229EE",
+			wantErr:     `CTK git imageDigest "sha256:221214735FF4E28551B1F7041AF66D0B699D9FC9BF5EF7CEF7479B14256229EE" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "full image reference",
+			imageDigest: "ghcr.io/nvidia/container-toolkit@" + digest,
+			wantErr:     `CTK git imageDigest "ghcr.io/nvidia/container-toolkit@` + digest + `" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "short digest",
+			imageDigest: digest[:len(digest)-1],
+			wantErr:     `CTK git imageDigest "` + digest[:len(digest)-1] + `" is not sha256:<64 lowercase hex digits>`,
+		},
+		{
+			name:        "trailing newline",
+			imageDigest: digest + "\n",
+			wantErr:     `CTK git imageDigest "` + digest + `\n" is not sha256:<64 lowercase hex digits>`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nct := NVIDIAContainerToolkit{
+				Install: true,
+				Source:  CTKSourceGit,
+				Git:     &CTKGitSpec{Ref: "v1.17.5", ImageDigest: tt.imageDigest},
+			}
+			err := nct.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
 func TestKubernetes_Validate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -1191,6 +1345,72 @@ func TestKubernetes_Validate(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+func TestKubernetes_ValidateCalicoDigests(t *testing.T) {
+	const (
+		operator  = "4fcda71515ab358a94c4e81b12963e50899e8c6eaa757a9fb587d17c4799f7ab"
+		resources = "f7cd142773609fc7f830b96d8f29bd1b5f05cdc5293324992d8524b54c09c717"
+	)
+	tests := []struct {
+		name      string
+		operator  string
+		resources string
+		wantErr   string
+	}{
+		{name: "no digests"},
+		{name: "both digests", operator: operator, resources: resources},
+		{
+			name:      "sha256 prefix and upper case",
+			operator:  "sha256:4FCDA71515AB358A94C4E81B12963E50899E8C6EAA757A9FB587D17C4799F7AB",
+			resources: "sha256:" + resources,
+		},
+		{
+			name:     "operator digest only",
+			operator: operator,
+			wantErr:  "kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together",
+		},
+		{
+			name:      "custom resources digest only",
+			resources: resources,
+			wantErr:   "kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together",
+		},
+		{
+			name:      "short operator digest",
+			operator:  operator[:63],
+			resources: resources,
+			wantErr:   `kubernetes CalicoOperatorSHA256 "` + operator[:63] + `" is not a SHA-256 digest (64 hex digits)`,
+		},
+		{
+			name:      "custom resources digest with another algorithm",
+			operator:  operator,
+			resources: "sha512:" + resources,
+			wantErr:   `kubernetes CalicoCustomResourcesSHA256 "sha512:` + resources + `" is not a SHA-256 digest (64 hex digits)`,
+		},
+		{
+			name:      "shell syntax in a digest",
+			operator:  `"; touch /tmp/x; "`,
+			resources: resources,
+			wantErr:   `kubernetes CalicoOperatorSHA256 "\"; touch /tmp/x; \"" is not a SHA-256 digest (64 hex digits)`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			k := Kubernetes{
+				Install:                     true,
+				CalicoVersion:               "v3.30.0",
+				CalicoOperatorSHA256:        tt.operator,
+				CalicoCustomResourcesSHA256: tt.resources,
+			}
+			err := k.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tt.wantErr)
 		})
 	}
 }

@@ -248,8 +248,9 @@ func TestSSOHintRealSDKChain(t *testing.T) {
 			token:    expiredSessionToken,
 		},
 		{
-			name:   "sso-session profile with no cached token",
-			config: sessionConfig,
+			name:        "sso-session profile with no cached token",
+			config:      sessionConfig,
+			wantTokenAs: true,
 		},
 	}
 	for _, tc := range tests {

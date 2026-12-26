@@ -299,6 +299,15 @@ type WorkerPoolSpec struct {
 	// +optional
 
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// NodePortAllowedCIDRs lists the IPv4 source ranges, in CIDR notation, that
+	// may reach the Kubernetes NodePort range (30000-32767, TCP and UDP) on
+	// worker nodes from outside the cluster VPC. The VPC CIDR is always allowed;
+	// when the list is empty, it is the only source. Use 0.0.0.0/0 only when
+	// the services must be reachable from any address.
+	// +kubebuilder:validation:MaxItems=24
+	// +optional
+	NodePortAllowedCIDRs []string `json:"nodePortAllowedCidrs,omitempty"`
 }
 
 // HAConfig defines high availability configuration for the control plane.
@@ -653,14 +662,14 @@ type DriverPackageSpec struct {
 
 // DriverRunfileSpec defines configuration for runfile-based driver installation.
 type DriverRunfileSpec struct {
-	// URL is the download URL for the .run file.
+	// URL is the https download URL for the .run file.
 	// +required
 	URL string `json:"url"`
 
-	// Checksum is the expected SHA256 checksum of the .run file (e.g., "sha256:abc123...").
-	// +optional
-	// +optional
-
+	// Checksum is the SHA-256 digest of the .run file, written as
+	// "sha256:<64 hex digits>". The installer runs the file as root and
+	// stops before running it unless the download matches.
+	// +required
 	Checksum string `json:"checksum,omitempty"`
 }
 
@@ -973,6 +982,18 @@ type Kubernetes struct {
 
 	CalicoVersion string `json:"CalicoVersion,omitempty"`
 
+	// CalicoOperatorSHA256 is the SHA-256 digest of manifests/tigera-operator.yaml
+	// for CalicoVersion. Required, together with CalicoCustomResourcesSHA256,
+	// when CalicoVersion is not the built-in release.
+	// +optional
+	CalicoOperatorSHA256 string `json:"CalicoOperatorSHA256,omitempty"`
+
+	// CalicoCustomResourcesSHA256 is the SHA-256 digest of
+	// manifests/custom-resources.yaml for CalicoVersion. Required, together
+	// with CalicoOperatorSHA256, when CalicoVersion is not the built-in release.
+	// +optional
+	CalicoCustomResourcesSHA256 string `json:"CalicoCustomResourcesSHA256,omitempty"`
+
 	// CrictlVersion specifies the crictl version.
 	// +optional
 	// +optional
@@ -1053,6 +1074,15 @@ type CTKGitSpec struct {
 	// Examples: "v1.17.3", "refs/tags/v1.17.3", "refs/heads/main", "abc123"
 	// +required
 	Ref string `json:"ref"`
+
+	// ImageDigest is the digest (sha256:<64 lowercase hex digits>) of a
+	// ghcr.io/nvidia/container-toolkit packaging image built from Ref.
+	// When set, the packages are installed from the image with this
+	// digest. The image is pulled with the docker or podman CLI, so a host
+	// with neither, such as a containerd or CRI-O host, builds from source.
+	// When empty, the toolkit is built from source.
+	// +optional
+	ImageDigest string `json:"imageDigest,omitempty"`
 }
 
 // CTKLatestSpec defines configuration for latest branch tracking.

@@ -15,9 +15,9 @@
  */
 
 // Package awsfake provides a stateful, in-memory fake of the AWS EC2, ELBv2,
-// SSM, EKS, IAM, Service Quotas and Classic ELB clients used by the holodeck
+// SSM, EKS, IAM, Service Quotas, Classic ELB and STS clients used by the holodeck
 // aws and eks providers and the cleaner. It implements the
-// internal/aws.{EC2Client,ELBv2Client,SSMClient,EKSClient,IAMClient,
+// internal/aws.{EC2Client,ELBv2Client,SSMClient,EKSClient,IAMClient,STSClient,
 // ServiceQuotasClient,ELBClient} interfaces so it can be injected through the
 // callers' client options, letting the real provisioning/teardown code run
 // credential-free against an observable resource store.
@@ -52,6 +52,7 @@ type Fake struct {
 	IAM           *FakeIAM
 	ServiceQuotas *FakeServiceQuotas
 	ELB           *FakeELB
+	STS           *FakeSTS
 }
 
 // New returns a Fake with permissive, seeded defaults: a small image catalog
@@ -68,6 +69,7 @@ func New() *Fake {
 		IAM:           &FakeIAM{store: s},
 		ServiceQuotas: &FakeServiceQuotas{store: s},
 		ELB:           &FakeELB{store: s},
+		STS:           &FakeSTS{store: s},
 	}
 }
 
@@ -108,6 +110,11 @@ type Store struct {
 	Listeners         map[string]*elbv2types.Listener
 	RegisteredTargets map[string][]elbv2types.TargetDescription
 
+	// Tags of the ELBv2 load balancers and target groups, keyed by ARN, and
+	// of the Classic load balancers, keyed by name: DescribeTags reads them.
+	ELBv2Tags               map[string][]elbv2types.Tag
+	ClassicLoadBalancerTags map[string][]elbtypes.Tag
+
 	// SSM parameters.
 	Parameters map[string]string
 
@@ -127,6 +134,10 @@ type Store struct {
 	// every standard zone of AvailabilityZones, unless seeded absent.
 	instanceTypeZones map[string][]string
 
+	// Instance types TerminateInstances refuses SkipOsShutdown for
+	// (SeedInstanceTypeXen).
+	xenInstanceTypes map[string]bool
+
 	// Per-instance-type GPU and vCPU data for DescribeInstanceTypes. Types
 	// without an entry report 2 vCPUs and no GPU.
 	instanceTypeGPUs map[string]gpuSeed
@@ -145,6 +156,9 @@ type Store struct {
 	// now stamps Cluster.CreatedAt, Nodegroup.CreatedAt and Role.CreateDate.
 	now func() time.Time
 
+	// account is the account ID STS GetCallerIdentity reports (SetAccount).
+	account string
+
 	// Scripted EKS transitions. eksCreatePolls and eksDeletePolls apply to
 	// every later create and delete; clusterPolls and nodegroupPolls hold, per
 	// resource key, the remaining describes that report CREATING or DELETING.
@@ -161,6 +175,13 @@ type Store struct {
 	// still has a subnet association (StrictDependencies).
 	strictDependencies bool
 
+	// strictSecurityGroups makes DeleteSecurityGroup and DeleteVpc refuse one
+	// that is still in use (StrictSecurityGroups).
+	strictSecurityGroups bool
+
+	// strictLoadBalancers applies the ELBv2 delete rules (StrictLoadBalancers).
+	strictLoadBalancers bool
+
 	// Scripted NAT gateway state (createNATGateway poll loop). natScript is the
 	// one-shot directive consumed by the next CreateNatGateway; natPending holds
 	// each scripted gateway's remaining pending observations and natFinal the
@@ -176,6 +197,10 @@ type Store struct {
 	natDeleteScript *int
 	natDeleting     map[string]int
 	eniDraining     map[string]int
+
+	// retainDeletedNATs keeps a deleted NAT gateway in NatGateways in state
+	// deleted instead of removing it (RetainDeletedNatGateways).
+	retainDeletedNATs bool
 }
 
 // natScript is a one-shot directive for the next CreateNatGateway.
@@ -204,6 +229,7 @@ func newStore() *Store {
 		instanceTypeArchs:   map[string][]ec2types.ArchitectureType{},
 		absentInstanceTypes: map[string]bool{},
 		instanceTypeZones:   map[string][]string{},
+		xenInstanceTypes:    map[string]bool{},
 		calls:               map[string]int{},
 		inputs:              map[string][]any{},
 		failures:            map[string][]error{},
@@ -222,12 +248,15 @@ func newStore() *Store {
 		instanceTypeGPUs:     map[string]gpuSeed{},
 		serviceQuotas:        map[string]float64{},
 		now:                  time.Now,
+		account:              fakeAccount,
 		eksCreatePolls:       1,
 		eksDeletePolls:       1,
 		clusterPolls:         map[string]int{},
 		nodegroupPolls:       map[string]int{},
 		clusterEndpoints:     map[string]clusterEndpoint{},
 	}
+	s.ELBv2Tags = map[string][]elbv2types.Tag{}
+	s.ClassicLoadBalancerTags = map[string][]elbtypes.Tag{}
 	s.seed()
 	return s
 }
@@ -367,6 +396,17 @@ func (s *Store) SeedNextNatGatewayDeleteState(deletingPolls int) {
 	s.natDeleteScript = &polls
 }
 
+// RetainDeletedNatGateways makes a deleted NAT gateway stay in NatGateways in
+// state deleted, with its tags, VPC and addresses, as EC2 reports a deleted
+// gateway for about an hour after the delete. DescribeNatGateways returns it;
+// Empty and ResourceCounts do not count it. Without it a deleted gateway is
+// removed.
+func (s *Store) RetainDeletedNatGateways() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retainDeletedNATs = true
+}
+
 // SeedDrainingENI adds an in-use network interface to vpcID that
 // DescribeNetworkInterfaces reports as in-use (blocking) for the first
 // blockingPolls observations, then removes — driving waitForENIsDrained's
@@ -382,6 +422,16 @@ func (s *Store) SeedDrainingENI(vpcID string, blockingPolls int) string {
 	}
 	s.eniDraining[id] = blockingPolls
 	return id
+}
+
+// ownerOf returns owner, or the store's account when owner is nil: the fake
+// reports its account as the owner of an EC2 resource that does not set
+// one. Callers must hold mu.
+func (s *Store) ownerOf(owner *string) *string {
+	if owner != nil {
+		return owner
+	}
+	return aws.String(s.account)
 }
 
 // failure pops and returns the next injected error for method (FIFO), or nil.
@@ -449,6 +499,33 @@ func (s *Store) StrictDependencies() {
 	s.strictDependencies = true
 }
 
+// StrictSecurityGroups makes two deletes fail with "DependencyViolation", as
+// the real API does: DeleteSecurityGroup while a rule of another security
+// group names the group, and DeleteVpc while the VPC still has a security
+// group other than the default one. It is opt-in: a rollback test of the aws
+// provider leaves another party's group in the VPC and expects the VPC's
+// delete to succeed.
+func (s *Store) StrictSecurityGroups() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictSecurityGroups = true
+}
+
+// StrictLoadBalancers makes the ELBv2 deletes follow the API reference:
+// DeleteLoadBalancer also deletes the load balancer's listeners; a target
+// group lists a load balancer only while one of its listeners forwards to
+// the group, so DeleteListener and DeleteLoadBalancer unlink it;
+// DeleteTargetGroup fails with "ResourceInUse" while a listener forwards to
+// the group; and DeleteSubnet fails with "DependencyViolation" while a load
+// balancer uses the subnet. It is opt-in: pkg/cleanup lists a load
+// balancer's target groups after deleting its listeners, and its tests
+// expect that list to still hold them.
+func (s *Store) StrictLoadBalancers() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strictLoadBalancers = true
+}
+
 // SeedImage adds an image to the catalog returned by DescribeImages.
 func (s *Store) SeedImage(img ec2types.Image) {
 	s.mu.Lock()
@@ -497,6 +574,15 @@ func (s *Store) SeedInstanceTypeZones(name string, zoneNames ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.instanceTypeZones[name] = zoneNames
+}
+
+// SeedInstanceTypeXen marks an instance type as a Xen one: TerminateInstances
+// with SkipOsShutdown then fails with the error EC2 returns, and terminates
+// nothing, when any instance it names is of that type.
+func (s *Store) SeedInstanceTypeXen(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.xenInstanceTypes[name] = true
 }
 
 // SeedAvailabilityZone adds a zone to the DescribeAvailabilityZones catalog,
@@ -587,6 +673,12 @@ func (s *Store) countsLocked() map[string]int {
 			liveInstances++
 		}
 	}
+	liveNATs := 0
+	for _, nat := range s.NatGateways {
+		if nat.State != ec2types.NatGatewayStateDeleted {
+			liveNATs++
+		}
+	}
 	return map[string]int{
 		"vpcs":              len(s.Vpcs),
 		"subnets":           len(s.Subnets),
@@ -594,7 +686,7 @@ func (s *Store) countsLocked() map[string]int {
 		"routetables":       len(s.RouteTables),
 		"securitygroups":    len(s.SecurityGroups),
 		"instances":         liveInstances,
-		"natgateways":       len(s.NatGateways),
+		"natgateways":       liveNATs,
 		"addresses":         len(s.Addresses),
 		"networkinterfaces": len(s.NetworkInterfaces),
 		"loadbalancers":     len(s.LoadBalancers),

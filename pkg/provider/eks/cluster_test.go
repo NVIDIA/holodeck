@@ -473,9 +473,11 @@ func TestCreateClusterNewTokenAfterZoneMove(t *testing.T) {
 
 // TestCreateClusterNameTakenKeepsTheOtherCluster: when a cluster of that name
 // already exists, the create fails and its rollback deletes what it made but
-// not that cluster: the name is recorded only once CreateCluster returns.
-// Mutation: record the cluster name before CreateCluster -> the rollback
-// deletes the other cluster -> RED.
+// not that cluster: the name recorded before CreateCluster is dropped when
+// the call reports that the name is taken.
+// Mutation: keep the name after ResourceInUseException -> the teardown finds
+// the other cluster outside the environment's VPC, deletes nothing and the
+// rollback fails -> RED.
 func TestCreateClusterNameTakenKeepsTheOtherCluster(t *testing.T) {
 	f := awsfake.New()
 	f.Store.StrictDependencies()
@@ -514,12 +516,13 @@ func (c lostResponseEKS) CreateCluster(ctx context.Context, in *awseks.CreateClu
 }
 
 // TestCreateClusterLostResponseIsRolledBack (blind review of #961, finding
-// 2): the cluster that a CreateCluster reported as failed made anyway is not
-// in the cache, but it is in the VPC the cache records, so the rollback tears
-// it down with everything else; Delete on the cache that is left finds
-// nothing more.
-// Mutation: skip the discovery of clusters in the recorded VPC -> the
-// cluster is left after Create and after Delete -> RED.
+// 2): the cluster's name is in the cache before CreateCluster is called, so
+// the cluster that call made although it reported a failure is the
+// environment's, and the rollback tears it down with everything else; Delete
+// on the cache that is left finds nothing more.
+// Mutation: record the name only once CreateCluster returns -> the teardown
+// finds an unrecorded cluster in the VPC, deletes nothing and the rollback
+// fails -> RED.
 func TestCreateClusterLostResponseIsRolledBack(t *testing.T) {
 	f := awsfake.New()
 	f.Store.StrictDependencies()
@@ -529,7 +532,7 @@ func TestCreateClusterLostResponseIsRolledBack(t *testing.T) {
 	assert.Empty(t, sortedKeys(f.Store.Clusters), "clusters left after the rollback")
 	assert.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
 	env := readCache(t, cache)
-	require.Empty(t, env.Status.EKS.ClusterName)
+	require.Equal(t, "test-eks", env.Status.EKS.ClusterName)
 	require.Equal(t, terminatedStates, conditionStates(env.Status.Conditions))
 
 	require.NoError(t, p.Delete())

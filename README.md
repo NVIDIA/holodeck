@@ -78,7 +78,7 @@ page](https://github.com/NVIDIA/holodeck/releases/latest). Run
 > build-sandbox triggers a `PTY.open` failure on macOS Tahoe (26.x) +
 > brew 5.1.x + portable-ruby 4.0.x. Casks skip that sandbox path, so
 > `brew install --cask` works cleanly. Until Apple Developer code signing
-> and notarization are wired up, the Cask's `postflight` hook removes the
+> and notarization are wired up, the Cask's `postflight_steps` hook removes the
 > `com.apple.quarantine` xattr so Gatekeeper doesn't block the unsigned
 > binary.
 >
@@ -174,6 +174,18 @@ holodeck delete <instance-id>
 
 ```bash
 holodeck cleanup vpc-12345678
+```
+
+Without `--force`, cleanup asks the GitHub API (`GITHUB_API_URL`, default
+`https://api.github.com`) with `GITHUB_TOKEN` whether the GitHub Actions run
+that made the VPC finished, and keeps the VPC otherwise. The token needs
+`actions: read`. A workflow that runs the action's cleanup mode with the
+default `github_token` grants it to the job:
+
+```yaml
+permissions:
+  actions: read
+  contents: read
 ```
 
 ### Example: Check status

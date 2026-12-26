@@ -64,6 +64,7 @@ type Provisioner struct {
 	transport Transport
 	dialer    *sshutil.Dialer
 	sshConfig *v1alpha1.SSHConfig
+	secrets   []string // replaced in the output of runScript
 
 	log *logger.FunLogger
 }
@@ -114,7 +115,7 @@ func New(log *logger.FunLogger, keyPath, userName, hostUrl string, opts ...Optio
 // ensureClient guarantees p.Client is a live SSH connection. A live client is
 // reused (cheap NewSession liveness probe); a dead one is closed and re-dialed
 // through p.transport. This is the reuse-with-heal primitive shared by New,
-// provision, and waitForNodeReboot.
+// newSession, and waitForNodeReboot.
 func (p *Provisioner) ensureClient(ctx context.Context) error {
 	if p.Client != nil {
 		if sess, err := p.Client.NewSession(); err == nil {
@@ -130,6 +131,37 @@ func (p *Provisioner) ensureClient(ctx context.Context) error {
 	}
 	p.Client = client
 	return nil
+}
+
+// newSession opens the channel for one command. If that fails on a connection kept
+// from an earlier command, it reconnects once. No command has started by then, so
+// none can run twice.
+func (p *Provisioner) newSession(ctx context.Context) (*ssh.Session, error) {
+	if client := p.Client; client != nil {
+		// On a connection that went silent, NewSession would block until TCP
+		// gives up. Closing the client ends it on a direct connection. Through a
+		// bastion it does not: that close waits for an answer from the bastion,
+		// so NewSession still blocks when the path to the bastion is silent.
+		timeout := p.dialer.Timeouts.Handshake
+		if timeout <= 0 {
+			timeout = sshutil.DefaultHandshakeTimeout
+		}
+		timer := time.AfterFunc(timeout, func() { _ = client.Close() })
+		session, err := client.NewSession()
+		if timer.Stop() && err == nil {
+			return session, nil
+		}
+		_ = client.Close()
+		p.Client = nil
+	}
+	if err := p.ensureClient(ctx); err != nil {
+		return nil, err
+	}
+	session, err := p.Client.NewSession()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create session: %w", err)
+	}
+	return session, nil
 }
 
 // Close tears down the resources the provisioner owns: the SSH client and the
@@ -292,24 +324,37 @@ func (p *Provisioner) resetConnection() error {
 	return nil
 }
 
+// startError keeps the command out of an error from Start, Output or
+// CombinedOutput. When the server refuses to start a command, that error repeats
+// all of it, and a script can hold credentials.
+func (p *Provisioner) startError(command string, err error) error {
+	if command != "" && strings.Contains(err.Error(), command) {
+		return fmt.Errorf("the server on %s refused to start the command", p.HostUrl)
+	}
+	return err
+}
+
 func (p *Provisioner) provision() error {
+	return p.runScript(p.tpl.String())
+}
+
+// runScript runs script on the node and copies its output to stdout.
+func (p *Provisioner) runScript(script string) error {
 	// Reuse a live connection, heal a dropped one (resetConnection between
 	// dependencies force-refreshes by nil-ing p.Client, which makes this re-dial).
-	//nolint:contextcheck // Run/provision have no ctx parameter (follow-up); Background is the adoption boundary.
-	if err := p.ensureClient(context.Background()); err != nil {
-		return err
-	}
-
-	// Create a session
-	session, err := p.Client.NewSession()
+	session, err := p.newSession(context.Background())
 	if err != nil {
-		return fmt.Errorf("failed to create session: %w", err)
+		return err
 	}
 	defer func() { _ = session.Close() }()
 
+	// Each stream has its own redactor: a line that arrives in pieces is not
+	// mixed with the other stream before the credentials in it are replaced.
 	reader, writer := io.Pipe()
-	session.Stdout = writer
-	session.Stderr = writer
+	stdout := &redactingWriter{out: writer, secrets: p.secrets}
+	stderr := &redactingWriter{out: writer, secrets: p.secrets}
+	session.Stdout = stdout
+	session.Stderr = stderr
 
 	var wg sync.WaitGroup
 	copyErrCh := make(chan error, 1)
@@ -318,25 +363,24 @@ func (p *Provisioner) provision() error {
 		defer wg.Done()
 		if _, err := io.Copy(os.Stdout, reader); err != nil {
 			copyErrCh <- fmt.Errorf("failed to copy from reader: %w", err)
+			_, _ = io.Copy(io.Discard, reader) // the script must not block on its output
 		}
 	}()
-
-	script := p.tpl.String()
 
 	// run the script
 	if err = session.Start(script); err != nil {
 		_ = writer.Close() // unblock io.Copy goroutine
 		wg.Wait()
-		return fmt.Errorf("failed to start session: %w", err)
+		return fmt.Errorf("failed to start session: %w", p.startError(script, err))
 	}
-	if err = session.Wait(); err != nil {
-		_ = writer.Close()
-		wg.Wait()
-		return fmt.Errorf("failed to wait for session: %w", err)
-	}
-
+	err = session.Wait()
+	stdout.flush()
+	stderr.flush()
 	_ = writer.Close()
 	wg.Wait()
+	if err != nil {
+		return fmt.Errorf("failed to wait for session: %w", err)
+	}
 	_ = reader.Close()
 
 	select {
@@ -532,14 +576,11 @@ func WithSSHConfig(cfg *v1alpha1.SSHConfig) Option {
 func dialerFromSSHConfig(keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) *sshutil.Dialer {
 	d := &sshutil.Dialer{
 		Auth:    sshutil.AuthConfig{User: userName, KeyPath: keyPath},
-		HostKey: sshutil.HostKeyPolicyAcceptNew,
+		HostKey: HostKeyPolicy(cfg),
 		Log:     log,
 	}
 	if cfg == nil {
 		return d
-	}
-	if cfg.KnownHostsPolicy != "" {
-		d.HostKey = sshutil.HostKeyPolicy(cfg.KnownHostsPolicy)
 	}
 	d.Auth.UseAgent = cfg.UseAgent
 	d.Auth.AgentSocket = cfg.AgentSocket
@@ -556,13 +597,35 @@ func dialerFromSSHConfig(keyPath, userName string, cfg *v1alpha1.SSHConfig, log 
 // credentials (falling back to the target's when unset) and the configured
 // host-key policy; hop-2 targets hostUrl. Otherwise a plain DirectTransport.
 func transportFromSSHConfig(hostUrl, keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) Transport {
+	if bt := NewBastionTransport(hostUrl, keyPath, userName, cfg, log); bt != nil {
+		return bt
+	}
+	// N1: connectTimeout bounds the TCP dial phase. A zero/unset value keeps
+	// the legacy DefaultDirectDialTimeout (10s) exactly.
+	if cfg != nil && cfg.ConnectTimeout.Duration > 0 {
+		return sshutil.NewDirectTransportTimeout(hostUrl, cfg.ConnectTimeout.Duration)
+	}
+	return sshutil.NewDirectTransport(hostUrl)
+}
+
+// HostKeyPolicy returns the host-key policy cfg requests: accept-new when cfg
+// or its knownHostsPolicy is unset. Callers validate cfg before using it, so an
+// unknown value never reaches the dialer.
+func HostKeyPolicy(cfg *v1alpha1.SSHConfig) sshutil.HostKeyPolicy {
+	if cfg == nil || cfg.KnownHostsPolicy == "" {
+		return sshutil.HostKeyPolicyAcceptNew
+	}
+	return sshutil.HostKeyPolicy(cfg.KnownHostsPolicy)
+}
+
+// NewBastionTransport returns the two-hop transport to hostUrl through the
+// bastion cfg names, or nil when cfg names none. The hop-1 Dialer carries the
+// bastion's own credentials, falling back to the target's userName and keyPath,
+// and the host-key policy cfg requests. Its retry and timeout fields are zero,
+// which selects the sshutil defaults; callers may set them.
+func NewBastionTransport(hostUrl, keyPath, userName string, cfg *v1alpha1.SSHConfig, log *logger.FunLogger) *sshutil.BastionTransport {
 	if cfg == nil || cfg.Bastion == nil {
-		// N1: connectTimeout bounds the TCP dial phase. A zero/unset value keeps
-		// the legacy DefaultDirectDialTimeout (10s) exactly.
-		if cfg != nil && cfg.ConnectTimeout.Duration > 0 {
-			return sshutil.NewDirectTransportTimeout(hostUrl, cfg.ConnectTimeout.Duration)
-		}
-		return sshutil.NewDirectTransport(hostUrl)
+		return nil
 	}
 	bastionUser := cfg.Bastion.Username
 	if bastionUser == "" {
@@ -572,16 +635,12 @@ func transportFromSSHConfig(hostUrl, keyPath, userName string, cfg *v1alpha1.SSH
 	if bastionKey == "" {
 		bastionKey = keyPath
 	}
-	policy := sshutil.HostKeyPolicyAcceptNew
-	if cfg.KnownHostsPolicy != "" {
-		policy = sshutil.HostKeyPolicy(cfg.KnownHostsPolicy)
-	}
 	return &sshutil.BastionTransport{
 		Bastion:    cfg.Bastion.Host,
 		TargetHost: hostUrl,
 		Dialer: &sshutil.Dialer{
 			Auth:    sshutil.AuthConfig{User: bastionUser, KeyPath: bastionKey},
-			HostKey: policy,
+			HostKey: HostKeyPolicy(cfg),
 			Log:     log,
 		},
 	}

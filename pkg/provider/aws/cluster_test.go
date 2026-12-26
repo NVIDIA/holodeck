@@ -18,6 +18,7 @@ package aws
 
 import (
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func seedTestImage(f *awsfake.Fake, id string) {
 	})
 }
 
-// TestCreateInstancesSetsPublicIP verifies that createInstances sets
+// TestCreateInstancesSetsPublicIP verifies that launchInstances sets
 // AssociatePublicIpAddress=true in the RunInstancesInput for cluster mode.
 func TestCreateInstancesSetsPublicIP(t *testing.T) {
 	f := awsfake.New()
@@ -56,7 +57,7 @@ func TestCreateInstancesSetsPublicIP(t *testing.T) {
 		},
 	}
 
-	instances, err := provider.createInstances(
+	instances, err := provider.launchInstances(
 		cache,
 		1,
 		NodeRoleControlPlane,
@@ -64,9 +65,10 @@ func TestCreateInstancesSetsPublicIP(t *testing.T) {
 		nil,
 		"",
 		&v1alpha1.Image{ImageId: aws.String("ami-test-123")},
+		nil,
 	)
 	if err != nil {
-		t.Fatalf("createInstances failed: %v", err)
+		t.Fatalf("launchInstances failed: %v", err)
 	}
 
 	if len(instances) != 1 {
@@ -92,7 +94,7 @@ func TestCreateInstancesSetsPublicIP(t *testing.T) {
 	}
 }
 
-// TestCreateInstancesUsesRoleSecurityGroup verifies that createInstances selects
+// TestCreateInstancesUsesRoleSecurityGroup verifies that launchInstances selects
 // the correct security group based on the node role.
 func TestCreateInstancesUsesRoleSecurityGroup(t *testing.T) {
 	tests := []struct {
@@ -118,9 +120,9 @@ func TestCreateInstancesUsesRoleSecurityGroup(t *testing.T) {
 				},
 			}
 
-			_, err := provider.createInstances(cache, 1, tt.role, "t3.medium", nil, "", &v1alpha1.Image{ImageId: aws.String("ami-test")})
+			_, err := provider.launchInstances(cache, 1, tt.role, "t3.medium", nil, "", &v1alpha1.Image{ImageId: aws.String("ami-test")}, nil)
 			if err != nil {
-				t.Fatalf("createInstances failed: %v", err)
+				t.Fatalf("launchInstances failed: %v", err)
 			}
 
 			runCalls := f.Store.Inputs("RunInstances")
@@ -253,6 +255,7 @@ func TestCreateClusterPlacesSubnetsInZoneOfferingAllInstanceTypes(t *testing.T) 
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:       "us-west-2",
 		ControlPlane: v1alpha1.ControlPlaneSpec{Count: 1, InstanceType: "m5.xlarge"},
@@ -276,6 +279,7 @@ func TestCreateClusterHonoursRequestedAvailabilityZone(t *testing.T) {
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:           "us-west-2",
 		AvailabilityZone: "us-west-2d",
@@ -329,6 +333,7 @@ func TestCreateClusterIgnoresWorkerInstanceTypeWithoutWorkers(t *testing.T) {
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:       "us-west-2",
 		ControlPlane: v1alpha1.ControlPlaneSpec{Count: 1, InstanceType: "m5.xlarge"},
@@ -353,6 +358,7 @@ func TestCreateClusterLetsAWSChooseZoneWithoutZoneDiscoveryPermissions(t *testin
 	f.Store.FailNext("CreateRouteTable", errors.New("stop after subnets"))
 
 	provider := newTestProvider(f.EC2)
+	provider.cacheFile = filepath.Join(t.TempDir(), "cache.yaml")
 	provider.Spec.Cluster = &v1alpha1.ClusterSpec{
 		Region:       "us-west-2",
 		ControlPlane: v1alpha1.ControlPlaneSpec{Count: 1, InstanceType: "m5.xlarge"},

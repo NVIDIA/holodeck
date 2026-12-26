@@ -137,9 +137,11 @@ func (m *Manager) GetInstanceCacheFile(instanceID string) (string, error) {
 }
 
 // getProviderStatus retrieves the status of the instance instanceID, whose
-// environment is env and whose cache is cacheFile, from its provider. An eks
-// provider reads the conditions from the cache only: it loads no AWS config,
-// so list and status need no credentials.
+// environment is env and whose cache is cacheFile, from its provider. For
+// eks, env is the cache as the caller decoded it, and the status comes from
+// its conditions: the provider's Status would read and decode cacheFile
+// again. eks.New still checks env, and it loads no AWS config, so list and
+// status need no credentials.
 func (m *Manager) getProviderStatus(env v1alpha1.Environment, cacheFile, instanceID string) string {
 	status := "unknown"
 	switch env.Spec.Provider {
@@ -156,19 +158,15 @@ func (m *Manager) getProviderStatus(env v1alpha1.Environment, cacheFile, instanc
 		}
 		return statusFromConditions(conditions)
 	case v1alpha1.ProviderEKS:
-		client, err := eks.New(m.log, env, cacheFile, append([]eks.Option{
+		// A cache the provider rejects (no spec.eks, or an IAM role name
+		// over the limit) has no status.
+		if _, err := eks.New(m.log, env, cacheFile, append([]eks.Option{
 			eks.WithClusterName(EKSClusterName(env.Status.EKS, instanceID)),
-		}, m.eksOpts...)...)
-		if err != nil {
+		}, m.eksOpts...)...); err != nil {
 			m.log.Warning("Failed to create EKS provider for status check: %v", err)
 			return status
 		}
-		conditions, err := client.Status()
-		if err != nil {
-			m.log.Warning("Failed to get instance status: %v", err)
-			return status
-		}
-		return statusFromConditions(conditions)
+		return statusFromConditions(env.Status.Conditions)
 	}
 	return status
 }

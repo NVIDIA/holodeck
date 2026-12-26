@@ -19,6 +19,9 @@ package aws
 import (
 	"errors"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -641,13 +644,50 @@ func TestCreate_RejectsUnsupportedInstanceType(t *testing.T) {
 	}
 }
 
+// TestCreate_RequiresEnvironmentName covers an environment without a name:
+// every resource Create makes would carry an empty Name tag, which no later
+// delete can tell apart from an untagged resource. Create, and
+// CreateCluster, which is exported and can be called on its own, must
+// refuse it before any request and before they write the cache file.
+func TestCreate_RequiresEnvironmentName(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		env    v1alpha1.Environment
+		create func(*Provider) error
+	}{
+		{"single node", singleNodeEnv(""), (*Provider).Create},
+		{"HA cluster", haClusterEnv(""), (*Provider).Create},
+		{"HA cluster through CreateCluster", haClusterEnv(""), (*Provider).CreateCluster},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := awsfake.New()
+			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
+
+			err := tc.create(newDeleteTestProvider(t, f, tc.env, cacheFile))
+
+			want := "create aws environment: the environment has no metadata.name"
+			if err == nil || err.Error() != want {
+				t.Errorf("create error = %v, want %q", err, want)
+			}
+			if n := f.Store.CallCount(); n != 0 {
+				t.Errorf("create made %d requests, want none", n)
+			}
+			if _, err := os.Stat(cacheFile); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("cache file stat error = %v, want it absent", err)
+			}
+		})
+	}
+}
+
 // newSingleNodeProvider returns a provider for a single-node environment with
 // the given instance spec, backed by the fake.
-func newSingleNodeProvider(f *awsfake.Fake, instance v1alpha1.Instance) *Provider {
+func newSingleNodeProvider(t *testing.T, f *awsfake.Fake, instance v1alpha1.Instance) *Provider {
 	return &Provider{
-		ec2:   f.EC2,
-		log:   mockLogger(),
-		sleep: noopSleep,
+		ec2:       f.EC2,
+		sts:       f.STS,
+		cacheFile: filepath.Join(t.TempDir(), "cache.yaml"),
+		log:       mockLogger(),
+		sleep:     noopSleep,
 		Environment: &v1alpha1.Environment{
 			ObjectMeta: metav1.ObjectMeta{Name: "test-env"},
 			Spec: v1alpha1.EnvironmentSpec{
@@ -687,7 +727,7 @@ func TestCreate_PlacesSubnetInZoneOfferingInstanceType(t *testing.T) {
 	f := awsfake.New()
 	f.Store.SeedInstanceTypeZones("g5g.xlarge", "us-west-2b", "us-west-2c")
 	f.Store.FailNext("CreateInternetGateway", errors.New("stop after subnet"))
-	provider := newSingleNodeProvider(f, v1alpha1.Instance{Type: "g5g.xlarge", Region: "us-west-2"})
+	provider := newSingleNodeProvider(t, f, v1alpha1.Instance{Type: "g5g.xlarge", Region: "us-west-2"})
 
 	err := provider.Create()
 	if err == nil || !contains(err.Error(), "stop after subnet") {
@@ -703,7 +743,7 @@ func TestCreate_PlacesSubnetInZoneOfferingInstanceType(t *testing.T) {
 func TestCreate_RejectsInstanceTypeOfferedInNoZone(t *testing.T) {
 	f := awsfake.New()
 	f.Store.SeedInstanceTypeZones("g5g.xlarge")
-	provider := newSingleNodeProvider(f, v1alpha1.Instance{Type: "g5g.xlarge", Region: "us-west-2"})
+	provider := newSingleNodeProvider(t, f, v1alpha1.Instance{Type: "g5g.xlarge", Region: "us-west-2"})
 
 	err := provider.Create()
 	if err == nil {
@@ -731,7 +771,7 @@ func TestCreate_FailsPreflightWhenZoneLookupFails(t *testing.T) {
 			t.Run(operation+"/"+testCase.name, func(t *testing.T) {
 				f := awsfake.New()
 				f.Store.FailNext(operation, testCase.injectedErr)
-				provider := newSingleNodeProvider(f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
+				provider := newSingleNodeProvider(t, f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
 
 				err := provider.Create()
 				if err == nil || !contains(err.Error(), "pre-flight check failed") || !contains(err.Error(), testCase.injectedErr.Error()) {
@@ -751,7 +791,7 @@ func TestCreate_LetsAWSChooseZoneWithoutZoneDiscoveryPermissions(t *testing.T) {
 			f := awsfake.New()
 			f.Store.FailNext(operation, &apiError{code: "UnauthorizedOperation", message: "not authorized"})
 			f.Store.FailNext("CreateInternetGateway", errors.New("stop after subnet"))
-			provider := newSingleNodeProvider(f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
+			provider := newSingleNodeProvider(t, f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
 
 			err := provider.Create()
 			if err == nil || !contains(err.Error(), "stop after subnet") {
@@ -773,7 +813,7 @@ func TestCreate_RejectsRequestedZoneWithoutZoneDiscoveryPermissions(t *testing.T
 		t.Run(operation, func(t *testing.T) {
 			f := awsfake.New()
 			f.Store.FailNext(operation, &apiError{code: "UnauthorizedOperation", message: "not authorized"})
-			provider := newSingleNodeProvider(f, v1alpha1.Instance{
+			provider := newSingleNodeProvider(t, f, v1alpha1.Instance{
 				Type:             "t3.medium",
 				Region:           "us-west-2",
 				AvailabilityZone: "us-west-2b",
@@ -802,7 +842,7 @@ func TestCreate_HonoursRequestedAvailabilityZone(t *testing.T) {
 	f := awsfake.New()
 	f.Store.SeedInstanceTypeZones("g5g.xlarge", "us-west-2b", "us-west-2c")
 	f.Store.FailNext("CreateInternetGateway", errors.New("stop after subnet"))
-	provider := newSingleNodeProvider(f, v1alpha1.Instance{
+	provider := newSingleNodeProvider(t, f, v1alpha1.Instance{
 		Type:             "g5g.xlarge",
 		Region:           "us-west-2",
 		AvailabilityZone: "us-west-2c",
@@ -822,7 +862,7 @@ func TestCreate_HonoursRequestedAvailabilityZone(t *testing.T) {
 func TestCreate_RejectsRequestedZoneNotOfferingInstanceType(t *testing.T) {
 	f := awsfake.New()
 	f.Store.SeedInstanceTypeZones("g5g.xlarge", "us-west-2a", "us-west-2b", "us-west-2c")
-	provider := newSingleNodeProvider(f, v1alpha1.Instance{
+	provider := newSingleNodeProvider(t, f, v1alpha1.Instance{
 		Type:             "g5g.xlarge",
 		Region:           "us-west-2",
 		AvailabilityZone: "us-west-2d",
@@ -852,7 +892,7 @@ func TestCreate_SkipsLocalZones(t *testing.T) {
 	})
 	f.Store.SeedInstanceTypeZones("t3.medium", "us-west-2-lax-1a", "us-west-2c")
 	f.Store.FailNext("CreateInternetGateway", errors.New("stop after subnet"))
-	provider := newSingleNodeProvider(f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
+	provider := newSingleNodeProvider(t, f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
 
 	err := provider.Create()
 	if err == nil || !contains(err.Error(), "stop after subnet") {
@@ -875,7 +915,7 @@ func TestCreate_SkipsZonesThatAreNotAvailable(t *testing.T) {
 			f.Store.SeedAvailabilityZoneState("us-west-2a", state)
 			f.Store.SeedInstanceTypeZones("t3.medium", "us-west-2a", "us-west-2b")
 			f.Store.FailNext("CreateInternetGateway", errors.New("stop after subnet"))
-			provider := newSingleNodeProvider(f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
+			provider := newSingleNodeProvider(t, f, v1alpha1.Instance{Type: "t3.medium", Region: "us-west-2"})
 
 			err := provider.Create()
 			if err == nil || !contains(err.Error(), "stop after subnet") {

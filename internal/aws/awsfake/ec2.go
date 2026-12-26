@@ -20,13 +20,18 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	elbv2types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
+	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 )
@@ -37,6 +42,22 @@ type FakeEC2 struct {
 }
 
 var _ internalaws.EC2Client = (*FakeEC2)(nil)
+
+// EC2Error wraps apiErr in the operation and HTTP response errors that
+// ec2.Client returns for a request EC2 answers with status 400.
+func EC2Error(operation string, apiErr smithy.APIError) error {
+	return &smithy.OperationError{
+		ServiceID:     ec2.ServiceID,
+		OperationName: operation,
+		Err: &awshttp.ResponseError{
+			ResponseError: &smithyhttp.ResponseError{
+				Response: &smithyhttp.Response{Response: &http.Response{StatusCode: http.StatusBadRequest}},
+				Err:      apiErr,
+			},
+			RequestID: "fake-request-id",
+		},
+	}
+}
 
 // ---- VPC ----
 
@@ -79,6 +100,13 @@ func (f *FakeEC2) DeleteVpc(ctx context.Context, params *ec2.DeleteVpcInput, opt
 	if _, ok := f.store.Vpcs[id]; !ok {
 		return nil, notFound("InvalidVpcID.NotFound", id)
 	}
+	if f.store.strictSecurityGroups {
+		for _, sg := range f.store.SecurityGroups {
+			if aws.ToString(sg.VpcId) == id && aws.ToString(sg.GroupName) != "default" {
+				return nil, fmt.Errorf("DependencyViolation: The vpc '%s' has dependencies and cannot be deleted", id)
+			}
+		}
+	}
 	delete(f.store.Vpcs, id)
 	return &ec2.DeleteVpcOutput{}, nil
 }
@@ -103,6 +131,9 @@ func (f *FakeEC2) DescribeVpcs(ctx context.Context, params *ec2.DescribeVpcsInpu
 		for _, v := range f.store.Vpcs {
 			out = append(out, *v)
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeVpcsOutput{Vpcs: out}, nil
 }
@@ -139,6 +170,15 @@ func (f *FakeEC2) DeleteSubnet(ctx context.Context, params *ec2.DeleteSubnetInpu
 	id := aws.ToString(params.SubnetId)
 	if _, ok := f.store.Subnets[id]; !ok {
 		return nil, notFound("InvalidSubnetID.NotFound", id)
+	}
+	if f.store.strictLoadBalancers {
+		for _, lb := range f.store.LoadBalancers {
+			if slices.ContainsFunc(lb.AvailabilityZones, func(az elbv2types.AvailabilityZone) bool {
+				return aws.ToString(az.SubnetId) == id
+			}) {
+				return nil, fmt.Errorf("DependencyViolation: The subnet '%s' has dependencies and cannot be deleted", id)
+			}
+		}
 	}
 	delete(f.store.Subnets, id)
 	// A deleted subnet takes its route-table associations with it, so a
@@ -179,6 +219,9 @@ func (f *FakeEC2) DescribeSubnets(ctx context.Context, params *ec2.DescribeSubne
 		for _, sn := range f.store.Subnets {
 			out = append(out, *sn)
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeSubnetsOutput{Subnets: out}, nil
 }
@@ -278,6 +321,9 @@ func (f *FakeEC2) DescribeInternetGateways(ctx context.Context, params *ec2.Desc
 				out = append(out, *igw)
 			}
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeInternetGatewaysOutput{InternetGateways: out}, nil
 }
@@ -397,6 +443,9 @@ func (f *FakeEC2) DescribeRouteTables(ctx context.Context, params *ec2.DescribeR
 			}
 		}
 	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
+	}
 	return &ec2.DescribeRouteTablesOutput{RouteTables: out}, nil
 }
 
@@ -456,8 +505,24 @@ func (f *FakeEC2) DeleteSecurityGroup(ctx context.Context, params *ec2.DeleteSec
 	if _, ok := f.store.SecurityGroups[id]; !ok {
 		return nil, notFound("InvalidGroup.NotFound", id)
 	}
+	if f.store.strictSecurityGroups {
+		for other, sg := range f.store.SecurityGroups {
+			if other != id && (namesGroup(sg.IpPermissions, id) || namesGroup(sg.IpPermissionsEgress, id)) {
+				return nil, fmt.Errorf("DependencyViolation: resource %s has a dependent object", id)
+			}
+		}
+	}
 	delete(f.store.SecurityGroups, id)
 	return &ec2.DeleteSecurityGroupOutput{}, nil
+}
+
+// namesGroup reports whether one of perms names security group id.
+func namesGroup(perms []ec2types.IpPermission, id string) bool {
+	return slices.ContainsFunc(perms, func(p ec2types.IpPermission) bool {
+		return slices.ContainsFunc(p.UserIdGroupPairs, func(g ec2types.UserIdGroupPair) bool {
+			return aws.ToString(g.GroupId) == id
+		})
+	})
 }
 
 func (f *FakeEC2) DescribeSecurityGroups(ctx context.Context, params *ec2.DescribeSecurityGroupsInput, optFns ...func(*ec2.Options)) (*ec2.DescribeSecurityGroupsOutput, error) {
@@ -489,7 +554,48 @@ func (f *FakeEC2) DescribeSecurityGroups(ctx context.Context, params *ec2.Descri
 			out = append(out, *sg)
 		}
 	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
+	}
 	return &ec2.DescribeSecurityGroupsOutput{SecurityGroups: out}, nil
+}
+
+// withoutRules returns perms without the sources and destinations that
+// revoked names for the same protocol and ports. A permission it leaves with
+// none is dropped. It modifies neither argument: describe outputs and
+// recorded inputs share them.
+func withoutRules(perms, revoked []ec2types.IpPermission) []ec2types.IpPermission {
+	var out []ec2types.IpPermission
+	for _, p := range perms {
+		matched := false
+		for _, r := range revoked {
+			if aws.ToString(p.IpProtocol) != aws.ToString(r.IpProtocol) ||
+				aws.ToInt32(p.FromPort) != aws.ToInt32(r.FromPort) || aws.ToInt32(p.ToPort) != aws.ToInt32(r.ToPort) {
+				continue
+			}
+			matched = true
+			p.IpRanges = without(p.IpRanges, r.IpRanges, func(v ec2types.IpRange) string { return aws.ToString(v.CidrIp) })
+			p.Ipv6Ranges = without(p.Ipv6Ranges, r.Ipv6Ranges, func(v ec2types.Ipv6Range) string { return aws.ToString(v.CidrIpv6) })
+			p.PrefixListIds = without(p.PrefixListIds, r.PrefixListIds, func(v ec2types.PrefixListId) string { return aws.ToString(v.PrefixListId) })
+			p.UserIdGroupPairs = without(p.UserIdGroupPairs, r.UserIdGroupPairs, func(v ec2types.UserIdGroupPair) string { return aws.ToString(v.GroupId) })
+		}
+		if matched && len(p.IpRanges)+len(p.Ipv6Ranges)+len(p.PrefixListIds)+len(p.UserIdGroupPairs) == 0 {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// without returns the elements of have whose key no element of drop has.
+func without[T any](have, drop []T, key func(T) string) []T {
+	var out []T
+	for _, h := range have {
+		if !slices.ContainsFunc(drop, func(d T) bool { return key(d) == key(h) }) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (f *FakeEC2) RevokeSecurityGroupIngress(ctx context.Context, params *ec2.RevokeSecurityGroupIngressInput, optFns ...func(*ec2.Options)) (*ec2.RevokeSecurityGroupIngressOutput, error) {
@@ -500,7 +606,7 @@ func (f *FakeEC2) RevokeSecurityGroupIngress(ctx context.Context, params *ec2.Re
 		return nil, err
 	}
 	if sg, ok := f.store.SecurityGroups[aws.ToString(params.GroupId)]; ok {
-		sg.IpPermissions = nil
+		sg.IpPermissions = withoutRules(sg.IpPermissions, params.IpPermissions)
 	}
 	return &ec2.RevokeSecurityGroupIngressOutput{Return: aws.Bool(true)}, nil
 }
@@ -511,6 +617,9 @@ func (f *FakeEC2) RevokeSecurityGroupEgress(ctx context.Context, params *ec2.Rev
 	f.store.record("RevokeSecurityGroupEgress", params)
 	if err := f.store.failure("RevokeSecurityGroupEgress"); err != nil {
 		return nil, err
+	}
+	if sg, ok := f.store.SecurityGroups[aws.ToString(params.GroupId)]; ok {
+		sg.IpPermissionsEgress = withoutRules(sg.IpPermissionsEgress, params.IpPermissions)
 	}
 	return &ec2.RevokeSecurityGroupEgressOutput{Return: aws.Bool(true)}, nil
 }
@@ -582,6 +691,16 @@ func (f *FakeEC2) TerminateInstances(ctx context.Context, params *ec2.TerminateI
 	if err := f.store.failure("TerminateInstances"); err != nil {
 		return nil, err
 	}
+	if aws.ToBool(params.SkipOsShutdown) {
+		for _, id := range params.InstanceIds {
+			if inst, ok := f.store.Instances[id]; ok && f.store.xenInstanceTypes[string(inst.InstanceType)] {
+				return nil, EC2Error("TerminateInstances", &smithy.GenericAPIError{
+					Code:    "OperationNotPermitted",
+					Message: "SkipOsShutdown is not supported on Xen instance types.",
+				})
+			}
+		}
+	}
 	var changes []ec2types.InstanceStateChange
 	for _, id := range params.InstanceIds {
 		inst, ok := f.store.Instances[id]
@@ -622,14 +741,24 @@ func (f *FakeEC2) DescribeInstances(ctx context.Context, params *ec2.DescribeIns
 			insts = append(insts, *inst)
 		}
 	} else {
+		// Honour only the "vpc-id" and "instance-state-name" filters.
+		vpcIDs := filterValues(params.Filters, "vpc-id")
+		states := filterValues(params.Filters, "instance-state-name")
 		for _, inst := range f.store.Instances {
+			if len(vpcIDs) > 0 && !slices.Contains(vpcIDs, aws.ToString(inst.VpcId)) {
+				continue
+			}
+			if len(states) > 0 && (inst.State == nil || !slices.Contains(states, string(inst.State.Name))) {
+				continue
+			}
 			insts = append(insts, *inst)
 		}
 	}
-	// Group into a single reservation (matches the provider's single-page reads).
+	// Group into a single reservation (matches the provider's single-page
+	// reads) of the store's account.
 	return &ec2.DescribeInstancesOutput{
 		Reservations: []ec2types.Reservation{
-			{ReservationId: aws.String("r-fake"), Instances: insts},
+			{ReservationId: aws.String("r-fake"), OwnerId: aws.String(f.store.account), Instances: insts},
 		},
 	}, nil
 }
@@ -823,17 +952,28 @@ func (f *FakeEC2) DescribeNetworkInterfaces(ctx context.Context, params *ec2.Des
 			}
 		}
 	case len(params.Filters) > 0:
+		// Honour only the "vpc-id" and "group-id" filters.
 		vpcID := filterValue(params.Filters, "vpc-id")
+		groupID := filterValue(params.Filters, "group-id")
 		for id, ni := range f.store.NetworkInterfaces {
-			if vpcID == "" || aws.ToString(ni.VpcId) == vpcID {
-				out = append(out, *ni)
-				f.advanceENIDrain(id)
+			if vpcID != "" && aws.ToString(ni.VpcId) != vpcID {
+				continue
 			}
+			if groupID != "" && !slices.ContainsFunc(ni.Groups, func(g ec2types.GroupIdentifier) bool {
+				return aws.ToString(g.GroupId) == groupID
+			}) {
+				continue
+			}
+			out = append(out, *ni)
+			f.advanceENIDrain(id)
 		}
 	default:
 		for _, ni := range f.store.NetworkInterfaces {
 			out = append(out, *ni)
 		}
+	}
+	for i := range out {
+		out[i].OwnerId = f.store.ownerOf(out[i].OwnerId)
 	}
 	return &ec2.DescribeNetworkInterfacesOutput{NetworkInterfaces: out}, nil
 }
@@ -883,15 +1023,28 @@ func (f *FakeEC2) DeleteNetworkInterface(ctx context.Context, params *ec2.Delete
 
 // SeedNetworkInterface adds a network interface in vpcID with the given
 // status, e.g. an "available" interface the VPC CNI leaked, and returns its id.
+// As in EC2, the interface is in a subnet: the VPC's subnet with the lowest
+// ID, or none when the VPC has no subnet.
 func (s *Store) SeedNetworkInterface(vpcID string, status ec2types.NetworkInterfaceStatus) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var subnets []string
+	for id, sn := range s.Subnets {
+		if aws.ToString(sn.VpcId) == vpcID {
+			subnets = append(subnets, id)
+		}
+	}
+	slices.Sort(subnets)
 	id := s.nextID("eni")
-	s.NetworkInterfaces[id] = &ec2types.NetworkInterface{
+	eni := &ec2types.NetworkInterface{
 		NetworkInterfaceId: aws.String(id),
 		VpcId:              aws.String(vpcID),
 		Status:             status,
 	}
+	if len(subnets) > 0 {
+		eni.SubnetId = aws.String(subnets[0])
+	}
+	s.NetworkInterfaces[id] = eni
 	return id
 }
 
@@ -1089,6 +1242,12 @@ func (f *FakeEC2) CreateNatGateway(ctx context.Context, params *ec2.CreateNatGat
 		State:        state,
 		Tags:         tagsFromSpecs(params.TagSpecifications),
 	}
+	if sn, ok := f.store.Subnets[aws.ToString(params.SubnetId)]; ok {
+		nat.VpcId = sn.VpcId
+	}
+	if params.AllocationId != nil {
+		nat.NatGatewayAddresses = []ec2types.NatGatewayAddress{{AllocationId: params.AllocationId}}
+	}
 	f.store.NatGateways[id] = &nat
 	return &ec2.CreateNatGatewayOutput{NatGateway: &nat}, nil
 }
@@ -1114,8 +1273,19 @@ func (f *FakeEC2) DeleteNatGateway(ctx context.Context, params *ec2.DeleteNatGat
 		f.store.natDeleteScript = nil
 		return &ec2.DeleteNatGatewayOutput{NatGatewayId: aws.String(id)}, nil
 	}
-	delete(f.store.NatGateways, id)
+	f.store.removeNatGateway(id)
 	return &ec2.DeleteNatGatewayOutput{NatGatewayId: aws.String(id)}, nil
+}
+
+// removeNatGateway ends a NAT gateway delete: it removes the gateway, or
+// leaves it in state deleted under RetainDeletedNatGateways. Callers must
+// hold mu.
+func (s *Store) removeNatGateway(id string) {
+	if nat, ok := s.NatGateways[id]; ok && s.retainDeletedNATs {
+		nat.State = ec2types.NatGatewayStateDeleted
+		return
+	}
+	delete(s.NatGateways, id)
 }
 
 func (f *FakeEC2) DescribeNatGateways(ctx context.Context, params *ec2.DescribeNatGatewaysInput, optFns ...func(*ec2.Options)) (*ec2.DescribeNatGatewaysOutput, error) {
@@ -1143,7 +1313,8 @@ func (f *FakeEC2) DescribeNatGateways(ctx context.Context, params *ec2.DescribeN
 // advanceNatState reports a scripted gateway transition for this observation:
 // a create-time pending gateway reports pending until its count is exhausted
 // (then flips to its final state), and a delete-time deleting gateway reports
-// deleting until its count is exhausted (then is removed from the store).
+// deleting until its count is exhausted (then is removed from the store, or
+// kept in state deleted under RetainDeletedNatGateways).
 // Gateways without a script are returned unchanged. Callers must hold mu.
 func (f *FakeEC2) advanceNatState(id string, nat *ec2types.NatGateway) ec2types.NatGateway {
 	if rem, ok := f.store.natDeleting[id]; ok {
@@ -1151,7 +1322,7 @@ func (f *FakeEC2) advanceNatState(id string, nat *ec2types.NatGateway) ec2types.
 		deleting.State = ec2types.NatGatewayStateDeleting
 		rem--
 		if rem <= 0 {
-			delete(f.store.NatGateways, id)
+			f.store.removeNatGateway(id)
 			delete(f.store.natDeleting, id)
 		} else {
 			f.store.natDeleting[id] = rem

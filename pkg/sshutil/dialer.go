@@ -19,6 +19,7 @@ package sshutil
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -75,14 +76,34 @@ type Dialer struct {
 }
 
 // Dial establishes an *ssh.Client to target over transport t, retrying per the
-// RetryPolicy and honoring ctx cancellation between attempts. t == nil selects
+// RetryPolicy and honoring ctx cancellation between attempts. A host key the
+// policy rejects, on any hop, ends the dial at once. t == nil selects
 // NewDirectTransport(target). On success a self-terminating keepalive goroutine
-// is started.
+// is started. With Auth.UseAgent, Dial owns the ssh-agent connection: it closes
+// it when the dial fails, and otherwise once the returned client's connection
+// ends, whichever side ends it.
 func (d *Dialer) Dial(ctx context.Context, target string, t Transport) (*ssh.Client, error) {
-	auth, err := d.authMethods()
+	auth, agentConn, err := d.authMethods()
 	if err != nil {
 		return nil, err
 	}
+	client, err := d.dialWithAuth(ctx, target, t, auth)
+	if agentConn == nil {
+		return client, err
+	}
+	if err != nil {
+		_ = agentConn.Close()
+		return nil, err
+	}
+	// The agent signers stay usable for the life of the connection.
+	go func() {
+		_ = client.Wait()
+		_ = agentConn.Close()
+	}()
+	return client, nil
+}
+
+func (d *Dialer) dialWithAuth(ctx context.Context, target string, t Transport, auth []ssh.AuthMethod) (*ssh.Client, error) {
 	hkcb, err := d.hostKeyCallback(target)
 	if err != nil {
 		return nil, err
@@ -114,6 +135,11 @@ func (d *Dialer) Dial(ctx context.Context, target string, t Transport) (*ssh.Cli
 			return client, nil
 		}
 		lastErr = derr
+		// A host key the policy rejects stays rejected, so no retry can
+		// change the verdict: report it at once.
+		if isHostKeyRejection(derr) {
+			return nil, fmt.Errorf("failed to connect to %s: %w", target, derr)
+		}
 		if attempt < maxAttempts-1 {
 			select {
 			case <-ctx.Done():
@@ -167,41 +193,45 @@ func (d *Dialer) keepaliveInterval() time.Duration {
 	return DefaultKeepaliveInterval
 }
 
-func (d *Dialer) authMethods() ([]ssh.AuthMethod, error) {
+// authMethods builds the configured auth methods. With Auth.UseAgent it also
+// returns the open ssh-agent connection, which the caller must close.
+func (d *Dialer) authMethods() ([]ssh.AuthMethod, io.Closer, error) {
 	var methods []ssh.AuthMethod
 	if d.Auth.KeyPath != "" {
 		keyPath, err := expandPath(d.Auth.KeyPath)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		key, err := os.ReadFile(keyPath) //nolint:gosec // path from trusted env config
 		if err != nil {
-			return nil, fmt.Errorf("failed to read key file: %w", err)
+			return nil, nil, fmt.Errorf("failed to read key file: %w", err)
 		}
 		signer, err := ssh.ParsePrivateKey(key)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse private key: %w", err)
+			return nil, nil, fmt.Errorf("failed to parse private key: %w", err)
 		}
 		methods = append(methods, ssh.PublicKeys(signer))
 	}
+	var agentConn io.Closer
 	if d.Auth.UseAgent {
 		sock := d.Auth.AgentSocket
 		if sock == "" {
 			sock = os.Getenv("SSH_AUTH_SOCK")
 		}
 		if sock == "" {
-			return nil, fmt.Errorf("ssh-agent requested but SSH_AUTH_SOCK is unset and AgentSocket is empty")
+			return nil, nil, fmt.Errorf("ssh-agent requested but SSH_AUTH_SOCK is unset and AgentSocket is empty")
 		}
 		conn, err := net.Dial("unix", sock) //nolint:gosec // G704: unix-socket path from trusted SSH_AUTH_SOCK env or operator-set AgentSocket, not attacker-controlled
 		if err != nil {
-			return nil, fmt.Errorf("connect ssh-agent %s: %w", sock, err)
+			return nil, nil, fmt.Errorf("connect ssh-agent %s: %w", sock, err)
 		}
 		methods = append(methods, ssh.PublicKeysCallback(agent.NewClient(conn).Signers))
+		agentConn = conn
 	}
 	if len(methods) == 0 {
-		return nil, fmt.Errorf("no authentication material: set Auth.KeyPath or Auth.UseAgent")
+		return nil, nil, fmt.Errorf("no authentication material: set Auth.KeyPath or Auth.UseAgent")
 	}
-	return methods, nil
+	return methods, agentConn, nil
 }
 
 // hostKeyCallback selects verification for the configured policy. T2 replaces
@@ -244,15 +274,25 @@ func expandPath(p string) (string, error) {
 	return filepath.Join(home, p[2:]), nil
 }
 
-// startKeepalive sends periodic keepalive@holodeck requests; the goroutine
-// self-terminates when the client connection closes.
+// startKeepalive sends periodic keepalive@holodeck requests; its goroutines
+// self-terminate when the client connection closes.
 func startKeepalive(client *ssh.Client, interval time.Duration) {
+	closed := make(chan struct{})
+	go func() {
+		_ = client.Wait()
+		close(closed)
+	}()
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for range ticker.C {
-			if _, _, err := client.SendRequest("keepalive@holodeck", true, nil); err != nil {
+		for {
+			select {
+			case <-closed:
 				return
+			case <-ticker.C:
+				if _, _, err := client.SendRequest("keepalive@holodeck", true, nil); err != nil {
+					return
+				}
 			}
 		}
 	}()

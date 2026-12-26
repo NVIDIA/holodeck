@@ -22,8 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,9 +72,7 @@ func TestCleanupPerVPCTimeout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := awsfake.New()
-			out, err := f.EC2.CreateVpc(t.Context(), &ec2.CreateVpcInput{CidrBlock: aws.String("10.0.0.0/16")})
-			require.NoError(t, err)
-			vpcID := aws.ToString(out.Vpc.VpcId)
+			vpcID := seedRunVPC(t, f)
 			var deadlines []time.Time
 			log := logger.NewLogger()
 			log.Out = io.Discard
@@ -86,6 +82,7 @@ func TestCleanupPerVPCTimeout(t *testing.T) {
 				pkgcleanup.WithEKSClient(deadlineEKS{FakeEKS: f.EKS, deadlines: &deadlines}),
 				pkgcleanup.WithIAMClient(f.IAM),
 				pkgcleanup.WithELBClient(f.ELB),
+				pkgcleanup.WithSTSClient(f.STS),
 			)}}
 			args := append([]string{"holodeck", "cleanup", "--force", "--region", "us-west-2"}, tc.flags...)
 

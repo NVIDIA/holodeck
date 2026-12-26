@@ -27,6 +27,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,14 +89,20 @@ func stdoutMessages(t *testing.T, fn func()) []string {
 	return msgs
 }
 
-// seedPlainVPC creates, through the fake, a VPC with one subnet and no EKS
-// cluster, as an aws provider environment leaves it, and returns its ID.
+// seedPlainVPC creates, through the fake, a VPC with one subnet in
+// testRegion and no EKS cluster, tagged as an aws provider environment
+// tags them, and returns its ID.
 func seedPlainVPC(t *testing.T, f *awsfake.Fake) string {
 	t.Helper()
-	vpc, err := f.EC2.CreateVpc(t.Context(), &ec2.CreateVpcInput{CidrBlock: aws.String("10.0.0.0/16")})
+	tags := []ec2types.TagSpecification{{Tags: []ec2types.Tag{
+		{Key: aws.String("Name"), Value: aws.String("ci-plain")},
+		{Key: aws.String("Project"), Value: aws.String("holodeck")},
+	}}}
+	vpc, err := f.EC2.CreateVpc(t.Context(), &ec2.CreateVpcInput{CidrBlock: aws.String("10.0.0.0/16"), TagSpecifications: tags})
 	require.NoError(t, err)
 	_, err = f.EC2.CreateSubnet(t.Context(), &ec2.CreateSubnetInput{
 		VpcId: vpc.Vpc.VpcId, CidrBlock: aws.String("10.0.1.0/24"),
+		AvailabilityZone: aws.String(testRegion + "a"), TagSpecifications: tags,
 	})
 	require.NoError(t, err)
 	return aws.ToString(vpc.Vpc.VpcId)
@@ -157,11 +164,11 @@ func TestDeleteVPCResourcesListClustersDenied(t *testing.T) {
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				assert.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
-				assert.NotZero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps did not run")
+				assert.Equal(t, 2, f.Store.CallsTo("DescribeInstances"), "the legacy steps did not run")
 			} else {
 				require.EqualError(t, err, "find and tear down eks clusters in "+vpc+": "+tc.wantErr)
 				assert.Equal(t, counts(map[string]int{"vpcs": 1, "subnets": 1}), f.Store.ResourceCounts())
-				assert.Zero(t, f.Store.CallsTo("DescribeInstances"), "the legacy steps ran")
+				assert.LessOrEqual(t, f.Store.CallsTo("DescribeInstances"), 1, "the legacy steps ran")
 			}
 			var want []string
 			if tc.warning != nil {

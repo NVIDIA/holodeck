@@ -19,6 +19,7 @@ package templates
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"text/template"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -43,6 +44,36 @@ fi
 holodeck_log "INFO" "$COMPONENT" "NVIDIA GPU detected, proceeding with toolkit installation"
 
 holodeck_progress "$COMPONENT" 1 4 "Checking existing installation"
+
+# holodeck_ctk_rpm_repo installs the published DNF/YUM repository file. It
+# sets gpgcheck=0 and repo_gpgcheck=1, so packages are checked through the
+# signed repository metadata. Earlier holodeck versions wrote the file with
+# repo_gpgcheck=0; download the published file again to replace that copy.
+CTK_REPO_FILE=/etc/yum.repos.d/nvidia-container-toolkit.repo
+holodeck_ctk_rpm_repo() {
+    local staged
+    if [[ ! -f "${CTK_REPO_FILE}" ]] || grep -qx 'repo_gpgcheck=0' "${CTK_REPO_FILE}"; then
+        staged=$(mktemp)
+        if ! curl -fsSL --proto '=https' --proto-redir '=https' -o "${staged}" \
+            "https://nvidia.github.io/libnvidia-container/${CHANNEL}/rpm/nvidia-container-toolkit.repo"; then
+            holodeck_error 3 "$COMPONENT" "Failed to download the NVIDIA Container Toolkit repository file"
+        fi
+        holodeck_rpm_repo_requires_signed_metadata "${staged}"
+        holodeck_install_rpm_repo "${staged}" "${CTK_REPO_FILE}"
+        rm -f "${staged}"
+    fi
+    holodeck_rpm_repo_requires_signed_metadata "${CTK_REPO_FILE}"
+}
+
+# Earlier holodeck versions wrote that file and then installed the Toolkit,
+# so check an existing file before an installed Toolkit ends the script.
+case "${HOLODECK_OS_FAMILY}" in
+    amazon|rhel)
+        if [[ -e "${CTK_REPO_FILE}" ]]; then
+            holodeck_ctk_rpm_repo
+        fi
+        ;;
+esac
 
 # Check if NVIDIA Container Toolkit is already installed and functional
 if command -v nvidia-ctk &>/dev/null; then
@@ -81,15 +112,7 @@ case "${HOLODECK_OS_FAMILY}" in
 
     amazon|rhel)
         # Amazon Linux / RHEL-based: Add NVIDIA dnf/yum repository
-        if [[ ! -f /etc/yum.repos.d/nvidia-container-toolkit.repo ]]; then
-            sudo curl -fsSL -o /etc/yum.repos.d/nvidia-container-toolkit.repo \
-                "https://nvidia.github.io/libnvidia-container/${CHANNEL}/rpm/nvidia-container-toolkit.repo"
-            # Disable repo metadata GPG check — upstream repomd.xml signature
-            # is intermittently broken. Individual RPM packages are still
-            # GPG-verified via gpgcheck=1.
-            sudo sed -i 's/^repo_gpgcheck=1/repo_gpgcheck=0/' \
-                /etc/yum.repos.d/nvidia-container-toolkit.repo
-        fi
+        holodeck_ctk_rpm_repo
         holodeck_retry 3 "$COMPONENT" pkg_update
         ;;
 
@@ -156,8 +179,64 @@ SOURCE="git"
 GIT_REPO="{{.GitRepo}}"
 GIT_REF="{{.GitRef}}"
 GIT_COMMIT="{{.GitCommit}}"
+GIT_COMMIT_SHA="{{.GitCommitSHA}}"
+IMAGE_DIGEST="{{.ImageDigest}}"
 CONTAINER_RUNTIME="{{.ContainerRuntime}}"
 ENABLE_CDI="{{.EnableCDI}}"
+
+# holodeck_ctk_image_packages DIGEST COMMIT WORK_DIR FORMAT ARCH
+# Pulls ghcr.io/nvidia/container-toolkit@DIGEST, checks that the image was
+# built from COMMIT, the full commit SHA, and sets CTK_PACKAGES to the libnvidia-container and
+# nvidia-container-toolkit packages in it for FORMAT (deb or rpm) and ARCH.
+# The image is pulled only by digest, never by tag. Returns 1 when DIGEST
+# is empty or the image cannot be pulled; the caller then builds from source.
+holodeck_ctk_image_packages() {
+    local digest="$1" commit="$2" work="$3" format="$4" arch="$5"
+    local image cli="" candidate carrier built="" name pattern
+    local -a found
+    CTK_PACKAGES=()
+    if [[ -z "$digest" ]]; then
+        holodeck_log "INFO" "$COMPONENT" "No git.imageDigest set; building from source"
+        return 1
+    fi
+    image="ghcr.io/nvidia/container-toolkit@${digest}"
+    for candidate in docker podman; do
+        if command -v "$candidate" >/dev/null 2>&1 && sudo "$candidate" pull "$image"; then
+            cli="$candidate"
+            break
+        fi
+    done
+    if [[ -z "$cli" ]]; then
+        holodeck_log "WARN" "$COMPONENT" "Could not pull ${image}; building from source"
+        return 1
+    fi
+    if ! carrier=$(sudo "$cli" create "$image") || [[ -z "$carrier" ]]; then
+        holodeck_error 12 "$COMPONENT" "Could not create a container from ${image}"
+    fi
+    if ! sudo "$cli" cp "${carrier}:/artifacts" "${work}/"; then
+        sudo "$cli" rm "$carrier" >/dev/null 2>&1 || true
+        holodeck_error 12 "$COMPONENT" "Could not copy /artifacts from ${image}"
+    fi
+    sudo "$cli" rm "$carrier" >/dev/null 2>&1 || true
+    if [[ -f "${work}/artifacts/manifest.txt" ]]; then
+        built=$(sed -n 's/^#GIT_COMMIT=//p' "${work}/artifacts/manifest.txt" | head -n 1)
+    fi
+    if [[ -z "$built" || -z "$commit" || "$built" != "$commit" ]]; then
+        holodeck_error 12 "$COMPONENT" "${image} was built from commit '${built}', expected ${commit}"
+    fi
+    for name in libnvidia-container1 libnvidia-container-tools nvidia-container-toolkit-base nvidia-container-toolkit; do
+        if [[ "$format" == "deb" ]]; then
+            pattern="${name}_*_${arch}.deb"
+        else
+            pattern="${name}-[0-9]*.${arch}.rpm"
+        fi
+        mapfile -t found < <(find "${work}/artifacts/packages" -type f -name "$pattern" 2>/dev/null)
+        if [[ ${#found[@]} -ne 1 ]]; then
+            holodeck_error 12 "$COMPONENT" "Expected one ${pattern} in ${image}, found ${#found[@]}"
+        fi
+        CTK_PACKAGES+=("${found[0]}")
+    done
+}
 
 holodeck_progress "$COMPONENT" 1 5 "Checking existing installation"
 
@@ -178,61 +257,31 @@ if command -v nvidia-ctk &>/dev/null; then
     fi
 fi
 
-holodeck_progress "$COMPONENT" 2 5 "Checking GHCR for pre-built packages"
+holodeck_progress "$COMPONENT" 2 5 "Checking for a pre-built toolkit image"
 
-GHCR_IMAGE="ghcr.io/nvidia/container-toolkit:${GIT_COMMIT}"
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# Try to pull from GHCR first
-GHCR_AVAILABLE=false
-if sudo docker pull "${GHCR_IMAGE}" 2>/dev/null || \
-   sudo podman pull "${GHCR_IMAGE}" 2>/dev/null; then
-    GHCR_AVAILABLE=true
-    holodeck_log "INFO" "$COMPONENT" "Found pre-built image in GHCR"
+if [[ -f /etc/debian_version ]]; then
+    CTK_PACKAGE_FORMAT="deb"
+    CTK_PACKAGE_ARCH=$(dpkg --print-architecture)
+else
+    CTK_PACKAGE_FORMAT="rpm"
+    CTK_PACKAGE_ARCH=$(uname -m)
 fi
 
-if [[ "$GHCR_AVAILABLE" == "true" ]]; then
-    holodeck_progress "$COMPONENT" 3 5 "Extracting packages from GHCR"
+if holodeck_ctk_image_packages "${IMAGE_DIGEST}" "${GIT_COMMIT_SHA}" "${WORK_DIR}" "${CTK_PACKAGE_FORMAT}" "${CTK_PACKAGE_ARCH}"; then
+    holodeck_progress "$COMPONENT" 4 5 "Installing packages from the toolkit image"
 
-    # Detect distro family
-    if [[ -f /etc/debian_version ]]; then
-        PKG_PATTERN="*.deb"
-        INSTALL_CMD="sudo dpkg -i"
+    holodeck_log "INFO" "$COMPONENT" "Installing: ${CTK_PACKAGES[*]##*/}"
+    if [[ "${CTK_PACKAGE_FORMAT}" == "deb" ]]; then
+        sudo dpkg -i "${CTK_PACKAGES[@]}"
     else
-        PKG_PATTERN="*.rpm"
-        INSTALL_CMD="sudo rpm -Uvh"
+        sudo rpm -Uvh "${CTK_PACKAGES[@]}"
     fi
 
-    # Extract packages from image
-    CONTAINER_ID=$(sudo docker create "${GHCR_IMAGE}" 2>/dev/null || \
-                   sudo podman create "${GHCR_IMAGE}" 2>/dev/null)
-    if [[ -z "${CONTAINER_ID}" ]]; then
-        holodeck_log "ERROR" "$COMPONENT" "Failed to create container from image ${GHCR_IMAGE}"
-        exit 1
-    fi
-    if ! sudo docker cp "${CONTAINER_ID}:/artifacts" "${WORK_DIR}/" 2>/dev/null && \
-       ! sudo podman cp "${CONTAINER_ID}:/artifacts" "${WORK_DIR}/" 2>/dev/null; then
-        holodeck_log "ERROR" "$COMPONENT" "Failed to copy artifacts from container ${CONTAINER_ID}"
-        exit 1
-    fi
-    sudo docker rm "${CONTAINER_ID}" 2>/dev/null || \
-    sudo podman rm "${CONTAINER_ID}" 2>/dev/null || true
-
-    holodeck_progress "$COMPONENT" 4 5 "Installing extracted packages"
-
-    # Install packages
-    for pkg in "${WORK_DIR}"/artifacts/${PKG_PATTERN}; do
-        [[ -e "$pkg" ]] || continue
-        holodeck_log "INFO" "$COMPONENT" "Installing: $(basename "$pkg")"
-        ${INSTALL_CMD} "$pkg"
-    done
-
-    GHCR_DIGEST=$(sudo docker inspect --format='{{ "{{" }}.RepoDigests{{ "}}" }}' "${GHCR_IMAGE}" 2>/dev/null | \
-                  head -1 || echo "unknown")
+    GHCR_DIGEST="${IMAGE_DIGEST}"
 else
-    holodeck_log "WARN" "$COMPONENT" "No pre-built image in GHCR, building from source"
-
     holodeck_progress "$COMPONENT" 3 5 "Cloning repository"
 
     # Validate repository URL (security: only allow GitHub URLs)
@@ -421,117 +470,68 @@ if command -v nvidia-ctk &>/dev/null; then
     fi
 fi
 
-holodeck_progress "$COMPONENT" 2 5 "Checking GHCR for pre-built packages"
-
-GHCR_IMAGE="ghcr.io/nvidia/container-toolkit:${SHORT_COMMIT}"
+# A tracked branch has no image digest to pin, so build from source.
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-# Try to pull from GHCR first
-GHCR_AVAILABLE=false
-if sudo docker pull "${GHCR_IMAGE}" 2>/dev/null || \
-   sudo podman pull "${GHCR_IMAGE}" 2>/dev/null; then
-    GHCR_AVAILABLE=true
-    holodeck_log "INFO" "$COMPONENT" "Found pre-built image in GHCR"
+holodeck_progress "$COMPONENT" 3 5 "Cloning repository"
+
+if ! git clone --depth 1 --branch "${TRACK_BRANCH}" "${GIT_REPO}" "${WORK_DIR}/src"; then
+    holodeck_log "ERROR" "$COMPONENT" "Failed to clone ${GIT_REPO} branch ${TRACK_BRANCH}"
+    exit 1
+fi
+cd "${WORK_DIR}/src" || {
+    holodeck_log "ERROR" "$COMPONENT" "Failed to enter source directory"
+    exit 1
+}
+
+holodeck_progress "$COMPONENT" 4 5 "Building from source"
+
+# Install build dependencies - need recent Go version
+install_packages_with_retry make curl
+
+# Allow override via env var; default to known-good version
+GO_VERSION="${NVIDIA_CTK_GO_VERSION:-1.23.4}"
+
+# Detect architecture for Go download
+GO_ARCH="$(uname -m)"
+case "${GO_ARCH}" in
+    x86_64|amd64)  GO_ARCH="amd64" ;;
+    aarch64|arm64) GO_ARCH="arm64" ;;
+    ppc64le)       GO_ARCH="ppc64le" ;;
+    s390x)         GO_ARCH="s390x" ;;
+    *)
+        holodeck_log "ERROR" "$COMPONENT" "Unsupported architecture: ${GO_ARCH}"
+        exit 1
+        ;;
+esac
+
+# Install Go from official tarball (apt version is too old)
+if ! command -v /usr/local/go/bin/go &>/dev/null; then
+    holodeck_log "INFO" "$COMPONENT" "Installing Go ${GO_VERSION} (${GO_ARCH})"
+    curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | \
+        sudo tar -C /usr/local -xzf -
+fi
+export PATH="/usr/local/go/bin:$PATH"
+export GOTOOLCHAIN=auto
+
+# Build command binaries
+if ! make cmds; then
+    holodeck_log "ERROR" "$COMPONENT" "Failed to build command binaries with 'make cmds'"
+    exit 1
 fi
 
-if [[ "$GHCR_AVAILABLE" == "true" ]]; then
-    holodeck_progress "$COMPONENT" 3 5 "Extracting packages from GHCR"
-
-    if [[ -f /etc/debian_version ]]; then
-        PKG_PATTERN="*.deb"
-        INSTALL_CMD="sudo dpkg -i"
-    else
-        PKG_PATTERN="*.rpm"
-        INSTALL_CMD="sudo rpm -Uvh"
+# Install binaries
+sudo install -m 755 nvidia-ctk /usr/local/bin/
+sudo install -m 755 nvidia-cdi-hook /usr/local/bin/
+# Install additional binaries if they exist
+for bin in nvidia-container-runtime nvidia-container-runtime-hook; do
+    if [[ -f "$bin" ]]; then
+        sudo install -m 755 "$bin" /usr/local/bin/
     fi
+done
 
-    CONTAINER_ID=$(sudo docker create "${GHCR_IMAGE}" 2>/dev/null || \
-                   sudo podman create "${GHCR_IMAGE}" 2>/dev/null)
-    if [[ -z "${CONTAINER_ID}" ]]; then
-        holodeck_log "ERROR" "$COMPONENT" "Failed to create container from image ${GHCR_IMAGE}"
-        exit 1
-    fi
-    if ! sudo docker cp "${CONTAINER_ID}:/artifacts" "${WORK_DIR}/" 2>/dev/null && \
-       ! sudo podman cp "${CONTAINER_ID}:/artifacts" "${WORK_DIR}/" 2>/dev/null; then
-        holodeck_log "ERROR" "$COMPONENT" "Failed to copy artifacts from container ${CONTAINER_ID}"
-        exit 1
-    fi
-    sudo docker rm "${CONTAINER_ID}" 2>/dev/null || \
-    sudo podman rm "${CONTAINER_ID}" 2>/dev/null || true
-
-    holodeck_progress "$COMPONENT" 4 5 "Installing extracted packages"
-
-    for pkg in "${WORK_DIR}"/artifacts/${PKG_PATTERN}; do
-        [[ -e "$pkg" ]] || continue
-        holodeck_log "INFO" "$COMPONENT" "Installing: $(basename "$pkg")"
-        ${INSTALL_CMD} "$pkg"
-    done
-
-    GHCR_DIGEST=$(sudo docker inspect --format='{{ "{{" }}.RepoDigests{{ "}}" }}' "${GHCR_IMAGE}" 2>/dev/null | \
-                  head -1 || echo "unknown")
-else
-    holodeck_log "WARN" "$COMPONENT" "No pre-built image in GHCR, building from source"
-
-    holodeck_progress "$COMPONENT" 3 5 "Cloning repository"
-
-    if ! git clone --depth 1 --branch "${TRACK_BRANCH}" "${GIT_REPO}" "${WORK_DIR}/src"; then
-        holodeck_log "ERROR" "$COMPONENT" "Failed to clone ${GIT_REPO} branch ${TRACK_BRANCH}"
-        exit 1
-    fi
-    cd "${WORK_DIR}/src" || {
-        holodeck_log "ERROR" "$COMPONENT" "Failed to enter source directory"
-        exit 1
-    }
-
-    holodeck_progress "$COMPONENT" 4 5 "Building from source"
-
-    # Install build dependencies - need recent Go version
-    install_packages_with_retry make curl
-
-    # Allow override via env var; default to known-good version
-    GO_VERSION="${NVIDIA_CTK_GO_VERSION:-1.23.4}"
-
-    # Detect architecture for Go download
-    GO_ARCH="$(uname -m)"
-    case "${GO_ARCH}" in
-        x86_64|amd64)  GO_ARCH="amd64" ;;
-        aarch64|arm64) GO_ARCH="arm64" ;;
-        ppc64le)       GO_ARCH="ppc64le" ;;
-        s390x)         GO_ARCH="s390x" ;;
-        *)
-            holodeck_log "ERROR" "$COMPONENT" "Unsupported architecture: ${GO_ARCH}"
-            exit 1
-            ;;
-    esac
-
-    # Install Go from official tarball (apt version is too old)
-    if ! command -v /usr/local/go/bin/go &>/dev/null; then
-        holodeck_log "INFO" "$COMPONENT" "Installing Go ${GO_VERSION} (${GO_ARCH})"
-        curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz" | \
-            sudo tar -C /usr/local -xzf -
-    fi
-    export PATH="/usr/local/go/bin:$PATH"
-    export GOTOOLCHAIN=auto
-
-    # Build command binaries
-    if ! make cmds; then
-        holodeck_log "ERROR" "$COMPONENT" "Failed to build command binaries with 'make cmds'"
-        exit 1
-    fi
-
-    # Install binaries
-    sudo install -m 755 nvidia-ctk /usr/local/bin/
-    sudo install -m 755 nvidia-cdi-hook /usr/local/bin/
-    # Install additional binaries if they exist
-    for bin in nvidia-container-runtime nvidia-container-runtime-hook; do
-        if [[ -f "$bin" ]]; then
-            sudo install -m 755 "$bin" /usr/local/bin/
-        fi
-    done
-
-    GHCR_DIGEST="source-build"
-fi
+GHCR_DIGEST="source-build"
 
 # Ensure nvidia-container-runtime exists (newer toolkit versions may not
 # build it as a separate binary). Create a symlink so container runtimes
@@ -601,13 +601,15 @@ type ContainerToolkit struct {
 	EnableCDI        bool
 
 	// Source configuration
-	Source      string // "package", "git", "latest"
-	Version     string // For package source
-	Channel     string // stable/experimental
-	GitRepo     string
-	GitRef      string
-	GitCommit   string // Resolved short SHA
-	TrackBranch string // For latest source
+	Source       string // "package", "git", "latest"
+	Version      string // For package source
+	Channel      string // stable/experimental
+	GitRepo      string
+	GitRef       string
+	GitCommit    string // Resolved short SHA
+	GitCommitSHA string // Resolved full SHA
+	ImageDigest  string // Packaging image digest for git source
+	TrackBranch  string // For latest source
 }
 
 // NewContainerToolkit creates a ContainerToolkit from an Environment spec.
@@ -647,8 +649,12 @@ func NewContainerToolkit(env v1alpha1.Environment) (*ContainerToolkit, error) {
 		if nct.Git == nil {
 			return nil, fmt.Errorf("git source requires 'git' configuration")
 		}
+		if err := nct.Git.ValidateImageDigest(); err != nil {
+			return nil, fmt.Errorf("nvidia container toolkit: %w", err)
+		}
 		ctk.GitRepo = nct.Git.Repo
 		ctk.GitRef = nct.Git.Ref
+		ctk.ImageDigest = nct.Git.ImageDigest
 		if ctk.GitRepo == "" {
 			ctk.GitRepo = "https://github.com/NVIDIA/nvidia-container-toolkit.git"
 		}
@@ -669,6 +675,9 @@ func NewContainerToolkit(env v1alpha1.Environment) (*ContainerToolkit, error) {
 	return ctk, nil
 }
 
+// ctkFullCommitPattern matches a full git commit SHA.
+var ctkFullCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
 // SetResolvedCommit sets the resolved git commit SHA.
 func (t *ContainerToolkit) SetResolvedCommit(shortSHA string) {
 	t.GitCommit = shortSHA
@@ -682,6 +691,11 @@ func (t *ContainerToolkit) Execute(tpl *bytes.Buffer, env v1alpha1.Environment) 
 	case "package", "":
 		tmpl = ctkPackageTmpl
 	case "git":
+		// The image check compares the full SHA, and the value is
+		// rendered into the script: accept only a full lowercase SHA.
+		if (t.ImageDigest != "" || t.GitCommitSHA != "") && !ctkFullCommitPattern.MatchString(t.GitCommitSHA) {
+			return fmt.Errorf("nvidia container toolkit: resolved commit %q is not a 40-digit lowercase hex SHA", t.GitCommitSHA)
+		}
 		tmpl = ctkGitTmpl
 	case "latest":
 		tmpl = ctkLatestTmpl

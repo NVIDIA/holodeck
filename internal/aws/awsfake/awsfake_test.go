@@ -837,6 +837,33 @@ func TestSeedInstanceTypeOverrides(t *testing.T) {
 	}
 }
 
+// TestSeedInstanceTypeXen pins the refusal to the text ec2.Client returns, so
+// a caller that does not unwrap the error fails against the fake too.
+// Mutation: return the bare API error -> the text lacks the operation and
+// HTTP response layers -> RED.
+func TestSeedInstanceTypeXen(t *testing.T) {
+	f := New()
+	f.Store.SeedInstanceTypeXen("m4.xlarge")
+	f.Store.Instances["i-a"] = &ec2types.Instance{
+		InstanceId: aws.String("i-a"), InstanceType: ec2types.InstanceTypeM4Xlarge,
+		State: &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+	}
+
+	_, err := f.EC2.TerminateInstances(ctx, &ec2.TerminateInstancesInput{
+		InstanceIds: []string{"i-a"}, SkipOsShutdown: aws.Bool(true),
+	})
+
+	want := "operation error EC2: TerminateInstances, https response error StatusCode: 400, " +
+		"RequestID: fake-request-id, api error OperationNotPermitted: " +
+		"SkipOsShutdown is not supported on Xen instance types."
+	if err == nil || err.Error() != want {
+		t.Fatalf("TerminateInstances error = %v, want %s", err, want)
+	}
+	if got := f.Store.Instances["i-a"].State.Name; got != ec2types.InstanceStateNameRunning {
+		t.Fatalf("instance state after the refusal = %s, want running", got)
+	}
+}
+
 // TestSetImagesReplacesCatalog covers the catalog control the legacy-AMI
 // provider tests rely on, including the empty "no AMIs found" case.
 func TestSetImagesReplacesCatalog(t *testing.T) {
@@ -893,6 +920,65 @@ func TestSeedNextNatGatewayDeleteState(t *testing.T) {
 	d3, _ := f.EC2.DescribeNatGateways(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{id2}})
 	if len(d3.NatGateways) != 0 {
 		t.Fatalf("default delete must remove immediately, got %+v", d3.NatGateways)
+	}
+}
+
+// TestRetainDeletedNatGateways covers the deleted state EC2 reports for a
+// NAT gateway after its delete: the gateway keeps its tags, VPC and
+// addresses, and no longer counts as a live resource.
+func TestRetainDeletedNatGateways(t *testing.T) {
+	for _, deletingPolls := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d deleting observations", deletingPolls), func(t *testing.T) {
+			f := New()
+			f.Store.RetainDeletedNatGateways()
+			nat, err := f.EC2.CreateNatGateway(ctx, &ec2.CreateNatGatewayInput{
+				SubnetId:     aws.String("subnet-1"),
+				AllocationId: aws.String("eipalloc-1"),
+				TagSpecifications: []ec2types.TagSpecification{{
+					ResourceType: ec2types.ResourceTypeNatgateway,
+					Tags:         []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("env-1")}},
+				}},
+			})
+			if err != nil {
+				t.Fatalf("CreateNatGateway: %v", err)
+			}
+			id := aws.ToString(nat.NatGateway.NatGatewayId)
+			if deletingPolls > 0 {
+				f.Store.SeedNextNatGatewayDeleteState(deletingPolls)
+			}
+			if _, err := f.EC2.DeleteNatGateway(ctx, &ec2.DeleteNatGatewayInput{NatGatewayId: aws.String(id)}); err != nil {
+				t.Fatalf("DeleteNatGateway: %v", err)
+			}
+			for range deletingPolls {
+				if _, err := f.EC2.DescribeNatGateways(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{id}}); err != nil {
+					t.Fatalf("DescribeNatGateways: %v", err)
+				}
+			}
+
+			out, err := f.EC2.DescribeNatGateways(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{id}})
+			if err != nil {
+				t.Fatalf("DescribeNatGateways: %v", err)
+			}
+			if len(out.NatGateways) != 1 {
+				t.Fatalf("describe after the delete = %+v, want the deleted gateway", out.NatGateways)
+			}
+			got := out.NatGateways[0]
+			if got.State != ec2types.NatGatewayStateDeleted {
+				t.Errorf("state = %q, want %q", got.State, ec2types.NatGatewayStateDeleted)
+			}
+			if len(got.NatGatewayAddresses) != 1 || aws.ToString(got.NatGatewayAddresses[0].AllocationId) != "eipalloc-1" {
+				t.Errorf("addresses = %+v, want allocation eipalloc-1", got.NatGatewayAddresses)
+			}
+			if len(got.Tags) != 1 || aws.ToString(got.Tags[0].Value) != "env-1" {
+				t.Errorf("tags = %+v, want Name=env-1", got.Tags)
+			}
+			if n := f.Store.ResourceCounts()["natgateways"]; n != 0 {
+				t.Errorf("natgateways count = %d, want 0", n)
+			}
+			if !f.Store.Empty() {
+				t.Errorf("Empty() = false, want true: counts %v", f.Store.ResourceCounts())
+			}
+		})
 	}
 }
 
@@ -1040,5 +1126,203 @@ func TestDescribeInstanceTypeOfferingsRejectsNegativeNextToken(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected an error for a negative NextToken")
+	}
+}
+
+// elbv2Cluster is a VPC subnet holding a load balancer whose listener
+// forwards to a target group.
+type elbv2Cluster struct{ subnet, lb, tg, listener string }
+
+// newELBv2Cluster creates an elbv2Cluster in f.
+func newELBv2Cluster(t *testing.T, f *Fake) elbv2Cluster {
+	t.Helper()
+	vpc, err := f.EC2.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.0.0.0/16")})
+	if err != nil {
+		t.Fatalf("CreateVpc: %v", err)
+	}
+	sn, err := f.EC2.CreateSubnet(ctx, &ec2.CreateSubnetInput{VpcId: vpc.Vpc.VpcId, CidrBlock: aws.String("10.0.1.0/24")})
+	if err != nil {
+		t.Fatalf("CreateSubnet: %v", err)
+	}
+	var c elbv2Cluster
+	c.subnet = aws.ToString(sn.Subnet.SubnetId)
+	lb, err := f.ELBv2.CreateLoadBalancer(ctx, &elasticloadbalancingv2.CreateLoadBalancerInput{
+		Name: aws.String("env-nlb"), Subnets: []string{c.subnet},
+	})
+	if err != nil {
+		t.Fatalf("CreateLoadBalancer: %v", err)
+	}
+	c.lb = aws.ToString(lb.LoadBalancers[0].LoadBalancerArn)
+	tg, err := f.ELBv2.CreateTargetGroup(ctx, &elasticloadbalancingv2.CreateTargetGroupInput{
+		Name: aws.String("env-tg"), VpcId: vpc.Vpc.VpcId,
+	})
+	if err != nil {
+		t.Fatalf("CreateTargetGroup: %v", err)
+	}
+	c.tg = aws.ToString(tg.TargetGroups[0].TargetGroupArn)
+	l, err := f.ELBv2.CreateListener(ctx, &elasticloadbalancingv2.CreateListenerInput{
+		LoadBalancerArn: aws.String(c.lb),
+		DefaultActions: []elbv2types.Action{{
+			Type: elbv2types.ActionTypeEnumForward,
+			ForwardConfig: &elbv2types.ForwardActionConfig{
+				TargetGroups: []elbv2types.TargetGroupTuple{{TargetGroupArn: aws.String(c.tg)}},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateListener: %v", err)
+	}
+	c.listener = aws.ToString(l.Listeners[0].ListenerArn)
+	return c
+}
+
+// usedBy returns the load balancers DescribeTargetGroups lists for the
+// target group arn.
+func usedBy(t *testing.T, f *Fake, arn string) []string {
+	t.Helper()
+	out, err := f.ELBv2.DescribeTargetGroups(ctx, &elasticloadbalancingv2.DescribeTargetGroupsInput{TargetGroupArns: []string{arn}})
+	if err != nil {
+		t.Fatalf("DescribeTargetGroups: %v", err)
+	}
+	return out.TargetGroups[0].LoadBalancerArns
+}
+
+// TestELBv2DeleteDependenciesFollowAWS: with StrictLoadBalancers, deleting a
+// load balancer also deletes its listeners (DeleteLoadBalancer API
+// reference), a target group lists only the load balancers a listener still
+// forwards to it from, DeleteTargetGroup refuses a target group a listener
+// forwards to, and DeleteSubnet refuses a subnet a load balancer uses, as
+// AWS does.
+func TestELBv2DeleteDependenciesFollowAWS(t *testing.T) {
+	t.Run("a load balancer delete deletes its listeners", func(t *testing.T) {
+		f := New()
+		f.Store.StrictLoadBalancers()
+		c := newELBv2Cluster(t, f)
+		if got := usedBy(t, f, c.tg); !slices.Equal(got, []string{c.lb}) {
+			t.Fatalf("before the delete, the target group is used by %q, want %q", got, c.lb)
+		}
+		if _, err := f.ELBv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{LoadBalancerArn: aws.String(c.lb)}); err != nil {
+			t.Fatalf("DeleteLoadBalancer: %v", err)
+		}
+		if _, ok := f.Store.Listeners[c.listener]; ok {
+			t.Errorf("listener %s outlived its load balancer", c.listener)
+		}
+		if got := usedBy(t, f, c.tg); len(got) != 0 {
+			t.Errorf("after the load balancer delete, the target group is used by %q, want none", got)
+		}
+	})
+
+	t.Run("a listener delete frees its target group", func(t *testing.T) {
+		f := New()
+		f.Store.StrictLoadBalancers()
+		c := newELBv2Cluster(t, f)
+		if _, err := f.ELBv2.DeleteListener(ctx, &elasticloadbalancingv2.DeleteListenerInput{ListenerArn: aws.String(c.listener)}); err != nil {
+			t.Fatalf("DeleteListener: %v", err)
+		}
+		if got := usedBy(t, f, c.tg); len(got) != 0 {
+			t.Errorf("after the listener delete, the target group is used by %q, want none", got)
+		}
+	})
+
+	t.Run("strict: a target group a listener forwards to is in use", func(t *testing.T) {
+		f := New()
+		f.Store.StrictLoadBalancers()
+		c := newELBv2Cluster(t, f)
+		_, err := f.ELBv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{TargetGroupArn: aws.String(c.tg)})
+		want := fmt.Sprintf("ResourceInUse: Target group '%s' is currently in use by a listener or a rule", c.tg)
+		if err == nil || err.Error() != want {
+			t.Fatalf("DeleteTargetGroup error = %v, want %q", err, want)
+		}
+		if _, err := f.ELBv2.DeleteListener(ctx, &elasticloadbalancingv2.DeleteListenerInput{ListenerArn: aws.String(c.listener)}); err != nil {
+			t.Fatalf("DeleteListener: %v", err)
+		}
+		if _, err := f.ELBv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{TargetGroupArn: aws.String(c.tg)}); err != nil {
+			t.Errorf("DeleteTargetGroup after the listener delete: %v", err)
+		}
+	})
+
+	t.Run("strict: a subnet a load balancer uses has dependencies", func(t *testing.T) {
+		f := New()
+		f.Store.StrictLoadBalancers()
+		c := newELBv2Cluster(t, f)
+		_, err := f.EC2.DeleteSubnet(ctx, &ec2.DeleteSubnetInput{SubnetId: aws.String(c.subnet)})
+		want := fmt.Sprintf("DependencyViolation: The subnet '%s' has dependencies and cannot be deleted", c.subnet)
+		if err == nil || err.Error() != want {
+			t.Fatalf("DeleteSubnet error = %v, want %q", err, want)
+		}
+		if _, err := f.ELBv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{LoadBalancerArn: aws.String(c.lb)}); err != nil {
+			t.Fatalf("DeleteLoadBalancer: %v", err)
+		}
+		if _, err := f.EC2.DeleteSubnet(ctx, &ec2.DeleteSubnetInput{SubnetId: aws.String(c.subnet)}); err != nil {
+			t.Errorf("DeleteSubnet after the load balancer delete: %v", err)
+		}
+	})
+
+	t.Run("without strict mode both deletes go through", func(t *testing.T) {
+		f := New()
+		c := newELBv2Cluster(t, f)
+		if _, err := f.ELBv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{TargetGroupArn: aws.String(c.tg)}); err != nil {
+			t.Errorf("DeleteTargetGroup: %v", err)
+		}
+		if _, err := f.EC2.DeleteSubnet(ctx, &ec2.DeleteSubnetInput{SubnetId: aws.String(c.subnet)}); err != nil {
+			t.Errorf("DeleteSubnet: %v", err)
+		}
+	})
+}
+
+// TestELBv2StrictDependenciesAloneKeepsTheLoadBalancerPath: StrictDependencies
+// on its own leaves listeners, target group links and the target group and
+// subnet deletes as they were before the load balancer delete rules.
+// pkg/cleanup and pkg/provider/eks turn it on, and pkg/cleanup lists a load
+// balancer's target groups after deleting its listeners.
+func TestELBv2StrictDependenciesAloneKeepsTheLoadBalancerPath(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T, f *Fake, c elbv2Cluster)
+	}{
+		{"a listener delete keeps the target group linked", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.ELBv2.DeleteListener(ctx, &elasticloadbalancingv2.DeleteListenerInput{ListenerArn: aws.String(c.listener)}); err != nil {
+				t.Fatalf("DeleteListener: %v", err)
+			}
+			out, err := f.ELBv2.DescribeTargetGroups(ctx, &elasticloadbalancingv2.DescribeTargetGroupsInput{LoadBalancerArn: aws.String(c.lb)})
+			if err != nil {
+				t.Fatalf("DescribeTargetGroups: %v", err)
+			}
+			var got []string
+			for _, tg := range out.TargetGroups {
+				got = append(got, aws.ToString(tg.TargetGroupArn))
+			}
+			if !slices.Equal(got, []string{c.tg}) {
+				t.Errorf("after the listener delete, load balancer %s lists target groups %q, want %q", c.lb, got, c.tg)
+			}
+		}},
+		{"a load balancer delete keeps its listeners and target group link", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.ELBv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{LoadBalancerArn: aws.String(c.lb)}); err != nil {
+				t.Fatalf("DeleteLoadBalancer: %v", err)
+			}
+			if _, ok := f.Store.Listeners[c.listener]; !ok {
+				t.Errorf("listener %s went with its load balancer", c.listener)
+			}
+			if got := usedBy(t, f, c.tg); !slices.Equal(got, []string{c.lb}) {
+				t.Errorf("after the load balancer delete, the target group is used by %q, want %q", got, c.lb)
+			}
+		}},
+		{"a target group a listener forwards to can be deleted", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.ELBv2.DeleteTargetGroup(ctx, &elasticloadbalancingv2.DeleteTargetGroupInput{TargetGroupArn: aws.String(c.tg)}); err != nil {
+				t.Errorf("DeleteTargetGroup: %v", err)
+			}
+		}},
+		{"a subnet a load balancer uses can be deleted", func(t *testing.T, f *Fake, c elbv2Cluster) {
+			if _, err := f.EC2.DeleteSubnet(ctx, &ec2.DeleteSubnetInput{SubnetId: aws.String(c.subnet)}); err != nil {
+				t.Errorf("DeleteSubnet: %v", err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := New()
+			f.Store.StrictDependencies()
+			tt.run(t, f, newELBv2Cluster(t, f))
+		})
 	}
 }

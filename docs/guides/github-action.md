@@ -37,7 +37,9 @@ The action has two operating modes, controlled by the `action` input:
 | `vsphere_password` | No | — | vSphere/vCenter password. |
 | `vpc_ids` | No | — | Space-separated VPC IDs to clean up. Required when `action` is `cleanup`. |
 | `aws_region` | No | — | AWS region for VPC cleanup operations. |
-| `force_cleanup` | No | `false` | When `true`, skip GitHub job status checks and force-delete VPC resources. |
+| `force_cleanup` | No | `false` | When `true`, skip the GitHub run check. Ownership, account and region are still verified. |
+| `github_token` | No | `${{ github.token }}` | Token the cleanup mode reads each VPC's GitHub Actions run with. It needs `actions: read` on the repository that ran it. |
+| `aws_account_id` | No | | AWS account ID the credentials must belong to in cleanup mode. When they belong to another account, every VPC is kept. |
 
 ## Basic Usage: Provision, Test, Auto-Cleanup
 
@@ -264,6 +266,9 @@ on:
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read # github_token reads the run of each VPC
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -279,9 +284,22 @@ jobs:
           force_cleanup: ${{ github.event.inputs.force || 'false' }}
 ```
 
-When `force_cleanup` is `false` (the default), Holodeck checks the GitHub
-job status associated with each VPC before deleting it. Set `force_cleanup`
-to `true` to skip that check and delete resources unconditionally.
+Before it deletes anything in a VPC, the cleanup verifies that the VPC and
+every resource in it belong to Holodeck, to the account of the credentials
+(and to `aws_account_id` when set) and to `aws_region`, and keeps the VPC
+otherwise. When `force_cleanup` is `false` (the default), it also reads, with
+`github_token`, the GitHub Actions run that the VPC's tags name, and deletes
+only when that run and every job of its tagged and latest attempts completed.
+The default `github_token` needs `permissions: actions: read` on the job, as
+in the example above. Without it the API answers 403 or 404, the error names
+the missing permission, every VPC is kept and the step fails. A spent API
+rate limit and a deleted run keep the VPC too. The error names a rate limit
+when GitHub marks it as one, by status, header or error message, and names
+both causes of a 404. A missing tag and any answer it cannot verify keep the
+VPC as well. On GitHub Enterprise Server the cleanup asks the instance's API,
+which `GITHUB_API_URL` names. Set `force_cleanup` to `true` to skip the run
+check. See
+[cleanup](../commands/cleanup.md#ownership) for each check.
 
 For a VPC that holds an EKS cluster, the cleanup tears each cluster down first
 (load balancers, node groups, the cluster, its owned volumes and its
@@ -298,8 +316,9 @@ action then only sweeps those roles.
 
 Cleanup mode needs the EC2 and ELB permissions it needed before EKS support,
 and also `ec2:DeleteNetworkInterface` for the network interfaces in state
-`available`. When that one is denied, it warns and goes on with the remaining
-steps. The EKS and IAM read actions below are optional: without them it warns
+`available` and `elasticloadbalancing:DescribeTags`. When a delete is denied,
+the cleanup of that VPC stops with the error; a later run resumes it. The EKS
+and IAM read actions below are optional: without them it warns
 and cleans as before; with them it also tears down the EKS clusters in each
 VPC and sweeps the orphaned roles.
 
@@ -359,11 +378,26 @@ IMDSv2, set the instance's metadata hop limit to 2 or more
 With the default of 1, the token response never reaches the container and the
 SDK finds no credentials.
 
+A `credential_process` in an AWS profile also runs inside the container. The
+image has `sh`, `bash`, the Debian base utilities and CA certificates. It has
+no `aws`, `curl`, `git`, `openssl`, `python3`, `ssh` or `wget`, so a helper
+that needs another tool must bring it, for example as a static binary in the
+workspace.
+
 ### Kubeconfig output location
 
 When `kubernetes.install` is `true` in your config, or the provider is `eks`,
-the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`. Subsequent
-steps can reference it directly:
+the action writes the kubeconfig to `$GITHUB_WORKSPACE/kubeconfig`, mode
+`0600`, owned by the owner of the workspace. It writes the file under a new
+name and renames it into place, so a file or symbolic link already at that
+path is replaced, not written through. The workspace itself must be a
+directory: the action reads and writes nothing through a symbolic link at
+the workspace path. When the workspace is a link, the main phase fails with
+`workspace /github/workspace is a symbolic link` before it reads the config
+or sends any request. When a step replaces it with a link during the create,
+the main phase fails the same way and deletes the environment; after the
+main phase, the post phase deletes the environment and leaves the
+kubeconfig where it is. Subsequent steps can reference it directly:
 
 ```yaml
 - name: Run kubectl
@@ -372,11 +406,53 @@ steps can reference it directly:
 
 ### Post-entrypoint auto-cleanup
 
-The `action.yml` registers `holodeck` as both the `entrypoint` and the
-`post-entrypoint`. When the job finishes — whether it passes, fails, or is
-cancelled — GitHub Actions automatically invokes the post-entrypoint, which
-calls the cleanup path and destroys the provisioned infrastructure. You do
-not need a separate cleanup step in most workflows.
+The `action.yml` runs `holodeck` as the `entrypoint` (the main phase) and
+`holodeck-post` as the `post-entrypoint` (the post phase). When the job
+finishes, whether it passes, fails, or is cancelled, GitHub Actions runs the
+post phase, which destroys what the main phase of the same job created. You
+do not need a separate cleanup step in most workflows. In `cleanup` mode the
+post phase does nothing; the VPC cleanup runs once, in the main phase.
+
+The main phase records the environment it creates in a checkpoint in the
+runner's `HOME` (`.holodeck-action/<handle>/`, owner-only), outside the
+workspace, before its first cloud write. The checkpoint records the
+repository, run ID, attempt, job, the handle of this invocation, the
+provider, the generated name, the AWS account and the region. The main
+phase passes the handle to the post phase through `GITHUB_STATE`. The post
+phase deletes only the resources the checkpoint records, and only when the
+run, account and region still match; otherwise it fails without a delete
+call.
+
+When the main phase fails after it created resources, it deletes them. If
+that delete fails, the checkpoint stays active and the post phase of the
+same step retries it. A failed delete in the post phase is not retried:
+GitHub runs the post phase once, and a re-run of the job is a new attempt
+that cannot open the old checkpoint, so it creates and deletes a new
+environment and leaves the old one. Remove the old one with the
+[cleanup mode](#cleanup-mode-periodic-vpc-maintenance) (`action: cleanup`
+with its VPC ID in `vpc_ids`) or with
+[`holodeck cleanup <vpc-id>`](../commands/cleanup.md). The VPC ID is in
+`$GITHUB_WORKSPACE/.cache/holodeck.yaml`, which the main phase writes for
+later steps of the job.
+
+The action reads no state back from the workspace:
+
+- A `status` in the `holodeck_config` file is ignored.
+- `holodeck_config` must name a regular file inside the workspace: an
+  absolute path, `..`, or a symbolic link that leads out of the workspace is
+  refused.
+- `holodeck_ssh_key` in the workspace must be a regular file, not a
+  symbolic link. The SSH key is staged in the checkpoint, not in
+  `$GITHUB_WORKSPACE/.cache`, for provisioning only: the main phase removes
+  it when it ends, whether it passes or fails, and the post phase removes
+  it if it is still there. The checkpoint's record stays until the delete
+  succeeds.
+- `$GITHUB_WORKSPACE/.cache/holodeck.yaml` is a copy of the record for later
+  steps. Changing or deleting it does not change what the post phase deletes.
+
+This protects against workflow steps that can write the workspace. Anyone
+who can change the runner's `HOME` or `GITHUB_STATE`, or who holds the
+cloud role the action uses, is outside this protection.
 
 ### Pinning to a specific version
 

@@ -21,26 +21,51 @@ jobs:
   audit:
     name: Audit & Style
     runs-on: macos-latest
+    env:
+      AUDIT_TAP: local/holodeck-audit
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # brew audit takes names, not paths, and only loads names from a trusted
+      # tap, so audit copies of the files in a tap that exists for this job only.
+      - name: Create audit tap
+        run: |
+          brew tap-new --no-git "$AUDIT_TAP"
+          brew trust "$AUDIT_TAP"
+          tap_dir="$(brew --repository "$AUDIT_TAP")"
+          for dir in Formula Casks; do
+            if [ -f "$dir/holodeck.rb" ]; then
+              mkdir -p "$tap_dir/$dir"
+              cp "$dir/holodeck.rb" "$tap_dir/$dir/"
+            fi
+          done
+
+      # --except=version: GoReleaser always writes a version line, which the
+      # audit reports as redundant with the version in the URL.
+      # The token only lifts the anonymous GitHub API rate limit for --online.
       - name: Audit formula
         if: hashFiles('Formula/holodeck.rb') != ''
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
-          brew audit --strict --online Formula/holodeck.rb
+          brew audit --formula --strict --online --except=version "$AUDIT_TAP/holodeck"
 
       - name: Audit cask
         if: hashFiles('Casks/holodeck.rb') != ''
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
-          brew audit --cask --strict --online Casks/holodeck.rb
+          brew audit --cask --strict --online "$AUDIT_TAP/holodeck"
 
       - name: Style check (formula)
         if: hashFiles('Formula/holodeck.rb') != ''
         run: |
           brew style Formula/holodeck.rb
 
+      # Cask/StanzaGrouping: GoReleaser's template puts no blank line between
+      # the livecheck block and depends_on, and has no option to add one.
       - name: Style check (cask)
         if: hashFiles('Casks/holodeck.rb') != ''
         run: |
-          brew style Casks/holodeck.rb
+          brew style --except-cops=Cask/StanzaGrouping Casks/holodeck.rb

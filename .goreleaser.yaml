@@ -154,7 +154,7 @@ brews:
     install: |
       bin.install "holodeck"
     test: |
-      system "#{bin}/holodeck", "--version"
+      system bin/"holodeck", "--version"
 
 # macOS-only Homebrew Cask. Casks skip brew's Formula build sandbox, which
 # avoids the PTY.open failure that breaks Formula installs on macOS Tahoe
@@ -192,9 +192,7 @@ homebrew_casks:
       Signed-off-by: nvidia-ci <nvidia-ci@users.noreply.github.com>
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr",
-                           args: ["-dr", "com.apple.quarantine", "#{staged_path}/holodeck"],
-                           sudo: false
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/holodeck"]
           end

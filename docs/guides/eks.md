@@ -155,6 +155,24 @@ that does not match the architecture) happen before the first create call. Any
 later failure rolls back: `create` tears down what it created, in the delete
 order below, and returns the original error.
 
+### Node Metadata and Root Volume Defaults
+
+Holodeck creates node groups without a launch template, and EKS takes instance
+metadata and volume encryption options only through one. So AWS and your
+account decide them:
+
+- By default the AL2023 nodes require IMDSv2 with a hop limit of 1. Pods
+  outside the host network cannot read the instance metadata or the node
+  role's credentials.
+- The root volumes are encrypted only when
+  [EBS encryption by default](https://docs.aws.amazon.com/ebs/latest/userguide/encryption-by-default.html)
+  is on. It is a setting of the account in one region and applies to every new
+  volume there. To use it, turn it on before `create`:
+
+```bash
+aws ec2 enable-ebs-encryption-by-default --region <region>
+```
+
 ## Commands
 
 ```bash
@@ -343,7 +361,12 @@ name:
 
 1. the load balancers in the VPC, Classic and ELBv2 (NLB or ALB), that the
    workload's `type: LoadBalancer` Services created, with their target groups
-   and listeners;
+   and listeners. An ELBv2 target group goes after its load balancer, and
+   while AWS reports it in use its delete is retried every 10 seconds, 12
+   attempts in all. A failure on one load balancer or target group does not
+   stop the others: the teardown tries them all, then fails with the target
+   group errors listed after these steps. A request AWS denies ends the step
+   at the load balancer it was for;
 1. the node groups, then the cluster, each with a wait of up to 30 minutes;
 1. EBS volumes tagged `kubernetes.io/cluster/<cluster>=owned` in state
    `available`, which PersistentVolumeClaims leave behind when you installed
@@ -354,12 +377,40 @@ name:
    the route table, the subnets, the non-default security groups and the VPC;
 1. a leak check, one query per resource type.
 
-When the cache records a VPC but no cluster, `delete` and the rollback of a
-failed `create` first tear down, with the same steps, every cluster in that
-VPC (found with `eks:ListClusters` and `eks:DescribeCluster`): a
-`CreateCluster` call that failed on the client after AWS made the cluster, or
-a `create` killed during that call, leaves a cluster whose name the cache
-never got, and a cluster in the environment's own VPC is the environment's.
+Before the first delete, `delete` and the rollback of a failed `create` check
+with read-only calls that the cache describes the environment exactly, so
+`create` refuses an environment without `metadata.name` before any call. The
+VPC, the cluster, the IAM roles and a detached internet gateway must carry
+the environment's name in their `Name` tag, and the roles must be under
+`/holodeck/`. Each recorded role must also be `<cluster>-eks-cluster` or
+`<cluster>-eks-node` of the recorded cluster and carry
+`holodeck.nvidia.com/cluster=<cluster>`; when the cache records no cluster,
+the roles must both belong to the cluster the recorded cluster role is
+named for. The recorded subnets, route table and internet gateway must be
+in the recorded VPC. The VPC and the cluster must hold no route table
+association, internet gateway, cluster (`eks:ListClusters`,
+`eks:DescribeCluster`) or node group the cache does not record, and no
+subnet or route table the cache does not record unless it carries the
+environment's name in its `Name` tag. `create` tags a subnet or route table
+in its create call but records it only once the call returns, so one whose
+response was lost is still deleted. Any disagreement deletes nothing and
+fails with
+`eks environment <name>: deleted nothing: <problems>`, which lists each one.
+`create` writes the cluster and node group names to the cache before it
+creates them, so a `CreateCluster` or `CreateNodegroup` call that failed on
+the client after AWS made the resource, or a `create` killed during that
+call, leaves a cache that names it. A cache written by an earlier Holodeck
+after such a failure does not name the resource:
+
+- After a failed `CreateCluster` it records the VPC but not the cluster.
+  `delete` reports `eks cluster <name> in vpc <vpc> is not recorded`; delete
+  that cluster by hand (`aws eks delete-cluster --name <name>`), then run
+  `delete` again.
+- After a failed `CreateNodegroup` it records the cluster but not the node
+  group. `delete` reports `node group <cluster>/<nodegroup> is not
+  recorded`; delete that node group by hand (`aws eks delete-nodegroup
+  --cluster-name <cluster> --nodegroup-name <nodegroup>`), wait until it is
+  gone, then run `delete` again.
 
 Every step treats NotFound as done, so running `delete` again after a partial
 failure finishes the teardown. AccessDenied is never treated as NotFound. A
@@ -367,6 +418,25 @@ resource that is still there after the teardown fails the leak check with
 `leak check failed: <kind> <id> still exists`. When `delete` fails, the cache
 file stays, so `list` still shows the environment and the next `delete` finds
 it.
+
+The load balancer step fails with one of these errors, one per line, for each
+load balancer whose target groups it could not list and each target group it
+could not delete:
+
+- `describe target groups of load balancer <arn>: <cause>`: the target group
+  list failed, so the load balancer and its listeners stay, and the next
+  `delete` finds its target groups through them.
+- `delete target group <arn> after 12 attempts: <cause>`: still in use after
+  the last attempt.
+- `delete target group <arn>: wait to retry: <cause>`: the teardown was
+  cancelled during the wait before the next attempt.
+- `delete target group <arn>: <cause>`: any other error, such as
+  AccessDenied, which is not retried. After AccessDenied the step still tries
+  the other target groups of that load balancer, then stops.
+
+After any of the last three, no later run finds the target group unless a
+listener still forwards to it, and the leak check does not look for target
+groups, so delete the group by hand.
 
 `holodeck cleanup <vpc-id>` on a VPC that holds an EKS cluster tears that
 cluster down with the same steps; see

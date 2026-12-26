@@ -37,7 +37,7 @@ func TestConnectSSH_Connects(t *testing.T) {
 	keyPath, pub := sshtest.GenerateKey(t)
 	srv := sshtest.NewServer(t, pub, sshtest.WithExecOutput("hi\n"))
 
-	client, err := ConnectSSH(logger.NewLogger(), keyPath, "tester", srv.Addr())
+	client, err := ConnectSSH(logger.NewLogger(), keyPath, "tester", srv.Addr(), nil)
 	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 	sess, err := client.NewSession()
@@ -51,7 +51,7 @@ func TestConnectSSH_FailsBoundedOnDeadPort(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	keyPath, _ := sshtest.GenerateKey(t)
 	start := time.Now()
-	_, err := ConnectSSH(logger.NewLogger(), keyPath, "tester", "127.0.0.1:1")
+	_, err := ConnectSSH(logger.NewLogger(), keyPath, "tester", "127.0.0.1:1", nil)
 	require.Error(t, err)
 	assert.Less(t, time.Since(start), 15*time.Second, "3x2s envelope must not hang")
 }
@@ -83,7 +83,7 @@ func TestConnectSSH_RejectsChangedHostKey(t *testing.T) {
 	line := knownhosts.Line([]string{knownhosts.Normalize(addr)}, wrongPub)
 	require.NoError(t, os.WriteFile(knownHostsPath, []byte(line+"\n"), 0600))
 
-	_, err = ConnectSSH(logger.NewLogger(), keyPath, "tester", addr)
+	_, err = ConnectSSH(logger.NewLogger(), keyPath, "tester", addr, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "host key mismatch")
 }

@@ -18,17 +18,20 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/logger"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
-	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 )
 
 const (
@@ -40,82 +43,98 @@ const (
 	apiCallTimeout    = 30 * time.Second // Per-call timeout for EC2 API operations
 )
 
-// Delete deletes the EC2 instance and all associated resources
+// Delete deletes the EC2 instance and all associated resources. It acts only
+// on the resources the cache file records, only in the region and account
+// it records (checkTarget), and only after each of them passed the
+// ownership check in verifyRecordedResources. It keeps a cache file that
+// lacks the region or account and none of whose resources exists
+// (checkFound). When it finds one of them, it records the region and
+// account first (recordFound).
 func (p *Provider) Delete() error {
-	cache, err := p.unmarsalCache()
+	cacheEnv, cache, err := p.readCacheFile()
 	if err != nil {
 		return fmt.Errorf("error retrieving cache: %w", err)
 	}
+	if err := p.checkTarget(cache); err != nil {
+		return fmt.Errorf("error verifying the region and account of the cache file: %w", err)
+	}
 
-	if err := p.delete(cache); err != nil {
+	// Status updates written during the delete start from the cached name
+	// and status, so neither the name nor the status of the environment the
+	// provider was built with reaches the cache file. The GitHub action
+	// builds each delete provider under a new name, and a retry after a
+	// failed delete checks ownership against the name the cache file keeps.
+	p.ObjectMeta = *cacheEnv.ObjectMeta.DeepCopy()
+	p.Environment.Status = *cacheEnv.Status.DeepCopy()
+
+	owned, err := p.verifyRecordedResources(cacheEnv.Name, cache, cacheEnv.Status.Cluster,
+		propertyValue(&cacheEnv.Status, TargetGroupArn))
+	if err != nil {
+		return fmt.Errorf("error verifying AWS resources recorded in the cache: %w", err)
+	}
+	if err := p.checkFound(cache, cacheEnv.Status.Cluster, owned); err != nil {
+		return err
+	}
+	if err := p.recordFound(cache, owned); err != nil {
+		return fmt.Errorf("error recording the region and account of the resources found: %w", err)
+	}
+	if err := p.recordFoundTargetGroup(propertyValue(&cacheEnv.Status, TargetGroupArn), owned); err != nil {
+		return err
+	}
+
+	if err := p.delete(&owned.cache, owned.instanceIDs, owned.nlb); err != nil {
 		return fmt.Errorf("error destroying AWS resources: %w", err)
 	}
 
+	if err := p.updateTerminatedCondition(*p.Environment, &owned.cache); err != nil {
+		return fmt.Errorf("AWS resources deleted, error recording it in the cache file: %w", err)
+	}
 	return nil
 }
 
-// deleteNLBForCluster deletes the NLB for a cluster by looking it up by DNS name
-func (p *Provider) deleteNLBForCluster(cache *ClusterCache) error {
-	if cache.LoadBalancerDNS == "" {
+// recordFoundTargetGroup writes to the cache file the target group that
+// verifyRecordedResources found through the load balancer when the cache file
+// records none (recorded is ""), as in a file an earlier holodeck wrote.
+// Delete calls it before any request that changes a resource: a load
+// balancer delete detaches the target group, and after it a later delete
+// finds the target group only through the cache file.
+func (p *Provider) recordFoundTargetGroup(recorded string, owned *ownedResources) error {
+	if recorded != "" || owned.nlb == nil || owned.nlb.TargetGroupArn == "" {
 		return nil
 	}
-
-	// Describe load balancers to find the one matching our DNS name
-	ctx, cancel := context.WithTimeout(context.Background(), elbv2APITimeout)
-	defer cancel()
-
-	lbName := fmt.Sprintf("%s-nlb", p.ObjectMeta.Name)
-	describeInput := &elasticloadbalancingv2.DescribeLoadBalancersInput{
-		Names: []string{lbName},
+	arn := owned.nlb.TargetGroupArn
+	status := &p.Environment.Status
+	status.Properties = slices.DeleteFunc(status.Properties, func(prop v1alpha1.Properties) bool {
+		return prop.Name == TargetGroupArn
+	})
+	status.Properties = append(status.Properties, v1alpha1.Properties{Name: TargetGroupArn, Value: arn})
+	if err := p.writeCacheFile(p.DeepCopy()); err != nil {
+		return fmt.Errorf("error recording target group %s in the cache file: %w; no resources were deleted", arn, err)
 	}
-	describeOutput, err := p.elbv2.DescribeLoadBalancers(ctx, describeInput)
-	if err != nil {
-		if isNLBNotFoundError(err.Error()) {
-			p.log.Info("No load balancers found for %s, nothing to delete", lbName)
-			return nil
-		}
-		return fmt.Errorf("error describing load balancers: %w", err)
-	}
-
-	// Find load balancer by DNS name
-	for _, lb := range describeOutput.LoadBalancers {
-		if aws.ToString(lb.DNSName) == cache.LoadBalancerDNS {
-			cache.LoadBalancerArn = aws.ToString(lb.LoadBalancerArn)
-			// Also get target group ARN if available
-			// Describe target groups for this LB
-			tgInput := &elasticloadbalancingv2.DescribeTargetGroupsInput{
-				LoadBalancerArn: lb.LoadBalancerArn,
-			}
-			tgOutput, err := p.elbv2.DescribeTargetGroups(ctx, tgInput)
-			if err == nil && len(tgOutput.TargetGroups) > 0 {
-				cache.TargetGroupArn = aws.ToString(tgOutput.TargetGroups[0].TargetGroupArn)
-			}
-			return p.deleteNLB(cache)
-		}
-	}
-
 	return nil
 }
 
-func (p *Provider) delete(cache *AWS) error {
+// delete removes the given recorded resources: nlb (nil when there is none),
+// the instances in instanceIDs, then the security groups and VPC resources in
+// cache. A failed load balancer step does not stop the phases that follow:
+// it returns its errors with theirs.
+func (p *Provider) delete(cache *AWS, instanceIDs []string, nlb *ClusterCache) error {
 	// Phase 0: Delete Load Balancer (for clusters with HA)
-	if p.IsMultinode() && p.Environment.Status.Cluster != nil {
-		if lbDNS := p.Environment.Status.Cluster.LoadBalancerDNS; lbDNS != "" {
-			// Create ClusterCache from status to get LoadBalancerArn
-			clusterCache := &ClusterCache{AWS: *cache}
-			clusterCache.LoadBalancerDNS = lbDNS
-			// Try to get ARN from status properties or reconstruct from DNS
-			// For now, we'll need to describe the LB to get ARN
-			// But we can also store it in status.Cluster properties
-			// Actually, let's check if we can get it from the environment status
-			if err := p.deleteNLBForCluster(clusterCache); err != nil {
-				return fmt.Errorf("failed to delete load balancer (resources may be leaked): %w", err)
-			}
+	var nlbErr error
+	if nlb != nil {
+		if err := p.deleteNLB(nlb); err != nil {
+			nlbErr = fmt.Errorf("failed to delete load balancer resources: %w", err)
 		}
 	}
+	return errors.Join(nlbErr, p.deleteInstancesAndNetwork(cache, instanceIDs))
+}
 
+// deleteInstancesAndNetwork terminates the instances in instanceIDs, then
+// deletes the security groups and VPC resources in cache. It stops at the
+// first failed phase.
+func (p *Provider) deleteInstancesAndNetwork(cache *AWS, instanceIDs []string) error {
 	// Phase 1: Terminate EC2 instances
-	if err := p.deleteEC2Instances(cache); err != nil {
+	if err := p.deleteEC2Instances(cache, instanceIDs); err != nil {
 		return fmt.Errorf("failed to delete EC2 instances: %w", err)
 	}
 
@@ -140,34 +159,9 @@ func (p *Provider) delete(cache *AWS) error {
 	return nil
 }
 
-func (p *Provider) deleteEC2Instances(cache *AWS) error {
-	// Collect all instance IDs to terminate
-	var instanceIDs []string
-
-	// For cluster deployments, collect all node instance IDs
-	if p.Environment.Status.Cluster != nil && len(p.Environment.Status.Cluster.Nodes) > 0 {
-		for _, node := range p.Environment.Status.Cluster.Nodes {
-			if node.InstanceID != "" {
-				instanceIDs = append(instanceIDs, node.InstanceID)
-			}
-		}
-	}
-
-	// Also include the single instance ID if present (for non-cluster deployments)
-	if cache.Instanceid != "" {
-		// Avoid duplicates
-		found := false
-		for _, id := range instanceIDs {
-			if id == cache.Instanceid {
-				found = true
-				break
-			}
-		}
-		if !found {
-			instanceIDs = append(instanceIDs, cache.Instanceid)
-		}
-	}
-
+// deleteEC2Instances terminates the instances in instanceIDs and waits until
+// they are terminated.
+func (p *Provider) deleteEC2Instances(cache *AWS, instanceIDs []string) error {
 	if len(instanceIDs) == 0 {
 		p.log.Info("No EC2 instances to delete")
 		return nil
@@ -181,10 +175,7 @@ func (p *Provider) deleteEC2Instances(cache *AWS) error {
 	err := p.retryWithBackoff(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), apiCallTimeout)
 		defer cancel()
-		_, err := p.ec2.TerminateInstances(ctx, &ec2.TerminateInstancesInput{
-			InstanceIds:    instanceIDs,
-			SkipOsShutdown: new(true),
-		})
+		err := internalaws.TerminateInstances(ctx, p.ec2, instanceIDs)
 		if err != nil {
 			// Check if instances are already terminated
 			if strings.Contains(err.Error(), "InvalidInstanceID.NotFound") {
@@ -410,7 +401,7 @@ func (p *Provider) deleteVPCResources(cache *AWS) error {
 	//   3. Delete the role
 	// This requires adding an IAM client to the Provider struct.
 
-	return p.updateTerminatedCondition(*p.Environment, cache)
+	return nil
 }
 
 func (p *Provider) deleteNATGateway(cache *AWS) error {

@@ -5,26 +5,26 @@
 class Holodeck < Formula
   desc "Tool for creating and managing GPU-ready cloud test environments"
   homepage "https://github.com/NVIDIA/holodeck"
-  version "0.7.0"
+  version "0.8.0"
   license "Apache-2.0"
   depends_on :linux
 
   if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
-    url "https://github.com/NVIDIA/holodeck/releases/download/v0.7.0/holodeck_0.7.0_linux_amd64.tar.gz"
-    sha256 "e3615814797d5110fa910bca7ad547986169c50b8e8ee2d8d04f703616ac7347"
+    url "https://github.com/NVIDIA/holodeck/releases/download/v0.8.0/holodeck_0.8.0_linux_amd64.tar.gz"
+    sha256 "af696d2cabf57bce6b468102bdf5f98639243bc0c015167f104e9e6593a5eeba"
     define_method(:install) do
       bin.install "holodeck"
     end
   end
   if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-    url "https://github.com/NVIDIA/holodeck/releases/download/v0.7.0/holodeck_0.7.0_linux_arm64.tar.gz"
-    sha256 "67b38b3ce33e5cfd06fb2e9d55d0306e8863867e8300d7282c3184d8f54245ae"
+    url "https://github.com/NVIDIA/holodeck/releases/download/v0.8.0/holodeck_0.8.0_linux_arm64.tar.gz"
+    sha256 "bf26abc2732f0114901c48b23ec54ffea2f373f926f041e2cb0a95848efbcea7"
     define_method(:install) do
       bin.install "holodeck"
     end
   end
 
   test do
-    system "#{bin}/holodeck", "--version"
+    system bin/"holodeck", "--version"
   end
 end

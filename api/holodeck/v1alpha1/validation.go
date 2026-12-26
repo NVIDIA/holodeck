@@ -18,7 +18,10 @@ package v1alpha1
 
 import (
 	"fmt"
+	"net/netip"
+	"net/url"
 	"regexp"
+	"strings"
 )
 
 var k8sLabelPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._\-/]*[a-zA-Z0-9])?$`)
@@ -149,6 +152,45 @@ func (wp *WorkerPoolSpec) Validate() error {
 		)
 	}
 
+	return wp.ValidateNodePortAllowedCIDRs()
+}
+
+// maxNodePortAllowedCIDRs is the most NodePortAllowedCIDRs entries that fit in
+// the default AWS quota of 60 inbound rules per security group. AWS counts each
+// CIDR and each group reference as one rule. The worker group has 11 rules
+// without the list: SSH 1, kubelet 1, NodePort from the VPC 2, Calico VXLAN,
+// BGP and Typha 2 each, and ICMP 1. Each entry adds 2, one for TCP and one for
+// UDP: 11 + 2*24 = 59.
+const maxNodePortAllowedCIDRs = 24
+
+// ValidateNodePortAllowedCIDRs checks NodePortAllowedCIDRs. An empty list is
+// valid. Each entry must be an IPv4 prefix with no host bits set, listed once.
+// Errors name the field by its path in the environment file.
+func (wp *WorkerPoolSpec) ValidateNodePortAllowedCIDRs() error {
+	const field = "spec.cluster.workers.nodePortAllowedCidrs"
+	if n := len(wp.NodePortAllowedCIDRs); n > maxNodePortAllowedCIDRs {
+		return fmt.Errorf(
+			"%s lists %d CIDRs; at most %d fit in the default AWS quota of 60 inbound rules per security group",
+			field, n, maxNodePortAllowedCIDRs,
+		)
+	}
+	seen := make(map[netip.Prefix]struct{}, len(wp.NodePortAllowedCIDRs))
+	for i, cidr := range wp.NodePortAllowedCIDRs {
+		prefix, err := netip.ParsePrefix(cidr)
+		if err != nil {
+			return fmt.Errorf("%s[%d] %q is not a valid CIDR", field, i, cidr)
+		}
+		if !prefix.Addr().Is4() {
+			return fmt.Errorf("%s[%d] %q is not an IPv4 CIDR", field, i, cidr)
+		}
+		if masked := prefix.Masked(); masked != prefix {
+			return fmt.Errorf("%s[%d] %q has host bits set; use %q", field, i, cidr, masked.String())
+		}
+		if _, dup := seen[prefix]; dup {
+			return fmt.Errorf("%s[%d] %q is listed more than once", field, i, cidr)
+		}
+		seen[prefix] = struct{}{}
+	}
 	return nil
 }
 
@@ -211,10 +253,7 @@ func (d *NVIDIADriver) Validate() error {
 		if d.Runfile == nil {
 			return fmt.Errorf("driver runfile source requires 'runfile' configuration")
 		}
-		if d.Runfile.URL == "" {
-			return fmt.Errorf("driver runfile source requires 'url' to be specified")
-		}
-		return nil
+		return d.Runfile.Validate()
 
 	case DriverSourceGit:
 		if d.Git == nil {
@@ -228,6 +267,38 @@ func (d *NVIDIADriver) Validate() error {
 	default:
 		return fmt.Errorf("unknown driver source: %s", source)
 	}
+}
+
+// runfileChecksumPattern matches a SHA-256 digest with an optional
+// "sha256:" prefix, in either case.
+var runfileChecksumPattern = regexp.MustCompile(`^((?i)sha256:)?[0-9a-fA-F]{64}$`)
+
+// Validate checks that the runfile is fetched over HTTPS and pinned by its
+// SHA-256 digest. The installer runs the file as root, so both are required.
+// The URL is also rendered into a shell script, so characters that could end
+// or expand a shell string are rejected.
+func (r *DriverRunfileSpec) Validate() error {
+	if r.URL == "" {
+		return fmt.Errorf("driver runfile source requires 'url' to be specified")
+	}
+	if strings.ContainsAny(r.URL, "\"'\\$`") || strings.IndexFunc(r.URL, isSpaceOrControl) >= 0 {
+		return fmt.Errorf("driver runfile url %q contains a quote, backslash, dollar sign, backquote or whitespace", r.URL)
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("driver runfile url %q must be an https URL with a host", r.URL)
+	}
+	if r.Checksum == "" {
+		return fmt.Errorf("driver runfile source requires 'checksum' (sha256:<64 hex digits>)")
+	}
+	if !runfileChecksumPattern.MatchString(r.Checksum) {
+		return fmt.Errorf("driver runfile checksum %q is not sha256:<64 hex digits>", r.Checksum)
+	}
+	return nil
+}
+
+func isSpaceOrControl(r rune) bool {
+	return r <= ' ' || r == 0x7f
 }
 
 // Validate validates the ContainerRuntime configuration.
@@ -295,7 +366,7 @@ func (nct *NVIDIAContainerToolkit) Validate() error {
 		if nct.Git.Ref == "" {
 			return fmt.Errorf("CTK git source requires 'ref' to be specified")
 		}
-		return nil
+		return nct.Git.ValidateImageDigest()
 
 	case CTKSourceLatest:
 		// Latest source is valid with or without explicit config
@@ -304,6 +375,18 @@ func (nct *NVIDIAContainerToolkit) Validate() error {
 	default:
 		return fmt.Errorf("unknown CTK source: %s", source)
 	}
+}
+
+// ctkImageDigestPattern matches an OCI sha256 content digest.
+var ctkImageDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// ValidateImageDigest checks that ImageDigest is empty or a sha256 digest,
+// the only form the provisioner pulls a packaging image by.
+func (g *CTKGitSpec) ValidateImageDigest() error {
+	if g.ImageDigest == "" || ctkImageDigestPattern.MatchString(g.ImageDigest) {
+		return nil
+	}
+	return fmt.Errorf("CTK git imageDigest %q is not sha256:<64 lowercase hex digits>", g.ImageDigest)
 }
 
 // Validate validates the Kubernetes configuration.
@@ -320,6 +403,10 @@ func (k *Kubernetes) Validate() error {
 	installer := k.KubernetesInstaller
 	if installer == "" {
 		installer = "kubeadm"
+	}
+
+	if err := k.ValidateCalicoDigests(); err != nil {
+		return err
 	}
 
 	switch source {
@@ -358,4 +445,25 @@ func (k *Kubernetes) Validate() error {
 	default:
 		return fmt.Errorf("unknown Kubernetes source: %s", source)
 	}
+}
+
+// calicoDigestPattern matches a SHA-256 digest, with or without a
+// "sha256:" prefix.
+var calicoDigestPattern = regexp.MustCompile(`^(sha256:)?[0-9a-fA-F]{64}$`)
+
+// ValidateCalicoDigests checks that each Calico manifest digest is empty or
+// a SHA-256 digest, and that both are set or neither is.
+func (k *Kubernetes) ValidateCalicoDigests() error {
+	for _, d := range []struct{ field, value string }{
+		{"CalicoOperatorSHA256", k.CalicoOperatorSHA256},
+		{"CalicoCustomResourcesSHA256", k.CalicoCustomResourcesSHA256},
+	} {
+		if d.value != "" && !calicoDigestPattern.MatchString(d.value) {
+			return fmt.Errorf("kubernetes %s %q is not a SHA-256 digest (64 hex digits)", d.field, d.value)
+		}
+	}
+	if (k.CalicoOperatorSHA256 == "") != (k.CalicoCustomResourcesSHA256 == "") {
+		return fmt.Errorf("kubernetes CalicoOperatorSHA256 and CalicoCustomResourcesSHA256 must be set together")
+	}
+	return nil
 }

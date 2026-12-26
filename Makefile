@@ -69,6 +69,7 @@ check-modules: | mod-tidy mod-verify mod-vendor
 build-action:
 	@rm -rf bin
 	GOOS=linux $(GO_CMD) build -o /go/bin/$(BINARY_NAME) cmd/action/main.go
+	ln -sf $(BINARY_NAME) /go/bin/$(BINARY_NAME)-post
 
 build-cli:
 	@rm -rf bin

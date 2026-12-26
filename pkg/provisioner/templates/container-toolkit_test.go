@@ -315,10 +315,10 @@ func TestContainerToolkit_Execute_GitSource_RPMAlreadyHandled(t *testing.T) {
 	require.NoError(t, err)
 	out := buf.String()
 
-	// Git template already handles both deb and rpm via GHCR extraction
-	assert.Contains(t, out, `*.deb`,
+	// Git template handles both deb and rpm packages from the GHCR image
+	assert.Contains(t, out, `CTK_PACKAGE_FORMAT="deb"`,
 		"git template must handle .deb packages")
-	assert.Contains(t, out, `*.rpm`,
+	assert.Contains(t, out, `CTK_PACKAGE_FORMAT="rpm"`,
 		"git template must handle .rpm packages")
 	assert.Contains(t, out, "dpkg -i",
 		"git template must use dpkg for deb packages")

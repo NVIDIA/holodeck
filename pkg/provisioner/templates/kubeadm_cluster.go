@@ -31,6 +31,8 @@ COMPONENT="kubernetes-kubeadm-init"
 K8S_VERSION="{{.Version}}"
 CNI_PLUGINS_VERSION="{{.CniPluginsVersion}}"
 CALICO_VERSION="{{.CalicoVersion}}"
+CALICO_OPERATOR_SHA256="{{.CalicoOperatorSHA256}}"
+CALICO_CUSTOM_RESOURCES_SHA256="{{.CalicoCustomResourcesSHA256}}"
 CRICTL_VERSION="{{.CrictlVersion}}"
 {{if .Arch}}ARCH="{{.Arch}}"{{else}}ARCH="$(dpkg --print-architecture 2>/dev/null || (uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'))"{{end}}
 KUBELET_RELEASE_VERSION="{{.KubeletReleaseVersion}}"
@@ -188,11 +190,21 @@ holodeck_retry 10 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" \
 
 holodeck_progress "$COMPONENT" 7 8 "Installing Calico CNI"
 
+# Download both Calico manifests and check their SHA-256 digests before
+# submitting either of them.
+CALICO_MANIFESTS=$(mktemp -d)
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml" \
+    "${CALICO_OPERATOR_SHA256}" "${CALICO_MANIFESTS}/tigera-operator.yaml"
+holodeck_download_verified \
+    "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml" \
+    "${CALICO_CUSTOM_RESOURCES_SHA256}" "${CALICO_MANIFESTS}/custom-resources.yaml"
+
 # Install Calico (idempotent)
 if ! kubectl --kubeconfig "$KUBECONFIG" get namespace tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico ${CALICO_VERSION}"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" create -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/tigera-operator.yaml"
+        "${CALICO_MANIFESTS}/tigera-operator.yaml"
 else
     holodeck_log "INFO" "$COMPONENT" "Tigera operator already installed"
 fi
@@ -254,8 +266,9 @@ if ! kubectl --kubeconfig "$KUBECONFIG" get installations.operator.tigera.io def
     -n tigera-operator &>/dev/null; then
     holodeck_log "INFO" "$COMPONENT" "Installing Calico custom resources"
     holodeck_retry 3 "$COMPONENT" kubectl --kubeconfig "$KUBECONFIG" apply -f \
-        "https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/custom-resources.yaml"
+        "${CALICO_MANIFESTS}/custom-resources.yaml"
 fi
+rm -rf "${CALICO_MANIFESTS}"
 
 # Wait for Calico
 holodeck_log "INFO" "$COMPONENT" "Waiting for Calico"
@@ -402,6 +415,13 @@ func (c *KubeadmInitConfig) Execute(tpl *bytes.Buffer) error {
 	if err != nil {
 		return fmt.Errorf("failed to create kubernetes config: %w", err)
 	}
+	// Cluster init installs Calico with kubeadm whatever installer a single
+	// node would use, so it always needs the manifest digests.
+	k.CalicoOperatorSHA256, k.CalicoCustomResourcesSHA256, err = calicoManifestDigests(
+		c.Environment.Spec.Kubernetes, k.CalicoVersion)
+	if err != nil {
+		return fmt.Errorf("failed to create kubernetes config: %w", err)
+	}
 
 	data := struct {
 		*Kubernetes
@@ -428,8 +448,31 @@ type KubeadmJoinConfig struct {
 	IsControlPlane       bool
 }
 
+// Validate checks each value that the join script places in a shell command. The
+// values can come from a remote node and include credentials, so an error names the
+// field and does not repeat the value.
+func (c *KubeadmJoinConfig) Validate() error {
+	if err := ValidateControlPlaneEndpoint(c.ControlPlaneEndpoint); err != nil {
+		return err
+	}
+	if !joinTokenPattern.MatchString(c.Token) {
+		return fmt.Errorf("invalid join token: must match %s", joinTokenPattern)
+	}
+	if !checksumPattern.MatchString(c.CACertHash) {
+		return fmt.Errorf("invalid CA certificate hash: must be sha256: and 64 hexadecimal digits")
+	}
+	if c.CertificateKey != "" && !certificateKeyPattern.MatchString(c.CertificateKey) {
+		return fmt.Errorf("invalid certificate key: must be 64 hexadecimal digits")
+	}
+	return nil
+}
+
 // Execute generates the kubeadm join script
 func (c *KubeadmJoinConfig) Execute(tpl *bytes.Buffer) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+
 	data := struct {
 		ControlPlaneEndpoint string
 		Token                string

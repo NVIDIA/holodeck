@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/NVIDIA/holodeck/internal/logger"
-	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -42,10 +41,27 @@ const (
 
 type cleanupFunc func() error
 
+// requireName refuses an environment without metadata.name. Create and
+// CreateCluster call it before any request: every resource carries the
+// name as its Name tag, and Delete acts only on resources whose Name tag is
+// the name the cache file records.
+func (p *Provider) requireName() error {
+	if p.Environment.Name == "" {
+		return fmt.Errorf("create aws environment: the environment has no metadata.name")
+	}
+	return nil
+}
+
 // Create creates an EC2 instance with proper Network configuration
 // VPC, Subnet, Internet Gateway, Route Table, Security Group
 // If the environment specifies a cluster configuration, it delegates to CreateCluster()
+// It refuses an environment without metadata.name before any request
+// (requireName).
 func (p *Provider) Create() error {
+	if err := p.requireName(); err != nil {
+		return err
+	}
+
 	// Check if this is a multinode cluster deployment
 	if p.IsMultinode() {
 		return p.CreateCluster()
@@ -62,6 +78,10 @@ func (p *Provider) Create() error {
 	}
 
 	cache := &AWS{AvailabilityZone: p.selectedAvailabilityZone}
+	if err := p.recordTarget(cache, "Creating AWS resources"); err != nil {
+		return err
+	}
+
 	var cleanupStack []cleanupFunc
 	var err error
 
@@ -76,10 +96,6 @@ func (p *Provider) Create() error {
 			}
 		}
 	}()
-
-	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Creating AWS resources"); err != nil {
-		p.log.Warning("Failed to update progressing condition: %v", err)
-	}
 
 	if err = p.createVPC(cache); err != nil {
 		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating VPC"); updateErr != nil {
@@ -150,8 +166,13 @@ func (p *Provider) Create() error {
 		return fmt.Errorf("error creating security group: %w", err)
 	}
 	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{SecurityGroupid: cache.SecurityGroupid}
-		return p.deleteSecurityGroups(cleanupCache)
+		// deleteSecurityGroups writes the cache file from the cache it is
+		// given, and the later rollback steps do not write it, so it gets
+		// every ID and the region and account recordTarget recorded: Delete
+		// then removes what the rollback leaves, such as a route table AWS
+		// refuses to delete before its subnet, or an instance.
+		cleanupCache := *cache
+		return p.deleteSecurityGroups(&cleanupCache)
 	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Security Group created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
@@ -370,7 +391,7 @@ func (p *Provider) createSecurityGroup(cache *AWS) error {
 	ipRanges := []types.IpRange{}
 
 	// First lookup for the IP address of the user
-	publicIP, err := utils.GetIPAddress()
+	publicIP, err := p.callerIP()
 	if err != nil {
 		return fmt.Errorf("could not detect public IP for security group (set ingressCidr explicitly): %w", err)
 	}
@@ -444,6 +465,30 @@ func (p *Provider) createSecurityGroup(cache *AWS) error {
 	return nil
 }
 
+// setInstanceOptions sets the root volume and the instance metadata options of
+// a RunInstances request, so that they do not depend on account or AMI
+// defaults. The root volume is encrypted; without a KmsKeyId, EC2 uses the
+// account's default EBS key, or keeps the key of an encrypted AMI the account
+// owns. IMDSv2 is required, with a hop limit of 2 because a limit of 1 keeps
+// the token response from containers and pods on the instance.
+func setInstanceOptions(in *ec2.RunInstancesInput, rootDevice string, volumeSizeGB int32) {
+	in.BlockDeviceMappings = []types.BlockDeviceMapping{
+		{
+			DeviceName: aws.String(rootDevice),
+			Ebs: &types.EbsBlockDevice{
+				Encrypted:  aws.Bool(true),
+				VolumeSize: aws.Int32(volumeSizeGB),
+				VolumeType: types.VolumeTypeGp2,
+			},
+		},
+	}
+	in.MetadataOptions = &types.InstanceMetadataOptionsRequest{
+		HttpEndpoint:            types.InstanceMetadataEndpointStateEnabled,
+		HttpTokens:              types.HttpTokensStateRequired,
+		HttpPutResponseHopLimit: aws.Int32(2),
+	}
+}
+
 // createEC2Instance creates an EC2 instance with proper Network configuration
 func (p *Provider) createEC2Instance(cache *AWS) error {
 	cancelLoading := p.log.Loading("Creating EC2 instance")
@@ -477,15 +522,6 @@ func (p *Provider) createEC2Instance(cache *AWS) error {
 		MaxCount:                          &minMaxCount,
 		MinCount:                          &minMaxCount,
 		InstanceInitiatedShutdownBehavior: types.ShutdownBehaviorTerminate,
-		BlockDeviceMappings: []types.BlockDeviceMapping{
-			{
-				DeviceName: aws.String(rootDevice),
-				Ebs: &types.EbsBlockDevice{
-					VolumeSize: &volumeSize,
-					VolumeType: types.VolumeTypeGp2,
-				},
-			},
-		},
 		NetworkInterfaces: []types.InstanceNetworkInterfaceSpecification{
 			{
 				AssociatePublicIpAddress: &yes,
@@ -505,6 +541,7 @@ func (p *Provider) createEC2Instance(cache *AWS) error {
 			},
 		},
 	}
+	setInstanceOptions(instanceIn, rootDevice, volumeSize)
 	instanceOut, err := p.ec2.RunInstances(context.Background(), instanceIn)
 	if err != nil {
 		cancelLoading(logger.ErrLoadingFailed)

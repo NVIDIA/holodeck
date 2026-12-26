@@ -17,6 +17,7 @@
 package eks
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
+	internalaws "github.com/NVIDIA/holodeck/internal/aws"
 	"github.com/NVIDIA/holodeck/internal/aws/awsfake"
 	"github.com/NVIDIA/holodeck/pkg/testutil"
 )
@@ -92,13 +94,32 @@ func TestCreateRejectsBeforeCreatingAnything(t *testing.T) {
 	}
 }
 
+// TestCreateRequiresAnEnvironmentName: every resource is tagged with the
+// environment name, and the delete refuses an empty one, so create refuses
+// it before any call. The CLI names the cluster after the instance ID, so
+// the cluster name alone is never empty.
+// Mutation: drop the check -> Create makes the environment -> RED.
+func TestCreateRequiresAnEnvironmentName(t *testing.T) {
+	f := awsfake.New()
+	env := testutil.ValidEKSEnvironment()
+	env.Name = ""
+	p, _ := newTestProvider(t, env, f, WithClusterName("ci7-cluster"))
+
+	err := p.Create()
+
+	require.EqualError(t, err, "create eks environment ci7-cluster: the environment has no metadata.name")
+	require.Zero(t, f.Store.CallCount())
+	require.True(t, f.Store.Empty(), "created: %v", f.Store.ResourceCounts())
+}
+
 // TestCreateRollsBackAtEveryStep: a failure at any call of the create
 // returns the step's error and the rollback leaves nothing behind.
 // Mutations: skip node-group deletion in the rollback (pkg/cleanup) -> the
 // CreateNodegroup row RED (ResourceInUseException); record the IGW only
 // after attach -> the AttachInternetGateway row RED; record a node group
-// only after its wait -> the CreateNodegroup and DescribeNodegroup rows RED;
-// drop any one error check -> its row RED.
+// only after its CreateNodegroup returns -> the CreateNodegroup row RED;
+// record it only after its wait -> the CreateNodegroup and DescribeNodegroup
+// rows RED; drop any one error check -> its row RED.
 func TestCreateRollsBackAtEveryStep(t *testing.T) {
 	const prefix = "create eks environment test-eks: "
 	vpc := func(t *testing.T, f *awsfake.Fake) string {
@@ -182,12 +203,10 @@ func TestCreateRollsBackAtEveryStep(t *testing.T) {
 		}},
 	}
 	// The node groups the cache names after the rollback, by failed method
-	// (none for the others): a name is recorded as soon as its
-	// CreateNodegroup returns, before the wait.
+	// (none for the others): a name is recorded before its CreateNodegroup
+	// is called, so the failed one is recorded too.
 	recordedNodeGroups := map[string]func(t *testing.T, f *awsfake.Fake) []string{
-		"CreateNodegroup": func(t *testing.T, f *awsfake.Fake) []string {
-			return []string{aws.ToString(inputs[*awseks.CreateNodegroupInput](t, f, "CreateNodegroup")[0].NodegroupName)}
-		},
+		"CreateNodegroup":   func(t *testing.T, f *awsfake.Fake) []string { return []string{"cpu", "gpu"} },
 		"DescribeNodegroup": func(t *testing.T, f *awsfake.Fake) []string { return []string{"cpu", "gpu"} },
 	}
 	for _, tc := range cases {
@@ -210,6 +229,71 @@ func TestCreateRollsBackAtEveryStep(t *testing.T) {
 				recorded = fn(t, f)
 			}
 			require.Equal(t, recorded, got.Status.EKS.NodeGroups)
+		})
+	}
+}
+
+// lostResponse is the fake's EC2 client with a CreateSubnet and a
+// CreateRouteTable that, for the method named, make the resource and then
+// fail once, as a call whose response is lost: the resource exists, and the
+// create never learns its ID.
+type lostResponse struct {
+	internalaws.EC2Client
+	method string
+}
+
+func (c *lostResponse) lose(method string) bool {
+	if c.method != method {
+		return false
+	}
+	c.method = ""
+	return true
+}
+
+func (c *lostResponse) CreateSubnet(ctx context.Context, in *ec2.CreateSubnetInput,
+	opts ...func(*ec2.Options)) (*ec2.CreateSubnetOutput, error) {
+	out, err := c.EC2Client.CreateSubnet(ctx, in, opts...)
+	if err == nil && c.lose("CreateSubnet") {
+		return nil, errors.New("connection reset")
+	}
+	return out, err
+}
+
+func (c *lostResponse) CreateRouteTable(ctx context.Context, in *ec2.CreateRouteTableInput,
+	opts ...func(*ec2.Options)) (*ec2.CreateRouteTableOutput, error) {
+	out, err := c.EC2Client.CreateRouteTable(ctx, in, opts...)
+	if err == nil && c.lose("CreateRouteTable") {
+		return nil, errors.New("connection reset")
+	}
+	return out, err
+}
+
+// TestCreateRollsBackAfterALostResponse: a subnet or route table whose
+// create response is lost exists in the environment's VPC with the
+// environment's Name tag, but the cache never records it. The rollback
+// deletes it with the rest, so nothing is left.
+// Mutation: refuse every subnet or route table in the VPC that the status
+// does not record -> the rollback deletes nothing -> RED.
+func TestCreateRollsBackAfterALostResponse(t *testing.T) {
+	cases := []struct {
+		method  string
+		wantErr string
+	}{
+		{"CreateSubnet", "create eks environment test-eks: create network: create subnet in us-west-2a: connection reset"},
+		{"CreateRouteTable", "create eks environment test-eks: create network: create route table: connection reset"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method, func(t *testing.T) {
+			f := awsfake.New()
+			f.Store.StrictDependencies()
+			p, cache := newTestProvider(t, testutil.ValidEKSEnvironment(), f,
+				WithEC2Client(&lostResponse{EC2Client: f.EC2, method: tc.method}))
+
+			require.EqualError(t, p.Create(), tc.wantErr)
+
+			require.Equal(t, 1, f.Store.CallsTo(tc.method))
+			require.True(t, f.Store.Empty(), "left after the rollback: %v", f.Store.ResourceCounts())
+			require.Equal(t, terminatedStates, conditionStates(readCache(t, cache).Status.Conditions))
 		})
 	}
 }

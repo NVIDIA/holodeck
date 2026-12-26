@@ -191,7 +191,7 @@ func TestTeardownEKSTreatsDeleteNotFoundAsDone(t *testing.T) {
 				cleanup.WithIAMClient(racedIAM{f.IAM, tc.losers}),
 			)
 
-			require.NoError(t, c.TeardownEKS(t.Context(), &s))
+			require.NoError(t, c.TeardownEKS(t.Context(), &s, testCluster))
 			require.True(t, f.Store.Empty(), "%v", f.Store.ResourceCounts())
 			for method := range tc.losers {
 				assert.NotZero(t, f.Store.CallsTo(method), "%s was never called", method)

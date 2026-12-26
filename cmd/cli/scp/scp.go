@@ -21,10 +21,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pkg/sftp"
 
@@ -60,20 +62,21 @@ func (m command) build() *cli.Command {
 		ArgsUsage: "<source> <destination>",
 		Description: `Copy files to or from a Holodeck instance using SFTP.
 
-Use <instance-id>:<path> syntax to specify remote paths.
+Use <instance-id>:<path> syntax to specify remote paths. A single-file copy
+writes the destination path itself, so name the file there, not its directory.
 
 Examples:
   # Copy local file to remote instance
-  holodeck scp ./local-file.txt abc123:/home/ubuntu/
+  holodeck scp ./local-file.txt abc123:/home/ubuntu/local-file.txt
 
-  # Copy remote file to local directory
-  holodeck scp abc123:/var/log/syslog ./logs/
+  # Copy remote file into a local directory
+  holodeck scp abc123:/var/log/syslog ./logs/syslog
 
   # Copy directory recursively
   holodeck scp -r ./config/ abc123:/home/ubuntu/config/
 
   # For multinode clusters, specify a node
-  holodeck scp --node worker-0 ./script.sh abc123:/tmp/`,
+  holodeck scp --node worker-0 ./script.sh abc123:/tmp/script.sh`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:        "cachepath",
@@ -181,7 +184,7 @@ func (m command) run(src, dst string) error {
 	}
 
 	// Create SSH and SFTP clients
-	sshClient, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl)
+	sshClient, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl, env.Spec.SSHConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
@@ -224,6 +227,11 @@ func (m command) copyFileToRemote(client *sftp.Client, localPath, remotePath str
 	}
 	defer localFile.Close() //nolint:errcheck
 
+	return m.upload(client, localFile, localPath, remotePath)
+}
+
+// upload writes src to remotePath, creating the remote parent directory first.
+func (m command) upload(client *sftp.Client, src io.Reader, localName, remotePath string) error {
 	// Ensure remote directory exists (use path, not filepath, for POSIX remote paths)
 	remoteDir := path.Dir(remotePath)
 	if err := client.MkdirAll(remoteDir); err != nil {
@@ -238,35 +246,80 @@ func (m command) copyFileToRemote(client *sftp.Client, localPath, remotePath str
 	defer remoteFile.Close() //nolint:errcheck
 
 	// Copy content
-	bytes, err := io.Copy(remoteFile, localFile)
+	bytes, err := io.Copy(remoteFile, src)
 	if err != nil {
 		return fmt.Errorf("failed to copy file: %w", err)
 	}
 
-	m.log.Info("Copied %s -> %s (%d bytes)", localPath, remotePath, bytes)
+	m.log.Info("Copied %s -> %s (%d bytes)", localName, remotePath, bytes)
 	return nil
 }
 
+// copyDirToRemote uploads the tree under localPath. Entries are opened through
+// an os.Root, so a relative symlink to a file is followed only while it
+// resolves inside localPath; an absolute symlink, or one that leads outside,
+// stops the copy with an error. A link to a directory is not followed: like
+// any entry that is not a regular file, it stops the copy.
 func (m command) copyDirToRemote(client *sftp.Client, localPath, remotePath string) error {
-	return filepath.Walk(localPath, func(walkPath string, info os.FileInfo, err error) error {
+	root, err := os.OpenRoot(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open local directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck
+
+	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("failed to read local directory %s: %w", filepath.Join(localPath, filepath.FromSlash(rel)), err)
 		}
 
-		// Calculate relative path
-		relPath, err := filepath.Rel(localPath, walkPath)
-		if err != nil {
-			return err
+		// rel is a clean slash-separated path inside the root, so the remote
+		// target stays under remotePath.
+		remoteTarget := path.Join(remotePath, rel)
+
+		if d.IsDir() {
+			if err := client.MkdirAll(remoteTarget); err != nil {
+				return fmt.Errorf("failed to create remote directory %s: %w", remoteTarget, err)
+			}
+			return nil
 		}
 
-		remoteTarget := path.Join(remotePath, relPath)
-
-		if info.IsDir() {
-			return client.MkdirAll(remoteTarget)
-		}
-
-		return m.copyFileToRemote(client, walkPath, remoteTarget)
+		return m.copyRootFileToRemote(client, root, filepath.FromSlash(rel), remoteTarget)
 	})
+}
+
+// copyRootFileToRemote uploads the regular file name, resolved inside root.
+// The open does not block, so a FIFO cannot stall it, and the file type is
+// checked on the opened handle, so the entry cannot change between the check
+// and the read.
+func (m command) copyRootFileToRemote(client *sftp.Client, root *os.Root, name, remotePath string) error {
+	localName := filepath.Join(root.Name(), name)
+
+	localFile, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("failed to open local file %s: %w", localName, explainRootError(root, name, err))
+	}
+	defer localFile.Close() //nolint:errcheck
+
+	info, err := localFile.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat local file %s: %w", localName, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", localName)
+	}
+
+	return m.upload(client, localFile, localName, remotePath)
+}
+
+// explainRootError replaces the error that os.Root returns for an absolute
+// symlink, which reports the path as escaping the root even when the link
+// points inside it.
+func explainRootError(root *os.Root, name string, err error) error {
+	target, linkErr := root.Readlink(name)
+	if linkErr != nil || !filepath.IsAbs(target) {
+		return err
+	}
+	return fmt.Errorf("symbolic link to absolute path %s refused: recursive copies follow only relative links inside %s", target, root.Name())
 }
 
 func (m command) copyFromRemote(client *sftp.Client, remotePath, localPath string) error {
@@ -286,6 +339,18 @@ func (m command) copyFromRemote(client *sftp.Client, remotePath, localPath strin
 }
 
 func (m command) copyFileFromRemote(client *sftp.Client, remotePath, localPath string) error {
+	return m.download(client, remotePath, localPath, func() (*os.File, error) {
+		// Ensure local directory exists
+		if err := os.MkdirAll(filepath.Dir(localPath), 0750); err != nil {
+			return nil, fmt.Errorf("failed to create local directory: %w", err)
+		}
+		return os.Create(localPath) //nolint:gosec // localPath is user-provided CLI arg
+	})
+}
+
+// download copies remotePath into the local file that create opens. The remote
+// file is opened first, so a missing source creates no local file.
+func (m command) download(client *sftp.Client, remotePath, localName string, create func() (*os.File, error)) error {
 	// Open remote file
 	remoteFile, err := client.Open(remotePath)
 	if err != nil {
@@ -293,16 +358,10 @@ func (m command) copyFileFromRemote(client *sftp.Client, remotePath, localPath s
 	}
 	defer remoteFile.Close() //nolint:errcheck
 
-	// Ensure local directory exists
-	localDir := filepath.Dir(localPath)
-	if err := os.MkdirAll(localDir, 0750); err != nil {
-		return fmt.Errorf("failed to create local directory: %w", err)
-	}
-
 	// Create local file
-	localFile, err := os.Create(localPath) //nolint:gosec // localPath is user-provided CLI arg
+	localFile, err := create()
 	if err != nil {
-		return fmt.Errorf("failed to create local file: %w", err)
+		return fmt.Errorf("failed to create local file %s: %w", localName, err)
 	}
 	defer localFile.Close() //nolint:errcheck
 
@@ -312,36 +371,90 @@ func (m command) copyFileFromRemote(client *sftp.Client, remotePath, localPath s
 		return fmt.Errorf("failed to copy file: %w", err)
 	}
 
-	m.log.Info("Copied %s -> %s (%d bytes)", remotePath, localPath, bytes)
+	m.log.Info("Copied %s -> %s (%d bytes)", remotePath, localName, bytes)
 	return nil
 }
 
+// copyDirFromRemote downloads the tree under remotePath into localPath. Each
+// name in a remote listing must be a single path element, so every path the
+// client requests is under remotePath. The remote host resolves remote
+// symlinks itself, so a link to a regular file is followed wherever it points,
+// as with scp -r. An entry that is not a regular file, or a link to one, stops
+// the copy before it is opened. Local files are created through an os.Root, so
+// a link that already exists under localPath cannot redirect a write outside
+// it.
 func (m command) copyDirFromRemote(client *sftp.Client, remotePath, localPath string) error {
-	walker := client.Walk(remotePath)
+	if err := os.MkdirAll(localPath, 0750); err != nil {
+		return fmt.Errorf("failed to create local directory: %w", err)
+	}
+	root, err := os.OpenRoot(localPath)
+	if err != nil {
+		return fmt.Errorf("failed to open local directory: %w", err)
+	}
+	defer root.Close() //nolint:errcheck
 
-	for walker.Step() {
-		if walker.Err() != nil {
-			m.log.Warning("Skipping %s: %v", walker.Path(), walker.Err())
+	// Directories still to list, as slash-separated paths relative to both roots.
+	pending := []string{"."}
+	for len(pending) > 0 {
+		dir := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+
+		remoteDir := path.Join(remotePath, dir)
+		entries, err := client.ReadDir(remoteDir)
+		if err != nil {
+			m.log.Warning("Skipping %s: %v", remoteDir, err)
 			continue
 		}
 
-		// Calculate relative path (remote paths are POSIX)
-		relPath := strings.TrimPrefix(walker.Path(), remotePath)
-		relPath = strings.TrimPrefix(relPath, "/")
+		for _, entry := range entries {
+			name := entry.Name()
+			if !isEntryName(name) {
+				return fmt.Errorf("remote directory %s lists an invalid entry name %q", remoteDir, name)
+			}
+			rel := path.Join(dir, name)
+			localName := filepath.FromSlash(rel)
 
-		localTarget := filepath.Join(localPath, relPath)
+			if entry.IsDir() {
+				if err := root.Mkdir(localName, 0750); err != nil && !errors.Is(err, fs.ErrExist) {
+					return fmt.Errorf("failed to create local directory %s: %w", filepath.Join(localPath, localName), err)
+				}
+				pending = append(pending, rel)
+				continue
+			}
 
-		if walker.Stat().IsDir() {
-			if err := os.MkdirAll(localTarget, 0750); err != nil {
+			// Stat follows a remote link to its target. Opening a FIFO
+			// blocks the remote server and a device such as /dev/zero never
+			// ends, so only a regular file is opened.
+			remoteName := path.Join(remotePath, rel)
+			info, err := client.Stat(remoteName)
+			if err != nil {
+				return fmt.Errorf("failed to stat remote file %s: %w", remoteName, err)
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s is not a regular file", remoteName)
+			}
+
+			create := func() (*os.File, error) {
+				f, err := root.Create(localName)
+				if err != nil {
+					return nil, explainRootError(root, localName, err)
+				}
+				return f, nil
+			}
+			if err := m.download(client, remoteName, filepath.Join(localPath, localName), create); err != nil {
 				return err
 			}
-			continue
-		}
-
-		if err := m.copyFileFromRemote(client, walker.Path(), localTarget); err != nil {
-			return err
 		}
 	}
 
 	return nil
+}
+
+// isEntryName reports whether name, taken from a directory listing, is a single
+// path element that names a child of that directory.
+func isEntryName(name string) bool {
+	return name != "." &&
+		!strings.ContainsRune(name, '/') &&
+		!strings.ContainsRune(name, filepath.Separator) &&
+		filepath.IsLocal(name)
 }

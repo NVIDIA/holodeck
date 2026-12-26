@@ -18,6 +18,7 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -56,19 +57,37 @@ const (
 	elbv2APITimeout = 2 * time.Minute
 )
 
+// elbv2MaxNameLen is the longest name AWS accepts for a load balancer or a
+// target group.
+const elbv2MaxNameLen = 32
+
+// nlbName returns the name of the network load balancer of the environment
+// named envName. Create and Delete both use it.
+func nlbName(envName string) string {
+	return elbv2Name(envName, "-nlb")
+}
+
+// targetGroupName returns the name of the Kubernetes API target group of the
+// environment named envName. Create and Delete both use it.
+func targetGroupName(envName string) string {
+	return elbv2Name(envName, "-k8s-tg")
+}
+
+// elbv2Name appends suffix to envName, cutting envName so the result fits
+// within elbv2MaxNameLen characters.
+func elbv2Name(envName, suffix string) string {
+	if maxLen := elbv2MaxNameLen - len(suffix); len(envName) > maxLen {
+		envName = envName[:maxLen]
+	}
+	return envName + suffix
+}
+
 // createNLB creates a Network Load Balancer for HA control plane
 func (p *Provider) createNLB(cache *ClusterCache) error {
 	cancelLoading := p.log.Loading("Creating Network Load Balancer")
 
 	lbType := elbv2types.LoadBalancerTypeEnumNetwork
-	// AWS load balancer names are limited to 32 characters.
-	const nlbSuffix = "-nlb"
-	maxNLBNameLen := 32 - len(nlbSuffix)
-	nlbBaseName := p.ObjectMeta.Name
-	if len(nlbBaseName) > maxNLBNameLen {
-		nlbBaseName = nlbBaseName[:maxNLBNameLen]
-	}
-	lbName := nlbBaseName + nlbSuffix
+	lbName := nlbName(p.ObjectMeta.Name)
 
 	// Use the public subnet for the internal NLB (same subnet as instances)
 	subnetIDs := []string{cache.PublicSubnetid}
@@ -115,15 +134,7 @@ func (p *Provider) createTargetGroup(cache *ClusterCache) error {
 
 	cancelLoading := p.log.Loading("Creating target group for Kubernetes API")
 
-	// AWS target group names are limited to 32 characters.
-	// Truncate the environment name to fit within the limit.
-	const tgSuffix = "-k8s-tg"
-	maxNameLen := 32 - len(tgSuffix)
-	name := p.ObjectMeta.Name
-	if len(name) > maxNameLen {
-		name = name[:maxNameLen]
-	}
-	tgName := name + tgSuffix
+	tgName := targetGroupName(p.ObjectMeta.Name)
 
 	// Create target group for Kubernetes API (port 6443)
 	createTGInput := &elasticloadbalancingv2.CreateTargetGroupInput{
@@ -159,12 +170,6 @@ func (p *Provider) createTargetGroup(cache *ClusterCache) error {
 	cache.TargetGroupArn = aws.ToString(tg.TargetGroupArn)
 
 	p.log.Info("Created target group: %s", cache.TargetGroupArn)
-
-	// Create listener to forward traffic from NLB to target group
-	if err := p.createListener(cache); err != nil {
-		return fmt.Errorf("error creating listener: %w", err)
-	}
-
 	cancelLoading(nil)
 	return nil
 }
@@ -254,54 +259,57 @@ func (p *Provider) registerTargets(cache *ClusterCache) error {
 	return nil
 }
 
-// deleteNLB deletes the Network Load Balancer and associated resources
+// deleteNLB deletes the listeners of the Network Load Balancer, its target
+// group, then the load balancer. A failed step does not stop the next one:
+// it returns the errors of every step, so the cache file keeps what is left
+// and a later delete finishes. Deleting the load balancer also deletes the
+// listeners a failed step left.
 func (p *Provider) deleteNLB(cache *ClusterCache) error {
-	if cache.LoadBalancerArn == "" {
+	if cache.LoadBalancerArn == "" && cache.TargetGroupArn == "" {
 		// No load balancer to delete
 		return nil
 	}
 
 	cancelLoading := p.log.Loading("Deleting Network Load Balancer")
-
-	// Delete listener first (if exists)
-	if cache.TargetGroupArn != "" {
-		if err := p.deleteListener(cache); err != nil {
-			p.log.Warning("Error deleting listener: %v", err)
-		}
+	err := errors.Join(
+		p.deleteListener(cache),
+		p.deleteTargetGroup(cache),
+		p.deleteLoadBalancer(cache),
+	)
+	if err != nil {
+		cancelLoading(logger.ErrLoadingFailed)
+		return err
 	}
+	cancelLoading(nil)
+	return nil
+}
 
-	// Delete target group
-	if cache.TargetGroupArn != "" {
-		if err := p.deleteTargetGroup(cache); err != nil {
-			p.log.Warning("Error deleting target group: %v", err)
-		}
-	}
-
-	// Delete load balancer
-	deleteLBInput := &elasticloadbalancingv2.DeleteLoadBalancerInput{
-		LoadBalancerArn: aws.String(cache.LoadBalancerArn),
+// deleteLoadBalancer deletes the load balancer.
+func (p *Provider) deleteLoadBalancer(cache *ClusterCache) error {
+	if cache.LoadBalancerArn == "" {
+		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), elbv2APITimeout)
 	defer cancel()
 
-	_, err := p.elbv2.DeleteLoadBalancer(ctx, deleteLBInput)
+	_, err := p.elbv2.DeleteLoadBalancer(ctx, &elasticloadbalancingv2.DeleteLoadBalancerInput{
+		LoadBalancerArn: aws.String(cache.LoadBalancerArn),
+	})
 	if err != nil {
 		if isNLBNotFoundError(err.Error()) {
 			p.log.Info("Load balancer %s already deleted", cache.LoadBalancerArn)
-			cancelLoading(nil)
 			return nil
 		}
-		cancelLoading(logger.ErrLoadingFailed)
-		return fmt.Errorf("error deleting load balancer: %w", err)
+		return fmt.Errorf("error deleting load balancer %s: %w", cache.LoadBalancerArn, err)
 	}
 
 	p.log.Info("Deleted Network Load Balancer: %s", cache.LoadBalancerArn)
-	cancelLoading(nil)
 	return nil
 }
 
-// deleteListener deletes the listener associated with the load balancer
+// deleteListener deletes the listeners of the load balancer. A failed delete
+// does not stop the next one; it returns the errors of all of them.
 func (p *Provider) deleteListener(cache *ClusterCache) error {
 	if cache.LoadBalancerArn == "" {
 		return nil
@@ -320,10 +328,11 @@ func (p *Provider) deleteListener(cache *ClusterCache) error {
 		if isListenerNotFoundError(err.Error()) || isNLBNotFoundError(err.Error()) {
 			return nil
 		}
-		return fmt.Errorf("error describing listeners: %w", err)
+		return fmt.Errorf("error describing the listeners of load balancer %s: %w", cache.LoadBalancerArn, err)
 	}
 
 	// Delete all listeners
+	var errs []error
 	for _, listener := range describeOutput.Listeners {
 		deleteInput := &elasticloadbalancingv2.DeleteListenerInput{
 			ListenerArn: listener.ListenerArn,
@@ -338,11 +347,11 @@ func (p *Provider) deleteListener(cache *ClusterCache) error {
 				p.log.Info("Listener %s already deleted", aws.ToString(listener.ListenerArn))
 				continue
 			}
-			return fmt.Errorf("error deleting listener %s: %w", aws.ToString(listener.ListenerArn), err)
+			errs = append(errs, fmt.Errorf("error deleting listener %s: %w", aws.ToString(listener.ListenerArn), err))
 		}
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
 // deleteTargetGroup deletes the target group
@@ -397,7 +406,7 @@ func (p *Provider) deleteTargetGroup(cache *ClusterCache) error {
 			p.log.Info("Target group %s already deleted", cache.TargetGroupArn)
 			return nil
 		}
-		return fmt.Errorf("error deleting target group: %w", err)
+		return fmt.Errorf("error deleting target group %s: %w", cache.TargetGroupArn, err)
 	}
 
 	return nil

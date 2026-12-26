@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -258,10 +259,23 @@ func TestWriteFailureKeepsPreviousCache(t *testing.T) {
 // sees one of the two complete versions, byte for byte, never an empty or
 // cut-off file (which can still parse). The two versions' bytes are what
 // Write stores for each in a file of its own.
+// The reader stops once it has done minReads reads and the writer has
+// finished minWrites writes since the reads began, not after a fixed number
+// of reads: each Write syncs a temp file, and on ext4 under concurrent disk
+// writes one sync can outlast thousands of reads. maxWait bounds the reads
+// and then the wait for the writer to stop, so a stalled Write fails the
+// test instead of hanging it.
 // Mutation: write in place (os.WriteFile on the cache, as before) -> reads
 // see empty files -> RED.
+// Mutation: sleep 5s in each Write over an existing file -> RED after
+// maxWait with fewer than minWrites writes; block forever there instead ->
+// RED after twice maxWait, not a hang.
 func TestWriteNeverExposesAPartialCache(t *testing.T) {
-	const reads = 2000
+	const (
+		minReads  = 2000
+		minWrites = 10
+		maxWait   = 30 * time.Second
+	)
 	dir := t.TempDir()
 	var versions []*v1alpha1.Environment
 	complete := map[string]bool{}
@@ -282,7 +296,7 @@ func TestWriteNeverExposesAPartialCache(t *testing.T) {
 
 	stop := make(chan struct{})
 	done := make(chan struct{})
-	var writes int
+	var writes atomic.Int64
 	var writeErr error
 	go func() {
 		defer close(done)
@@ -296,13 +310,26 @@ func TestWriteNeverExposesAPartialCache(t *testing.T) {
 				writeErr = err
 				return
 			}
-			writes++
+			writes.Add(1)
 		}
 	}()
+	writerRunning := func() bool {
+		select {
+		case <-done:
+			return false
+		default:
+			return true
+		}
+	}
 
 	var partial []string
-	for range reads {
+	reads := 0
+	start := time.Now()
+	before := writes.Load()
+	for (reads < minReads || writes.Load()-before < minWrites) &&
+		writerRunning() && time.Since(start) < maxWait {
 		data, err := os.ReadFile(path) //nolint:gosec // G304: a path under t.TempDir()
+		reads++
 		switch {
 		case err != nil:
 			partial = append(partial, err.Error())
@@ -310,10 +337,19 @@ func TestWriteNeverExposesAPartialCache(t *testing.T) {
 			partial = append(partial, "a read of "+strconv.Itoa(len(data))+" bytes")
 		}
 	}
+	during := writes.Load() - before
+	elapsed := time.Since(start)
 	close(stop)
-	<-done
+	select {
+	case <-done:
+	case <-time.After(maxWait):
+		t.Fatalf("the writer finished %d writes during %d reads in %v and did not return within %v after",
+			during, reads, elapsed, maxWait)
+	}
 
 	require.NoError(t, writeErr)
-	require.Greater(t, writes, 1, "the writer did not run during the reads")
+	require.GreaterOrEqual(t, during, int64(minWrites),
+		"the writer finished %d writes during %d reads in %v, want %d within %v",
+		during, reads, elapsed, minWrites, maxWait)
 	require.Empty(t, partial, "%d of %d reads saw a partial cache", len(partial), reads)
 }

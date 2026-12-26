@@ -20,9 +20,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net"
-	"os"
 	"strings"
 	"sync"
 
@@ -71,6 +69,14 @@ type NodeInfo struct {
 	SSHUsername string    // SSH username for this node (optional, falls back to ClusterProvisioner.UserName)
 	InstanceID  string    // EC2 instance ID (used by SSMTransport for private-subnet nodes)
 	Transport   Transport // Transport controls how SSH connections are established; nil falls back to DirectTransport
+}
+
+// clusterNode is a node and the connection its provisioning phases share.
+// provisionBaseOnAllNodes opens the connection and ProvisionCluster, its owner,
+// closes it on return.
+type clusterNode struct {
+	NodeInfo
+	conn *Provisioner
 }
 
 // NewClusterProvisioner creates a new cluster provisioner
@@ -127,10 +133,26 @@ func (cp *ClusterProvisioner) ProvisionCluster(nodes []NodeInfo) error {
 		return fmt.Errorf("no nodes to provision")
 	}
 
-	// Separate control-plane and worker nodes
-	var controlPlanes []NodeInfo
-	var workers []NodeInfo
+	cluster := make([]*clusterNode, 0, len(nodes))
 	for _, node := range nodes {
+		cluster = append(cluster, &clusterNode{NodeInfo: node})
+	}
+	defer func() {
+		// Closing an SSM transport waits for its processes to end, so the nodes
+		// do not wait for each other.
+		var wg sync.WaitGroup
+		for _, node := range cluster {
+			if node.conn != nil {
+				wg.Go(func() { _ = node.conn.Close() })
+			}
+		}
+		wg.Wait()
+	}()
+
+	// Separate control-plane and worker nodes
+	var controlPlanes []*clusterNode
+	var workers []*clusterNode
+	for _, node := range cluster {
 		if node.Role == "control-plane" {
 			controlPlanes = append(controlPlanes, node)
 		} else {
@@ -144,11 +166,14 @@ func (cp *ClusterProvisioner) ProvisionCluster(nodes []NodeInfo) error {
 
 	// Determine control plane endpoint
 	// If HA with load balancer, use LB DNS; otherwise use first CP private IP
-	cp.ControlPlaneEndpoint = cp.determineControlPlaneEndpoint(controlPlanes[0])
+	cp.ControlPlaneEndpoint = cp.determineControlPlaneEndpoint(controlPlanes[0].NodeInfo)
+	if err := templates.ValidateControlPlaneEndpoint(cp.ControlPlaneEndpoint); err != nil {
+		return err
+	}
 
 	// Phase 1: Provision base dependencies on ALL nodes in parallel
 	cp.log.Info("Provisioning base dependencies on all nodes...")
-	if err := cp.provisionBaseOnAllNodes(nodes); err != nil {
+	if err := cp.provisionBaseOnAllNodes(cluster); err != nil {
 		return fmt.Errorf("failed to provision base dependencies: %w", err)
 	}
 
@@ -178,7 +203,7 @@ func (cp *ClusterProvisioner) ProvisionCluster(nodes []NodeInfo) error {
 
 	// Phase 5: Configure node roles, labels, and taints
 	cp.log.Info("Configuring node roles and labels...")
-	if err := cp.configureNodes(controlPlanes[0], nodes); err != nil {
+	if err := cp.configureNodes(controlPlanes[0], cluster); err != nil {
 		return fmt.Errorf("failed to configure nodes: %w", err)
 	}
 
@@ -201,8 +226,9 @@ func (cp *ClusterProvisioner) determineControlPlaneEndpoint(firstCP NodeInfo) st
 }
 
 // provisionBaseOnAllNodes provisions base dependencies (kernel, driver, runtime, toolkit)
-// on all nodes in parallel before Kubernetes installation
-func (cp *ClusterProvisioner) provisionBaseOnAllNodes(nodes []NodeInfo) error {
+// on all nodes in parallel before Kubernetes installation. It opens the connection
+// that the later phases use.
+func (cp *ClusterProvisioner) provisionBaseOnAllNodes(nodes []*clusterNode) error {
 	// Phase 1: Provision base dependencies in parallel
 	g, _ := errgroup.WithContext(context.Background())
 	for _, node := range nodes {
@@ -210,24 +236,20 @@ func (cp *ClusterProvisioner) provisionBaseOnAllNodes(nodes []NodeInfo) error {
 		g.Go(func() error {
 			cp.log.Info("Provisioning base dependencies on %s (%s)", node.Name, node.PublicIP)
 
-			provisioner, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(node), hostForNode(node), cp.transportOptsForNode(node)...)
+			conn, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(node.NodeInfo), hostForNode(node.NodeInfo), cp.transportOptsForNode(node.NodeInfo)...)
 			if err != nil {
 				return fmt.Errorf("failed to connect to %s: %w", node.Name, err)
 			}
+			node.conn = conn
 
 			// Create a modified environment without Kubernetes install
 			envCopy := cp.Environment.DeepCopy()
 			envCopy.Spec.Kubernetes.Install = false
 
-			if _, err := provisioner.Run(*envCopy); err != nil {
-				if provisioner.Client != nil {
-					_ = provisioner.Client.Close()
-				}
+			// Run drops the connection after each dependency, so that the next
+			// phase logs in again and has, for example, the docker group.
+			if _, err := conn.Run(*envCopy); err != nil {
 				return fmt.Errorf("failed to provision base on %s: %w", node.Name, err)
-			}
-			// Client may be nil after Run() if node rebooted
-			if provisioner.Client != nil {
-				_ = provisioner.Client.Close()
 			}
 			return nil
 		})
@@ -238,90 +260,34 @@ func (cp *ClusterProvisioner) provisionBaseOnAllNodes(nodes []NodeInfo) error {
 
 	// Phase 2: Install K8s prerequisites in parallel
 	cp.log.Info("Installing Kubernetes prerequisites on all nodes...")
-	g2, _ := errgroup.WithContext(context.Background())
-	for _, node := range nodes {
-		node := node // capture loop variable
-		g2.Go(func() error {
-			return cp.installK8sPrereqs(node)
-		})
-	}
-	return g2.Wait()
-}
-
-// installK8sPrereqs installs Kubernetes binaries on a node
-func (cp *ClusterProvisioner) installK8sPrereqs(node NodeInfo) error {
-	cp.log.Info("Installing K8s binaries on %s (%s)", node.Name, node.PublicIP)
-
-	provisioner, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(node), hostForNode(node), cp.transportOptsForNode(node)...)
-	if err != nil {
-		return fmt.Errorf("failed to connect to %s: %w", node.Name, err)
-	}
-	defer func() {
-		if provisioner.Client != nil {
-			_ = provisioner.Client.Close()
-		}
-		if provisioner.transport != nil {
-			_ = provisioner.transport.Close()
-		}
-	}()
-
-	// Generate script
 	var tpl bytes.Buffer
 	if err := addScriptHeader(&tpl); err != nil {
 		return fmt.Errorf("failed to add script header: %w", err)
 	}
-
-	// Generate kubeadm prerequisites script
 	prereqConfig := templates.KubeadmPrereqConfig{
 		Environment: cp.Environment,
 	}
 	if err := prereqConfig.Execute(&tpl); err != nil {
 		return fmt.Errorf("failed to generate K8s prereq script: %w", err)
 	}
+	script := tpl.String()
 
-	// Run the script via SSH
-	session, err := provisioner.Client.NewSession()
-	if err != nil {
-		return fmt.Errorf("failed to create session: %w", err)
+	g2, _ := errgroup.WithContext(context.Background())
+	for _, node := range nodes {
+		node := node // capture loop variable
+		g2.Go(func() error {
+			cp.log.Info("Installing K8s binaries on %s (%s)", node.Name, node.PublicIP)
+			if err := node.conn.runScript(script); err != nil {
+				return fmt.Errorf("failed to run K8s prereq script on %s: %w", node.Name, err)
+			}
+			return nil
+		})
 	}
-	defer func() { _ = session.Close() }()
-
-	reader, writer := io.Pipe()
-	session.Stdout = writer
-	session.Stderr = writer
-
-	// Use WaitGroup to ensure goroutine completes before returning
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_, _ = io.Copy(os.Stdout, reader)
-	}()
-
-	if err := session.Start(tpl.String()); err != nil {
-		_ = writer.Close() // Signal goroutine to exit
-		wg.Wait()
-		return fmt.Errorf("failed to start script: %w", err)
-	}
-	if err := session.Wait(); err != nil {
-		_ = writer.Close() // Signal goroutine to exit
-		wg.Wait()
-		return fmt.Errorf("failed to run K8s prereq script: %w", err)
-	}
-
-	_ = writer.Close() // Signal EOF to reader
-	wg.Wait()          // Wait for goroutine to finish copying
-	return nil
+	return g2.Wait()
 }
 
 // initFirstControlPlane initializes the first control-plane node with kubeadm init
-func (cp *ClusterProvisioner) initFirstControlPlane(node NodeInfo) error {
-	provisioner, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(node), hostForNode(node), cp.transportOptsForNode(node)...)
-	if err != nil {
-		return fmt.Errorf("failed to connect to %s: %w", node.Name, err)
-	}
-	defer provisioner.Client.Close() // nolint: errcheck
-
+func (cp *ClusterProvisioner) initFirstControlPlane(node *clusterNode) error {
 	// Set the endpoint host for kubeadm config
 	cp.Environment.Spec.Kubernetes.K8sEndpointHost = cp.ControlPlaneEndpoint
 
@@ -343,13 +309,12 @@ func (cp *ClusterProvisioner) initFirstControlPlane(node NodeInfo) error {
 	}
 
 	// Run the init script
-	provisioner.tpl = tpl
-	if err := provisioner.provision(); err != nil {
+	if err := node.conn.runScript(tpl.String()); err != nil {
 		return fmt.Errorf("failed to run kubeadm init: %w", err)
 	}
 
 	// Extract join information from the first control-plane
-	if err := cp.extractJoinInfo(provisioner); err != nil {
+	if err := cp.extractJoinInfo(node.conn); err != nil {
 		return fmt.Errorf("failed to extract join info: %w", err)
 	}
 
@@ -362,9 +327,9 @@ func (cp *ClusterProvisioner) initFirstControlPlane(node NodeInfo) error {
 // All credentials are extracted in a single SSH session for efficiency.
 func (cp *ClusterProvisioner) extractJoinInfo(provisioner *Provisioner) error {
 	cp.log.Info("Extracting join credentials...")
-	session, err := provisioner.Client.NewSession()
+	session, err := provisioner.newSession(context.Background())
 	if err != nil {
-		return fmt.Errorf("failed to create session: %w", err)
+		return err
 	}
 	defer func() { _ = session.Close() }()
 
@@ -378,27 +343,20 @@ fi`, cp.isHAEnabled()) + `
 printf '%s\n%s\n%s' "$TOKEN" "$HASH" "$CERTKEY"
 `
 
-	out, err := session.CombinedOutput(script)
+	// Only stdout carries the credentials: kubeadm prints warnings on stderr.
+	out, err := session.Output(script)
 	if err != nil {
-		return fmt.Errorf("failed to extract join credentials: %w", err)
+		return fmt.Errorf("failed to extract join credentials: %w", provisioner.startError(script, err))
 	}
+	join, err := parseJoinData(cp.ControlPlaneEndpoint, string(out), cp.isHAEnabled())
+	if err != nil {
+		return fmt.Errorf("unexpected join credentials output: %w", err)
+	}
+	cp.JoinToken = join.Token
+	cp.CACertHash = join.CACertHash
+	cp.CertificateKey = join.CertificateKey
 
-	outLines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(outLines) < 2 {
-		return fmt.Errorf("unexpected join credentials output: %s", string(out))
-	}
-
-	cp.JoinToken = strings.TrimSpace(outLines[0])
-	cp.CACertHash = "sha256:" + strings.TrimSpace(outLines[1])
-	if len(outLines) >= 3 && strings.TrimSpace(outLines[2]) != "" {
-		cp.CertificateKey = strings.TrimSpace(outLines[2])
-	}
-
-	hashPreview := cp.CACertHash
-	if len(hashPreview) > 32 {
-		hashPreview = hashPreview[:32] + "..."
-	}
-	cp.log.Info("Join credentials ready - Token: [REDACTED], CA Hash: %s", hashPreview)
+	cp.log.Info("Join credentials ready - Token: [REDACTED], CA Hash: %s", cp.CACertHash[:32]+"...")
 	if cp.CertificateKey != "" {
 		cp.log.Info("Certificate key for control-plane joins: [REDACTED]")
 	}
@@ -406,14 +364,29 @@ printf '%s\n%s\n%s' "$TOKEN" "$HASH" "$CERTKEY"
 	return nil
 }
 
-// joinControlPlane joins an additional control-plane node to the cluster
-func (cp *ClusterProvisioner) joinControlPlane(node NodeInfo) error {
-	provisioner, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(node), hostForNode(node), cp.transportOptsForNode(node)...)
-	if err != nil {
-		return fmt.Errorf("failed to connect to %s: %w", node.Name, err)
+// parseJoinData reads what the join credentials script prints: the token, the CA
+// certificate hash and, in HA mode only, the certificate key, one on each line.
+// Anything else is an error, which does not repeat the output.
+func parseJoinData(endpoint, output string, ha bool) (templates.KubeadmJoinConfig, error) {
+	lines := strings.SplitN(strings.TrimSuffix(output, "\n"), "\n", 3)
+	lines = append(lines, "", "") // a missing line is an empty value
+	join := templates.KubeadmJoinConfig{
+		ControlPlaneEndpoint: endpoint,
+		Token:                lines[0],
+		CACertHash:           "sha256:" + lines[1],
+		CertificateKey:       lines[2],
 	}
-	defer provisioner.Client.Close() // nolint: errcheck
+	if err := join.Validate(); err != nil {
+		return templates.KubeadmJoinConfig{}, err
+	}
+	if ha != (join.CertificateKey != "") {
+		return templates.KubeadmJoinConfig{}, fmt.Errorf("invalid certificate key: must be present in HA mode only")
+	}
+	return join, nil
+}
 
+// joinControlPlane joins an additional control-plane node to the cluster
+func (cp *ClusterProvisioner) joinControlPlane(node *clusterNode) error {
 	// Generate the join script
 	var tpl bytes.Buffer
 	if err := addScriptHeader(&tpl); err != nil {
@@ -433,8 +406,8 @@ func (cp *ClusterProvisioner) joinControlPlane(node NodeInfo) error {
 	}
 
 	// Run the join script
-	provisioner.tpl = tpl
-	if err := provisioner.provision(); err != nil {
+	node.conn.secrets = []string{cp.JoinToken, cp.CertificateKey}
+	if err := node.conn.runScript(tpl.String()); err != nil {
 		return fmt.Errorf("failed to run kubeadm join: %w", err)
 	}
 
@@ -442,13 +415,7 @@ func (cp *ClusterProvisioner) joinControlPlane(node NodeInfo) error {
 }
 
 // joinWorker joins a worker node to the cluster
-func (cp *ClusterProvisioner) joinWorker(node NodeInfo) error {
-	provisioner, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(node), hostForNode(node), cp.transportOptsForNode(node)...)
-	if err != nil {
-		return fmt.Errorf("failed to connect to %s: %w", node.Name, err)
-	}
-	defer provisioner.Client.Close() // nolint: errcheck
-
+func (cp *ClusterProvisioner) joinWorker(node *clusterNode) error {
 	// Generate the join script
 	var tpl bytes.Buffer
 	if err := addScriptHeader(&tpl); err != nil {
@@ -467,8 +434,8 @@ func (cp *ClusterProvisioner) joinWorker(node NodeInfo) error {
 	}
 
 	// Run the join script
-	provisioner.tpl = tpl
-	if err := provisioner.provision(); err != nil {
+	node.conn.secrets = []string{cp.JoinToken}
+	if err := node.conn.runScript(tpl.String()); err != nil {
 		return fmt.Errorf("failed to run kubeadm join: %w", err)
 	}
 
@@ -484,13 +451,7 @@ func (cp *ClusterProvisioner) isHAEnabled() bool {
 
 // configureNodes applies labels, taints, and roles to all cluster nodes
 // This is run from the first control-plane node after all nodes have joined
-func (cp *ClusterProvisioner) configureNodes(firstCP NodeInfo, nodes []NodeInfo) error {
-	provisioner, err := New(cp.log, cp.KeyPath, cp.getUsernameForNode(firstCP), hostForNode(firstCP), cp.transportOptsForNode(firstCP)...)
-	if err != nil {
-		return fmt.Errorf("failed to connect to %s: %w", firstCP.Name, err)
-	}
-	defer provisioner.Client.Close() // nolint: errcheck
-
+func (cp *ClusterProvisioner) configureNodes(firstCP *clusterNode, nodes []*clusterNode) error {
 	// Validate all node IPs before interpolating into shell commands
 	for _, node := range nodes {
 		if net.ParseIP(node.PrivateIP) == nil {
@@ -585,16 +546,16 @@ func (cp *ClusterProvisioner) configureNodes(firstCP NodeInfo, nodes []NodeInfo)
 	script.WriteString("sudo -E kubectl get nodes -o wide\n")
 
 	// Run the configuration script
-	session, err := provisioner.Client.NewSession()
+	session, err := firstCP.conn.newSession(context.Background())
 	if err != nil {
-		return fmt.Errorf("failed to create session: %w", err)
+		return err
 	}
 	defer func() { _ = session.Close() }()
 
 	output, err := session.CombinedOutput(script.String())
 	if err != nil {
 		cp.log.Info("Node configuration output: %s", string(output))
-		return fmt.Errorf("failed to configure nodes: %w", err)
+		return fmt.Errorf("failed to configure nodes: %w", firstCP.conn.startError(script.String(), err))
 	}
 	cp.log.Info("Node configuration output:\n%s", string(output))
 

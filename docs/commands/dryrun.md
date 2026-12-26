@@ -34,6 +34,10 @@ The dry run command checks:
 - **Custom templates**: Validates template names, phases, source
     configuration, URL schemes (HTTPS required), checksum formats,
     environment variable names, and file path safety.
+- **SSH provider**: connects to `hostUrl` as `create` does, through
+    `sshConfig.bastion` when one is set, and checks the host key of each hop
+    under `sshConfig.knownHostsPolicy`. A rejected host key fails the check at
+    the first attempt.
 
 ## Sample Output
 

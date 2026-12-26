@@ -807,7 +807,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -836,7 +837,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -867,7 +869,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -898,7 +901,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -928,7 +932,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -960,7 +965,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -989,7 +995,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -1018,7 +1025,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -1049,7 +1057,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -1080,7 +1089,8 @@ spec:
 
 					var err error
 					provider, err = aws.New(log, env, tmpFile,
-						aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+						aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+						aws.WithSleep(func(time.Duration) {}))
 					Expect(err).NotTo(HaveOccurred())
 
 					err = provider.Create()
@@ -1112,7 +1122,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()
@@ -1148,7 +1159,8 @@ spec:
 
 				var err error
 				provider, err = aws.New(log, env, tmpFile,
-					aws.WithEC2Client(fake.EC2), aws.WithSleep(func(time.Duration) {}))
+					aws.WithEC2Client(fake.EC2), aws.WithSTSClient(fake.STS),
+					aws.WithSleep(func(time.Duration) {}))
 				Expect(err).NotTo(HaveOccurred())
 
 				err = provider.Create()

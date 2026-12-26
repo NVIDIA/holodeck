@@ -62,6 +62,7 @@ func newMockProvider(cfgFile string) (provider.Provider, *awsfake.Fake, *v1alpha
 		aws.WithEC2Client(fake.EC2),
 		aws.WithSSMClient(fake.SSM),
 		aws.WithELBv2Client(fake.ELBv2),
+		aws.WithSTSClient(fake.STS),
 		aws.WithSleep(func(time.Duration) {}))
 	Expect(err).NotTo(HaveOccurred(), "failed to build mock provider")
 
@@ -144,20 +145,25 @@ var _ = Describe("AWS Mock E2E", Label("mock"), func() {
 		Entry("at RunInstances", "RunInstances"),
 	)
 
-	It("cluster partial failure is fully cleaned by a subsequent Delete", func() {
-		p, fake, _, _ := newMockProvider("test_cluster_minimal.yaml")
-		fake.Store.FailNext("RunInstances", fmt.Errorf("injected capacity error"))
+	DescribeTable("cluster create rolls back cleanly on injected API failure",
+		func(cfgFile, failMethod string) {
+			p, fake, _, _ := newMockProvider(cfgFile)
+			fake.Store.FailNext(failMethod, fmt.Errorf("injected: %s down", failMethod))
 
-		// cluster.go has no in-flight rollback stack, so a mid-create failure
-		// leaves partial resources behind (documented behavior).
-		Expect(p.Create()).NotTo(Succeed())
-		Expect(fake.Store.Empty()).To(BeFalse(),
-			"partial cluster resources should remain before Delete")
+			Expect(p.Create()).NotTo(Succeed())
+			Expect(fake.Store.Empty()).To(BeTrue(),
+				"rollback left orphans after %s failure: %v", failMethod, fake.Store.ResourceCounts())
 
-		Expect(p.Delete()).To(Succeed())
-		Expect(fake.Store.Empty()).To(BeTrue(),
-			"Delete must reap partially-created cluster: %v", fake.Store.ResourceCounts())
-	})
+			// A delete from the cache file the failed create left finds
+			// nothing more to remove.
+			Expect(p.Delete()).To(Succeed())
+			Expect(fake.Store.Empty()).To(BeTrue(), "%v", fake.Store.ResourceCounts())
+		},
+		Entry("minimal cluster at RunInstances", "test_cluster_minimal.yaml", "RunInstances"),
+		Entry("HA cluster at CreateTargetGroup", "test_cluster_ha_3cp_2gpu.yaml", "CreateTargetGroup"),
+		Entry("HA cluster at CreateListener", "test_cluster_ha_3cp_2gpu.yaml", "CreateListener"),
+		Entry("HA cluster at RegisterTargets", "test_cluster_ha_3cp_2gpu.yaml", "RegisterTargets"),
+	)
 
 	It("Delete is idempotent", func() {
 		p, fake, _, _ := newMockProvider("test_aws.yml")

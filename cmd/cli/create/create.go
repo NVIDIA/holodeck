@@ -33,6 +33,7 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
 	"github.com/NVIDIA/holodeck/pkg/provider/eks"
 	"github.com/NVIDIA/holodeck/pkg/provisioner"
+	"github.com/NVIDIA/holodeck/pkg/provisioner/templates"
 	"github.com/NVIDIA/holodeck/pkg/utils"
 
 	cli "github.com/urfave/cli/v3"
@@ -126,15 +127,34 @@ func (m command) build() *cli.Command {
 				return ctx, fmt.Errorf("invalid environment in %s: %w", opts.envFile, err)
 			}
 
+			// Environment.Validate does not check the driver for every
+			// provider; reject a bad driver source before any cloud call.
+			if err := opts.cfg.Spec.NVIDIADriver.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid nvidiaDriver in %s: %w", opts.envFile, err)
+			}
+
 			// Nothing is provisioned over SSH in an eks environment; reject
 			// --provision before an instance ID or any cloud resource exists.
 			if opts.provision && opts.cfg.Spec.Provider == v1alpha1.ProviderEKS {
 				return ctx, errors.New("create --provision is not supported for provider eks")
 			}
 
+			// Environment.Validate does not check the toolkit for every
+			// provider; reject a bad toolkit source before any cloud call.
+			if err := opts.cfg.Spec.NVIDIAContainerToolkit.Validate(); err != nil {
+				return ctx, fmt.Errorf("invalid nvidiaContainerToolkit in %s: %w", opts.envFile, err)
+			}
+
 			// Reject a malformed sshConfig up front, before any cloud/SSH action.
 			if err := opts.cfg.Spec.SSHConfig.Validate(); err != nil {
 				return ctx, fmt.Errorf("invalid sshConfig in %s: %w", opts.envFile, err)
+			}
+
+			// Environment.Validate does not check Kubernetes for every
+			// provider; reject a Calico release holodeck cannot pin before
+			// any cloud call.
+			if err := templates.ValidateCalicoManifests(opts.cfg); err != nil {
+				return ctx, fmt.Errorf("invalid kubernetes in %s: %w", opts.envFile, err)
 			}
 
 			// Cluster-mode sshConfig semantics (bastion, agent, per-node
@@ -565,11 +585,10 @@ func runSingleNodeProvision(log *logger.FunLogger, opts *options) error {
 				break
 			}
 		}
+		// GetKubeConfig sets a remote-access server before it writes the
+		// file.
 		if err = utils.GetKubeConfig(log, &opts.cache, hostUrl, opts.kubeconfig); err != nil {
 			return fmt.Errorf("failed to get kubeconfig: %w", err)
-		}
-		if err := utils.ApplyRemoteAccess(&opts.cache, hostUrl, opts.kubeconfig); err != nil {
-			return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 		}
 	}
 
@@ -641,11 +660,10 @@ func runMultinodeProvision(log *logger.FunLogger, opts *options) error {
 			}
 		}
 		if hostUrl != "" {
+			// GetKubeConfig sets a remote-access server before it writes
+			// the file.
 			if err := utils.GetKubeConfig(log, &opts.cache, hostUrl, opts.kubeconfig); err != nil {
 				return fmt.Errorf("failed to get kubeconfig: %w", err)
-			}
-			if err := utils.ApplyRemoteAccess(&opts.cache, hostUrl, opts.kubeconfig); err != nil {
-				return fmt.Errorf("applying kubeconfig remote-access settings: %w", err)
 			}
 		}
 	}

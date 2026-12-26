@@ -40,6 +40,9 @@ func TestNewKubernetes(t *testing.T) {
 				UseLegacyInit:         true, // v1.30.0 < v1.32.0
 				CriSocket:             "unix:///run/containerd/containerd.sock",
 				Source:                "release",
+
+				CalicoOperatorSHA256:        testCalicoOperatorSHA256,
+				CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
 			},
 			wantErr: false,
 		},
@@ -65,6 +68,9 @@ func TestNewKubernetes(t *testing.T) {
 				UseLegacyInit:         true, // v1.31.0 < v1.32.0
 				CriSocket:             "unix:///run/containerd/containerd.sock",
 				Source:                "release",
+
+				CalicoOperatorSHA256:        testCalicoOperatorSHA256,
+				CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
 			},
 			wantErr: false,
 		},
@@ -80,6 +86,9 @@ func TestNewKubernetes(t *testing.T) {
 						CalicoVersion:         "v3.30.0",
 						CrictlVersion:         "v1.32.0",
 						K8sFeatureGates:       []string{"Feature1=true", "Feature2=false"},
+
+						CalicoOperatorSHA256:        "sha256:4FCDA71515AB358A94C4E81B12963E50899E8C6EAA757A9FB587D17C4799F7AB",
+						CalicoCustomResourcesSHA256: "f7cd142773609fc7f830b96d8f29bd1b5f05cdc5293324992d8524b54c09c717",
 					},
 					ContainerRuntime: v1alpha1.ContainerRuntime{
 						Name: "docker",
@@ -97,6 +106,9 @@ func TestNewKubernetes(t *testing.T) {
 				UseLegacyInit:         true,                           // v1.30.0 < v1.32.0
 				CriSocket:             "unix:///run/cri-dockerd.sock", // docker runtime
 				Source:                "release",
+
+				CalicoOperatorSHA256:        "4fcda71515ab358a94c4e81b12963e50899e8c6eaa757a9fb587d17c4799f7ab",
+				CalicoCustomResourcesSHA256: "f7cd142773609fc7f830b96d8f29bd1b5f05cdc5293324992d8524b54c09c717",
 			},
 			wantErr: false,
 		},
@@ -126,6 +138,9 @@ func TestNewKubernetes(t *testing.T) {
 				Source:                "git",
 				GitRepo:               "https://github.com/myorg/kubernetes.git",
 				GitRef:                "feature/my-feature",
+
+				CalicoOperatorSHA256:        testCalicoOperatorSHA256,
+				CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
 			},
 			wantErr: false,
 		},
@@ -154,6 +169,9 @@ func TestNewKubernetes(t *testing.T) {
 				Source:                "git",
 				GitRepo:               "https://github.com/kubernetes/kubernetes.git",
 				GitRef:                "v1.32.0-alpha.1",
+
+				CalicoOperatorSHA256:        testCalicoOperatorSHA256,
+				CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
 			},
 			wantErr: false,
 		},
@@ -182,6 +200,9 @@ func TestNewKubernetes(t *testing.T) {
 				Source:                "latest",
 				GitRepo:               "https://github.com/kubernetes/kubernetes.git",
 				TrackBranch:           "release-1.31",
+
+				CalicoOperatorSHA256:        testCalicoOperatorSHA256,
+				CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
 			},
 			wantErr: false,
 		},
@@ -207,6 +228,9 @@ func TestNewKubernetes(t *testing.T) {
 				Source:                "latest",
 				GitRepo:               "https://github.com/kubernetes/kubernetes.git",
 				TrackBranch:           "master",
+
+				CalicoOperatorSHA256:        testCalicoOperatorSHA256,
+				CalicoCustomResourcesSHA256: testCalicoCustomResourcesSHA256,
 			},
 			wantErr: false,
 		},

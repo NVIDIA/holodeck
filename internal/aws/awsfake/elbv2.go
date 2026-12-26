@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
@@ -35,7 +36,9 @@ type FakeELBv2 struct {
 
 var _ internalaws.ELBv2Client = (*FakeELBv2)(nil)
 
-const elbv2ARNPrefix = "arn:aws:elasticloadbalancing:us-east-1:123456789012"
+// elbv2ARNPrefix starts the ARN of every ELBv2 resource the fake makes: it
+// is in the region of the EKS fake and the fake account.
+const elbv2ARNPrefix = "arn:aws:elasticloadbalancing:" + fakeEKSRegion + ":" + fakeAccount
 
 // ---- Load Balancer ----
 
@@ -49,6 +52,7 @@ func (f *FakeELBv2) CreateLoadBalancer(ctx context.Context, params *elasticloadb
 	name := aws.ToString(params.Name)
 	id := f.store.nextID("lb")
 	arn := fmt.Sprintf("%s:loadbalancer/net/%s/%s", elbv2ARNPrefix, name, id)
+	f.store.ELBv2Tags[arn] = slices.Clone(params.Tags)
 	lb := elbv2types.LoadBalancer{
 		LoadBalancerArn:  aws.String(arn),
 		LoadBalancerName: params.Name,
@@ -56,6 +60,15 @@ func (f *FakeELBv2) CreateLoadBalancer(ctx context.Context, params *elasticloadb
 		Type:             params.Type,
 		Scheme:           params.Scheme,
 		State:            &elbv2types.LoadBalancerState{Code: elbv2types.LoadBalancerStateEnumActive},
+	}
+	// A load balancer is in the VPC of its subnets.
+	if len(params.Subnets) > 0 {
+		if sn, ok := f.store.Subnets[params.Subnets[0]]; ok {
+			lb.VpcId = sn.VpcId
+		}
+	}
+	for _, subnet := range params.Subnets {
+		lb.AvailabilityZones = append(lb.AvailabilityZones, elbv2types.AvailabilityZone{SubnetId: aws.String(subnet)})
 	}
 	f.store.LoadBalancers[arn] = &lb
 	return &elasticloadbalancingv2.CreateLoadBalancerOutput{LoadBalancers: []elbv2types.LoadBalancer{lb}}, nil
@@ -111,6 +124,19 @@ func (f *FakeELBv2) DeleteLoadBalancer(ctx context.Context, params *elasticloadb
 		return nil, fmt.Errorf("LoadBalancerNotFound: %s", arn)
 	}
 	delete(f.store.LoadBalancers, arn)
+	delete(f.store.ELBv2Tags, arn)
+	if f.store.strictLoadBalancers {
+		// Deleting a load balancer also deletes its listeners, so no target
+		// group lists it any more.
+		for listenerArn, l := range f.store.Listeners {
+			if aws.ToString(l.LoadBalancerArn) == arn {
+				delete(f.store.Listeners, listenerArn)
+			}
+		}
+		for _, tg := range f.store.TargetGroups {
+			tg.LoadBalancerArns = slices.DeleteFunc(tg.LoadBalancerArns, func(used string) bool { return used == arn })
+		}
+	}
 	return &elasticloadbalancingv2.DeleteLoadBalancerOutput{}, nil
 }
 
@@ -126,6 +152,7 @@ func (f *FakeELBv2) CreateTargetGroup(ctx context.Context, params *elasticloadba
 	name := aws.ToString(params.Name)
 	id := f.store.nextID("tg")
 	arn := fmt.Sprintf("%s:targetgroup/%s/%s", elbv2ARNPrefix, name, id)
+	f.store.ELBv2Tags[arn] = slices.Clone(params.Tags)
 	tg := elbv2types.TargetGroup{
 		TargetGroupArn:  aws.String(arn),
 		TargetGroupName: params.Name,
@@ -204,8 +231,16 @@ func (f *FakeELBv2) DeleteTargetGroup(ctx context.Context, params *elasticloadba
 	if _, ok := f.store.TargetGroups[arn]; !ok {
 		return nil, fmt.Errorf("TargetGroupNotFound: %s", arn)
 	}
+	if f.store.strictLoadBalancers {
+		for _, l := range f.store.Listeners {
+			if slices.Contains(forwardTargetGroups(l.DefaultActions), arn) {
+				return nil, fmt.Errorf("ResourceInUse: Target group '%s' is currently in use by a listener or a rule", arn)
+			}
+		}
+	}
 	delete(f.store.TargetGroups, arn)
 	delete(f.store.RegisteredTargets, arn)
+	delete(f.store.ELBv2Tags, arn)
 	return &elasticloadbalancingv2.DeleteTargetGroupOutput{}, nil
 }
 
@@ -261,6 +296,7 @@ func (f *FakeELBv2) CreateListener(ctx context.Context, params *elasticloadbalan
 		LoadBalancerArn: params.LoadBalancerArn,
 		Port:            params.Port,
 		Protocol:        params.Protocol,
+		DefaultActions:  params.DefaultActions,
 	}
 	f.store.Listeners[arn] = &l
 
@@ -268,20 +304,9 @@ func (f *FakeELBv2) CreateListener(ctx context.Context, params *elasticloadbalan
 	// records in TargetGroup.LoadBalancerArns; DescribeTargetGroups(LoadBalancerArn)
 	// filters on it. Record it here so that filter works (delete.go:86).
 	lbArn := aws.ToString(params.LoadBalancerArn)
-	for _, action := range params.DefaultActions {
-		var tgArns []string
-		if action.TargetGroupArn != nil {
-			tgArns = append(tgArns, aws.ToString(action.TargetGroupArn))
-		}
-		if action.ForwardConfig != nil {
-			for _, tgt := range action.ForwardConfig.TargetGroups {
-				tgArns = append(tgArns, aws.ToString(tgt.TargetGroupArn))
-			}
-		}
-		for _, tgArn := range tgArns {
-			if tg, ok := f.store.TargetGroups[tgArn]; ok && !slices.Contains(tg.LoadBalancerArns, lbArn) {
-				tg.LoadBalancerArns = append(tg.LoadBalancerArns, lbArn)
-			}
+	for _, tgArn := range forwardTargetGroups(params.DefaultActions) {
+		if tg, ok := f.store.TargetGroups[tgArn]; ok && !slices.Contains(tg.LoadBalancerArns, lbArn) {
+			tg.LoadBalancerArns = append(tg.LoadBalancerArns, lbArn)
 		}
 	}
 
@@ -313,11 +338,50 @@ func (f *FakeELBv2) DeleteListener(ctx context.Context, params *elasticloadbalan
 		return nil, err
 	}
 	arn := aws.ToString(params.ListenerArn)
-	if _, ok := f.store.Listeners[arn]; !ok {
+	l, ok := f.store.Listeners[arn]
+	if !ok {
 		return nil, fmt.Errorf("ListenerNotFound: %s", arn)
 	}
 	delete(f.store.Listeners, arn)
+	if !f.store.strictLoadBalancers {
+		return &elasticloadbalancingv2.DeleteListenerOutput{}, nil
+	}
+	// A target group lists the load balancer only while one of its
+	// listeners still forwards to it.
+	lbArn := aws.ToString(l.LoadBalancerArn)
+	for _, tgArn := range forwardTargetGroups(l.DefaultActions) {
+		tg, ok := f.store.TargetGroups[tgArn]
+		if !ok {
+			continue
+		}
+		stillUsed := false
+		for _, other := range f.store.Listeners {
+			if aws.ToString(other.LoadBalancerArn) == lbArn && slices.Contains(forwardTargetGroups(other.DefaultActions), tgArn) {
+				stillUsed = true
+			}
+		}
+		if !stillUsed {
+			tg.LoadBalancerArns = slices.DeleteFunc(tg.LoadBalancerArns, func(used string) bool { return used == lbArn })
+		}
+	}
 	return &elasticloadbalancingv2.DeleteListenerOutput{}, nil
+}
+
+// forwardTargetGroups returns the ARNs of the target groups actions forward
+// to.
+func forwardTargetGroups(actions []elbv2types.Action) []string {
+	var arns []string
+	for _, action := range actions {
+		if action.TargetGroupArn != nil {
+			arns = append(arns, aws.ToString(action.TargetGroupArn))
+		}
+		if action.ForwardConfig != nil {
+			for _, tgt := range action.ForwardConfig.TargetGroups {
+				arns = append(arns, aws.ToString(tgt.TargetGroupArn))
+			}
+		}
+	}
+	return arns
 }
 
 // ---- Tags ----
@@ -329,5 +393,51 @@ func (f *FakeELBv2) AddTags(ctx context.Context, params *elasticloadbalancingv2.
 	if err := f.store.failure("AddTags"); err != nil {
 		return nil, err
 	}
+	for _, arn := range params.ResourceArns {
+		f.store.ELBv2Tags[arn] = mergeELBv2Tags(f.store.ELBv2Tags[arn], params.Tags)
+	}
 	return &elasticloadbalancingv2.AddTagsOutput{}, nil
+}
+
+// mergeELBv2Tags returns have with each tag of add set: a key in both takes
+// add's value.
+func mergeELBv2Tags(have, add []elbv2types.Tag) []elbv2types.Tag {
+	out := slices.Clone(have)
+	for _, t := range add {
+		i := slices.IndexFunc(out, func(o elbv2types.Tag) bool { return aws.ToString(o.Key) == aws.ToString(t.Key) })
+		if i >= 0 {
+			out[i] = t
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// DescribeTags returns the tags of each load balancer or target group in
+// ResourceArns, in that order. An ARN that names neither fails the call
+// with LoadBalancerNotFound or TargetGroupNotFound, as ELBv2 does. It
+// records its calls under "DescribeELBv2Tags", apart from EC2's
+// "DescribeTags".
+func (f *FakeELBv2) DescribeTags(ctx context.Context, params *elasticloadbalancingv2.DescribeTagsInput, optFns ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTagsOutput, error) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.record("DescribeELBv2Tags", params)
+	if err := f.store.failure("DescribeELBv2Tags"); err != nil {
+		return nil, err
+	}
+	out := make([]elbv2types.TagDescription, 0, len(params.ResourceArns))
+	for _, arn := range params.ResourceArns {
+		_, lb := f.store.LoadBalancers[arn]
+		_, tg := f.store.TargetGroups[arn]
+		switch {
+		case lb || tg:
+		case strings.Contains(arn, ":targetgroup/"):
+			return nil, &elbv2types.TargetGroupNotFoundException{Message: aws.String("One or more target groups not found")}
+		default:
+			return nil, &elbv2types.LoadBalancerNotFoundException{Message: aws.String("One or more load balancers not found")}
+		}
+		out = append(out, elbv2types.TagDescription{ResourceArn: aws.String(arn), Tags: slices.Clone(f.store.ELBv2Tags[arn])})
+	}
+	return &elasticloadbalancingv2.DescribeTagsOutput{TagDescriptions: out}, nil
 }

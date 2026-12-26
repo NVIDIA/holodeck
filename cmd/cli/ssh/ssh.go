@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	cli "github.com/urfave/cli/v3"
@@ -137,6 +136,12 @@ func (m command) run(instanceID string, remoteCmd []string) error {
 		return fmt.Errorf("failed to get host URL: %w", err)
 	}
 
+	// Refuse a malformed sshConfig before any connection: an invalid
+	// knownHostsPolicy must not fall back to a weaker host-key check.
+	if err := env.Spec.SSHConfig.Validate(); err != nil {
+		return fmt.Errorf("invalid sshConfig: %w", err)
+	}
+
 	// Get SSH credentials from environment
 	keyPath := env.Spec.PrivateKey
 	userName := env.Spec.Username
@@ -146,11 +151,11 @@ func (m command) run(instanceID string, remoteCmd []string) error {
 
 	// For interactive sessions, use system SSH for better terminal support
 	if len(remoteCmd) == 0 {
-		return m.runInteractiveSystemSSH(keyPath, userName, hostUrl)
+		return m.runInteractiveSystemSSH(keyPath, userName, hostUrl, env.Spec.SSHConfig)
 	}
 
 	// For command execution, use Go SSH library
-	client, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl)
+	client, err := common.ConnectSSH(m.log, keyPath, userName, hostUrl, env.Spec.SSHConfig)
 	if err != nil {
 		return fmt.Errorf("failed to connect: %w", err)
 	}
@@ -180,18 +185,24 @@ func (m command) runCommand(client *ssh.Client, cmd []string) error {
 
 // runInteractiveSystemSSH uses the system's ssh command for interactive sessions
 // This provides better terminal support (colors, window resize, etc.)
-func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string) error {
-	// Use holodeck's known_hosts file for TOFU-consistent host key verification.
-	cacheBase, _ := os.UserCacheDir()
-	knownHostsPath := filepath.Join(cacheBase, "holodeck", "known_hosts")
-
-	args := []string{
-		"-i", keyPath,
-		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", fmt.Sprintf("UserKnownHostsFile=%s", knownHostsPath),
-		"-o", "LogLevel=ERROR",
-		fmt.Sprintf("%s@%s", userName, hostUrl),
+// It applies cfg as the Go client does: the knownHostsPolicy against holodeck's
+// known_hosts file and, when cfg names a bastion, a route through it that
+// checks the bastion's host key too.
+func (m command) runInteractiveSystemSSH(keyPath, userName, hostUrl string, cfg *v1alpha1.SSHConfig) error {
+	opts, err := common.NewSystemSSHOptions(keyPath, userName, cfg)
+	if err != nil {
+		return err
 	}
+
+	args := append([]string(nil), opts.IdentityArgs...)
+	args = append(args,
+		"-o", "StrictHostKeyChecking="+opts.StrictHostKeyChecking,
+		"-o", "UserKnownHostsFile="+opts.UserKnownHostsFile,
+	)
+	if opts.ProxyCommand != "" {
+		args = append(args, "-o", "ProxyCommand="+opts.ProxyCommand)
+	}
+	args = append(args, "-o", "LogLevel=ERROR", fmt.Sprintf("%s@%s", userName, hostUrl))
 
 	cmd := exec.Command("ssh", args...) //nolint:gosec // args are constructed from trusted env config
 	cmd.Stdin = os.Stdin

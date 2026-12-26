@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/NVIDIA/holodeck/pkg/provider/envcache"
+	"github.com/NVIDIA/holodeck/pkg/utils"
 )
 
 // execAPIVersion is the client.authentication.k8s.io version of the exec
@@ -61,7 +62,8 @@ func (p *Provider) describeAccess(ctx context.Context, cluster string) (clusterA
 // path. The cluster name and region come from the cache's status.eks, never
 // from the environment the provider was built with (the Action's post step
 // draws a new name) or from AWS_REGION; the endpoint and CA come from one
-// DescribeCluster. The file is 0600 in a 0750 directory.
+// DescribeCluster. The file is a new regular file, mode 0600, in a 0750
+// directory; see utils.WriteKubeconfigFile.
 func (p *Provider) WriteKubeconfig(path string) error {
 	ctx := context.Background()
 	env, err := envcache.Read(p.cacheFile)
@@ -101,12 +103,10 @@ func (p *Provider) writeKubeconfigFile(ctx context.Context, path, cluster, regio
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return fmt.Errorf("create kubeconfig directory: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	// A new file replaces whatever path named, a symbolic link included,
+	// without following a link at path or at its directory.
+	if err := utils.WriteKubeconfigFile(path, data); err != nil {
 		return fmt.Errorf("write file: %w", err)
-	}
-	// WriteFile keeps the mode of a file that already exists.
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("set file permissions: %w", err)
 	}
 	return nil
 }
