@@ -29,6 +29,7 @@ import (
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 	"github.com/NVIDIA/holodeck/internal/logger"
 	"github.com/NVIDIA/holodeck/pkg/provider/aws"
+	"github.com/NVIDIA/holodeck/pkg/provisioner"
 	"github.com/NVIDIA/holodeck/pkg/sshutil/sshtest"
 )
 
@@ -255,5 +256,63 @@ func TestGetHostURL_Cluster_NodeNotFound(t *testing.T) {
 	_, err := GetHostURL(env, "nonexistent", false)
 	if err == nil {
 		t.Error("expected error for nonexistent node")
+	}
+}
+
+// TestClusterNodes checks each field of the node list, and that only a node
+// with an instance ID and no public IP goes through SSM.
+func TestClusterNodes(t *testing.T) {
+	t.Setenv("AWS_REGION", "")
+	env := &v1alpha1.Environment{
+		Spec: v1alpha1.EnvironmentSpec{Cluster: &v1alpha1.ClusterSpec{Region: "us-west-2"}},
+		Status: v1alpha1.EnvironmentStatus{Cluster: &v1alpha1.ClusterStatus{Nodes: []v1alpha1.NodeStatus{
+			{Name: "cp-0", Role: "control-plane", InstanceID: "i-cp0", PublicIP: "203.0.113.4", PrivateIP: "10.0.1.10", SSHUsername: "ubuntu"},
+			{Name: "worker-0", Role: "worker", InstanceID: "i-w0", PrivateIP: "10.0.2.20", SSHUsername: "ec2-user"},
+			{Name: "worker-1", Role: "worker", PrivateIP: "10.0.2.21"},
+		}}},
+	}
+
+	assert.Equal(t, []provisioner.NodeInfo{
+		{Name: "cp-0", Role: "control-plane", InstanceID: "i-cp0", PublicIP: "203.0.113.4", PrivateIP: "10.0.1.10", SSHUsername: "ubuntu"},
+		{Name: "worker-0", Role: "worker", InstanceID: "i-w0", PrivateIP: "10.0.2.20", SSHUsername: "ec2-user",
+			Transport: &provisioner.SSMTransport{InstanceID: "i-w0", Region: "us-west-2"}},
+		{Name: "worker-1", Role: "worker", PrivateIP: "10.0.2.21"},
+	}, ClusterNodes(env))
+}
+
+func TestClusterNodes_NoClusterStatus(t *testing.T) {
+	assert.Empty(t, ClusterNodes(&v1alpha1.Environment{}))
+}
+
+// TestClusterNodes_Region checks the region of the SSM session against the
+// one the provider acts in: the recorded region first, then AWS_REGION, then
+// the spec.
+func TestClusterNodes_Region(t *testing.T) {
+	tests := []struct {
+		name      string
+		recorded  string
+		awsRegion string
+		want      string
+	}{
+		{name: "recorded region wins over AWS_REGION and the spec", recorded: "us-east-2", awsRegion: "eu-west-1", want: "us-east-2"},
+		{name: "AWS_REGION when the cache file records no region", awsRegion: "eu-west-1", want: "eu-west-1"},
+		{name: "spec.cluster.region when nothing else is set", want: "us-west-2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AWS_REGION", tt.awsRegion)
+			env := &v1alpha1.Environment{
+				Spec: v1alpha1.EnvironmentSpec{Cluster: &v1alpha1.ClusterSpec{Region: "us-west-2"}},
+				Status: v1alpha1.EnvironmentStatus{
+					Properties: []v1alpha1.Properties{{Name: aws.RegionName, Value: tt.recorded}},
+					Cluster: &v1alpha1.ClusterStatus{Nodes: []v1alpha1.NodeStatus{
+						{Name: "cp-0", Role: "control-plane", InstanceID: "i-cp0", PrivateIP: "10.0.1.10"},
+					}},
+				},
+			}
+			nodes := ClusterNodes(env)
+			require.Len(t, nodes, 1)
+			assert.Equal(t, &provisioner.SSMTransport{InstanceID: "i-cp0", Region: tt.want}, nodes[0].Transport)
+		})
 	}
 }

@@ -31,6 +31,36 @@ import (
 	"github.com/NVIDIA/holodeck/pkg/sshutil"
 )
 
+// ClusterNodes returns the nodes env's cluster status records, as
+// ProvisionCluster takes them. A node without a public IP is reached through
+// SSM port forwarding to its instance, in the region the environment was
+// created in (aws.Region).
+func ClusterNodes(env *v1alpha1.Environment) []provisioner.NodeInfo {
+	if env.Status.Cluster == nil {
+		return nil
+	}
+	region := aws.Region(*env)
+	nodes := make([]provisioner.NodeInfo, 0, len(env.Status.Cluster.Nodes))
+	for _, node := range env.Status.Cluster.Nodes {
+		info := provisioner.NodeInfo{
+			Name:        node.Name,
+			PublicIP:    node.PublicIP,
+			PrivateIP:   node.PrivateIP,
+			Role:        node.Role,
+			SSHUsername: node.SSHUsername,
+			InstanceID:  node.InstanceID,
+		}
+		if node.PublicIP == "" && node.InstanceID != "" {
+			info.Transport = &provisioner.SSMTransport{
+				InstanceID: node.InstanceID,
+				Region:     region,
+			}
+		}
+		nodes = append(nodes, info)
+	}
+	return nodes
+}
+
 // GetHostURL resolves the SSH-reachable host URL for an environment.
 // If nodeName is set, it looks for that specific node.
 // If preferControlPlane is true and no nodeName is set, it prefers a control-plane node.

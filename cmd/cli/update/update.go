@@ -389,18 +389,7 @@ func (m *command) runProvision(env *v1alpha1.Environment) error {
 }
 
 func (m *command) runClusterProvision(env *v1alpha1.Environment) error {
-	// Build node list from cluster status
-	var nodes []provisioner.NodeInfo
-	for _, node := range env.Status.Cluster.Nodes {
-		nodes = append(nodes, provisioner.NodeInfo{
-			Name:        node.Name,
-			PublicIP:    node.PublicIP,
-			PrivateIP:   node.PrivateIP,
-			Role:        node.Role,
-			SSHUsername: node.SSHUsername,
-		})
-	}
-
+	nodes := common.ClusterNodes(env)
 	if len(nodes) == 0 {
 		return fmt.Errorf("no nodes found in cluster status")
 	}
