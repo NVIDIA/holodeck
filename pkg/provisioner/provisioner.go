@@ -64,6 +64,7 @@ type Provisioner struct {
 	transport Transport
 	dialer    *sshutil.Dialer
 	sshConfig *v1alpha1.SSHConfig
+	secrets   []string // replaced in the output of provision
 
 	log *logger.FunLogger
 }
@@ -292,6 +293,16 @@ func (p *Provisioner) resetConnection() error {
 	return nil
 }
 
+// startError keeps the command out of an error from Start, Output or
+// CombinedOutput. When the server refuses to start a command, that error repeats
+// all of it, and a script can hold credentials.
+func (p *Provisioner) startError(command string, err error) error {
+	if command != "" && strings.Contains(err.Error(), command) {
+		return fmt.Errorf("the server on %s refused to start the command", p.HostUrl)
+	}
+	return err
+}
+
 func (p *Provisioner) provision() error {
 	// Reuse a live connection, heal a dropped one (resetConnection between
 	// dependencies force-refreshes by nil-ing p.Client, which makes this re-dial).
@@ -307,9 +318,13 @@ func (p *Provisioner) provision() error {
 	}
 	defer func() { _ = session.Close() }()
 
+	// Each stream has its own redactor: a line that arrives in pieces is not
+	// mixed with the other stream before the credentials in it are replaced.
 	reader, writer := io.Pipe()
-	session.Stdout = writer
-	session.Stderr = writer
+	stdout := &redactingWriter{out: writer, secrets: p.secrets}
+	stderr := &redactingWriter{out: writer, secrets: p.secrets}
+	session.Stdout = stdout
+	session.Stderr = stderr
 
 	var wg sync.WaitGroup
 	copyErrCh := make(chan error, 1)
@@ -318,6 +333,7 @@ func (p *Provisioner) provision() error {
 		defer wg.Done()
 		if _, err := io.Copy(os.Stdout, reader); err != nil {
 			copyErrCh <- fmt.Errorf("failed to copy from reader: %w", err)
+			_, _ = io.Copy(io.Discard, reader) // the script must not block on its output
 		}
 	}()
 
@@ -327,16 +343,16 @@ func (p *Provisioner) provision() error {
 	if err = session.Start(script); err != nil {
 		_ = writer.Close() // unblock io.Copy goroutine
 		wg.Wait()
-		return fmt.Errorf("failed to start session: %w", err)
+		return fmt.Errorf("failed to start session: %w", p.startError(script, err))
 	}
-	if err = session.Wait(); err != nil {
-		_ = writer.Close()
-		wg.Wait()
-		return fmt.Errorf("failed to wait for session: %w", err)
-	}
-
+	err = session.Wait()
+	stdout.flush()
+	stderr.flush()
 	_ = writer.Close()
 	wg.Wait()
+	if err != nil {
+		return fmt.Errorf("failed to wait for session: %w", err)
+	}
 	_ = reader.Close()
 
 	select {

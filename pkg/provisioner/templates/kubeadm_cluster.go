@@ -448,8 +448,31 @@ type KubeadmJoinConfig struct {
 	IsControlPlane       bool
 }
 
+// Validate checks each value that the join script places in a shell command. The
+// values can come from a remote node and include credentials, so an error names the
+// field and does not repeat the value.
+func (c *KubeadmJoinConfig) Validate() error {
+	if err := ValidateControlPlaneEndpoint(c.ControlPlaneEndpoint); err != nil {
+		return err
+	}
+	if !joinTokenPattern.MatchString(c.Token) {
+		return fmt.Errorf("invalid join token: must match %s", joinTokenPattern)
+	}
+	if !checksumPattern.MatchString(c.CACertHash) {
+		return fmt.Errorf("invalid CA certificate hash: must be sha256: and 64 hexadecimal digits")
+	}
+	if c.CertificateKey != "" && !certificateKeyPattern.MatchString(c.CertificateKey) {
+		return fmt.Errorf("invalid certificate key: must be 64 hexadecimal digits")
+	}
+	return nil
+}
+
 // Execute generates the kubeadm join script
 func (c *KubeadmJoinConfig) Execute(tpl *bytes.Buffer) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+
 	data := struct {
 		ControlPlaneEndpoint string
 		Token                string
