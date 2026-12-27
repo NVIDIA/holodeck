@@ -446,12 +446,13 @@ Holodeck's periodic workflow (`.github/workflows/periodic.yaml`) sweeps its CI
 account every 12 hours: `scripts/select-stale-vpcs.sh 6` selects the stale
 VPCs and the cleanup action deletes them. The selector skips a VPC that holds
 an EKS cluster created less than 6 hours ago (by the cluster's `createdAt`), so
-a cluster that is still creating is never swept. A create is exposed only in
-the few minutes between its VPC and its cluster: the VPC then holds neither a
-cluster nor an instance, and the selector picks it. On each run that selects a
-VPC, the cleanup action tears down the EKS clusters in every VPC it is given,
-with the steps above, then deletes the orphaned roles under `/holodeck/`
-whose cluster no longer exists and that are at least 6 hours old. That takes a
+a cluster that is still creating is never swept. A VPC that holds no instance
+is picked only when the GitHub Actions run that its tags name is completed or
+not found, so a create in progress is also kept between its VPC and its
+cluster. On each run that selects a VPC, the cleanup action tears down the EKS
+clusters in every VPC it is given, with the steps above, then deletes the
+orphaned roles under `/holodeck/` whose cluster no longer exists and that are
+at least 6 hours old. That takes a
 cleanup action from a release with EKS support: the workflow runs the release
 that its `uses:` line pins. After a killed job, the worst case is a control
 plane and one GPU node billing for about 18 hours, roughly $10 at g4dn.xlarge.
