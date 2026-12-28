@@ -490,9 +490,7 @@ func (s *Store) SetClock(now func() time.Time) {
 
 // StrictDependencies makes DeleteRouteTable fail with "DependencyViolation"
 // while the route table still has a non-main subnet association, as the real
-// API does. It is opt-in: the aws provider's create rollback deletes its
-// route table before the subnets (NVIDIA/holodeck#952), so on by default it
-// would turn the mock E2E rollback entries red.
+// API does. It is opt-in, so a test of the order of a teardown turns it on.
 func (s *Store) StrictDependencies() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -501,10 +499,11 @@ func (s *Store) StrictDependencies() {
 
 // StrictSecurityGroups makes two deletes fail with "DependencyViolation", as
 // the real API does: DeleteSecurityGroup while a rule of another security
-// group names the group, and DeleteVpc while the VPC still has a security
-// group other than the default one. It is opt-in: a rollback test of the aws
-// provider leaves another party's group in the VPC and expects the VPC's
-// delete to succeed.
+// group names the group, or while a network interface uses it, as an
+// instance's does until the instance is terminated; and DeleteVpc while the
+// VPC still has a security group other than the default one. It is opt-in: a
+// rollback test of the aws provider leaves another party's group in the VPC
+// and expects the VPC's delete to succeed.
 func (s *Store) StrictSecurityGroups() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

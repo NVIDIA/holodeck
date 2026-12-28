@@ -612,6 +612,7 @@ func TestFakeEC2StrictRouteTables(t *testing.T) {
 // TestFakeEC2StrictSecurityGroups pins the opt-in dependency checks of
 // security groups and their VPC: a rule that names another group keeps that
 // group, and a group other than the default one keeps the VPC.
+// TestFakeEC2StrictSecurityGroupInUse pins the check for instances.
 // Mutations: drop the ingress or the egress check -> its row deletes the
 // group -> RED; count a group's own rules -> the "own rule" row is RED; drop
 // the VPC check, or count the default group -> the VPC deletes are RED.
@@ -671,6 +672,53 @@ func TestFakeEC2StrictSecurityGroups(t *testing.T) {
 			_, err = f.EC2.DeleteVpc(t.Context(), &ec2.DeleteVpcInput{VpcId: vpc.Vpc.VpcId})
 			require.NoError(t, err)
 			require.Contains(t, f.Store.SecurityGroups, ids["default"])
+		})
+	}
+}
+
+// TestFakeEC2StrictSecurityGroupInUse pins that a security group an instance
+// uses cannot be deleted until the instance is terminated, whether
+// RunInstances names the group on the network interface or on the instance,
+// and that another group can.
+// Mutations: drop the check, or record no groups on the network interface
+// -> the first delete succeeds -> RED; count every network interface -> the
+// unused group stays -> RED.
+func TestFakeEC2StrictSecurityGroupInUse(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input func(sg string) *ec2.RunInstancesInput
+	}{
+		{name: "group of the network interface", input: func(sg string) *ec2.RunInstancesInput {
+			return &ec2.RunInstancesInput{NetworkInterfaces: []ec2types.InstanceNetworkInterfaceSpecification{{Groups: []string{sg}}}}
+		}},
+		{name: "group of the instance", input: func(sg string) *ec2.RunInstancesInput {
+			return &ec2.RunInstancesInput{SecurityGroupIds: []string{sg}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := New()
+			f.Store.StrictSecurityGroups()
+			group := func(name string) string {
+				sg, err := f.EC2.CreateSecurityGroup(t.Context(), &ec2.CreateSecurityGroupInput{GroupName: aws.String(name)})
+				require.NoError(t, err)
+				return aws.ToString(sg.GroupId)
+			}
+			used, unused := group("used"), group("unused")
+			run, err := f.EC2.RunInstances(t.Context(), tc.input(used))
+			require.NoError(t, err)
+
+			_, err = f.EC2.DeleteSecurityGroup(t.Context(), &ec2.DeleteSecurityGroupInput{GroupId: aws.String(used)})
+			require.EqualError(t, err, "DependencyViolation: resource "+used+" has a dependent object")
+			_, err = f.EC2.DeleteSecurityGroup(t.Context(), &ec2.DeleteSecurityGroupInput{GroupId: aws.String(unused)})
+			require.NoError(t, err)
+
+			_, err = f.EC2.TerminateInstances(t.Context(), &ec2.TerminateInstancesInput{
+				InstanceIds: []string{aws.ToString(run.Instances[0].InstanceId)},
+			})
+			require.NoError(t, err)
+			_, err = f.EC2.DeleteSecurityGroup(t.Context(), &ec2.DeleteSecurityGroupInput{GroupId: aws.String(used)})
+			require.NoError(t, err)
+			require.Empty(t, f.Store.SecurityGroups)
 		})
 	}
 }

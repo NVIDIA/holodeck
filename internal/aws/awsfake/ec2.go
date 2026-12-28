@@ -511,6 +511,11 @@ func (f *FakeEC2) DeleteSecurityGroup(ctx context.Context, params *ec2.DeleteSec
 				return nil, fmt.Errorf("DependencyViolation: resource %s has a dependent object", id)
 			}
 		}
+		for _, eni := range f.store.NetworkInterfaces {
+			if slices.ContainsFunc(eni.Groups, func(g ec2types.GroupIdentifier) bool { return aws.ToString(g.GroupId) == id }) {
+				return nil, fmt.Errorf("DependencyViolation: resource %s has a dependent object", id)
+			}
+		}
 	}
 	delete(f.store.SecurityGroups, id)
 	return &ec2.DeleteSecurityGroupOutput{}, nil
@@ -639,11 +644,13 @@ func (f *FakeEC2) RunInstances(ctx context.Context, params *ec2.RunInstancesInpu
 		count = *params.MinCount
 	}
 
-	subnetID := ""
+	subnetID, groupIDs := aws.ToString(params.SubnetId), params.SecurityGroupIds
 	if len(params.NetworkInterfaces) > 0 {
-		subnetID = aws.ToString(params.NetworkInterfaces[0].SubnetId)
-	} else if params.SubnetId != nil {
-		subnetID = aws.ToString(params.SubnetId)
+		subnetID, groupIDs = aws.ToString(params.NetworkInterfaces[0].SubnetId), params.NetworkInterfaces[0].Groups
+	}
+	var groups []ec2types.GroupIdentifier
+	for _, id := range groupIDs {
+		groups = append(groups, ec2types.GroupIdentifier{GroupId: aws.String(id)})
 	}
 	vpcID := ""
 	if sn, ok := f.store.Subnets[subnetID]; ok {
@@ -660,6 +667,7 @@ func (f *FakeEC2) RunInstances(ctx context.Context, params *ec2.RunInstancesInpu
 			NetworkInterfaceId: aws.String(eniID),
 			VpcId:              aws.String(vpcID),
 			SubnetId:           aws.String(subnetID),
+			Groups:             groups,
 			Status:             ec2types.NetworkInterfaceStatusInUse,
 		}
 
