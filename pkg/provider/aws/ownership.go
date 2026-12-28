@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
 
@@ -29,6 +30,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
+)
+
+// The bounds of the recheck of instances EC2 does not find
+// (ownershipCheck.instance). EC2's guide on eventual consistency asks for
+// waits that start at a couple of seconds and grow to a few minutes.
+const (
+	instanceRecheckDelay   = 2 * time.Second
+	instanceRecheckTimeout = 2 * time.Minute
 )
 
 // OwnershipError reports a resource that the cache file records, that still
@@ -135,6 +144,7 @@ func (p *Provider) verifyRecordedResources(envName string, cache *AWS, cluster *
 		o.EIPAllocationid = ""
 	}
 
+	c.vpcExists = o.Vpcid != ""
 	for _, id := range recordedInstanceIDs(cache, cluster) {
 		exists, err := c.instance(id)
 		if err != nil {
@@ -192,6 +202,10 @@ type ownershipCheck struct {
 	// natAllocationIDs are the Elastic IP allocation IDs of the recorded NAT
 	// Gateway, set once it passed the check.
 	natAllocationIDs []string
+	// vpcExists is set once the recorded VPC passed the check.
+	vpcExists bool
+	// rechecked is how long instance waited for EC2 to find instances.
+	rechecked time.Duration
 }
 
 // match checks the Name tag of a described resource with nameOK and, when
@@ -420,29 +434,49 @@ func (c *ownershipCheck) targetGroup(arn, lbArn string) (bool, error) {
 	return true, nil
 }
 
-// instance treats a terminated instance as gone.
+// instance treats a terminated instance as gone. EC2 can also answer
+// NotFound for an instance launched moments ago, and Delete leaves an
+// instance it takes for gone running, so instance asks again until it has
+// waited instanceRecheckTimeout in all, for the recorded instances together.
+// It does not wait when the recorded VPC is gone, because EC2 keeps a VPC
+// that has an instance in it. The wait is in vain only when the VPC outlived
+// its instances by the hour or so for which EC2 describes terminated ones.
 func (c *ownershipCheck) instance(id string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), apiCallTimeout)
-	defer cancel()
-	out, err := c.p.ec2.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{id}})
+	inst, err := c.p.describeInstance(id)
+	for delay := instanceRecheckDelay; inst == nil && err == nil && c.vpcExists && c.rechecked < instanceRecheckTimeout; delay = min(2*delay, maxRetryDelay) {
+		c.p.log.Info("Instance %s not found in VPC %s, asking again in %v", id, c.vpcID, delay)
+		c.p.sleep(delay)
+		c.rechecked += delay
+		inst, err = c.p.describeInstance(id)
+	}
 	if err != nil {
-		if notFound(err, "InvalidInstanceID.NotFound") {
-			return false, nil
-		}
 		return false, fmt.Errorf("error describing instance %s: %w", id, err)
 	}
+	if inst == nil || (inst.State != nil && inst.State.Name == types.InstanceStateNameTerminated) {
+		return false, nil
+	}
+	return true, c.match("instance", id, inst.Tags, c.instanceNameOK, inst.VpcId)
+}
+
+// describeInstance returns the instance id, or nil when EC2 does not find it.
+func (p *Provider) describeInstance(id string) (*types.Instance, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), apiCallTimeout)
+	defer cancel()
+	out, err := p.ec2.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{id}})
+	if err != nil {
+		if notFound(err, "InvalidInstanceID.NotFound") {
+			return nil, nil
+		}
+		return nil, err
+	}
 	for _, reservation := range out.Reservations {
-		for _, inst := range reservation.Instances {
-			if aws.ToString(inst.InstanceId) != id {
-				continue
+		for i := range reservation.Instances {
+			if aws.ToString(reservation.Instances[i].InstanceId) == id {
+				return &reservation.Instances[i], nil
 			}
-			if inst.State != nil && inst.State.Name == types.InstanceStateNameTerminated {
-				return false, nil
-			}
-			return true, c.match("instance", id, inst.Tags, c.instanceNameOK, inst.VpcId)
 		}
 	}
-	return false, nil
+	return nil, nil
 }
 
 // findClusterNLB looks up the load balancer the cache file records for a

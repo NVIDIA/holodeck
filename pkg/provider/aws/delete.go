@@ -171,20 +171,14 @@ func (p *Provider) deleteEC2Instances(cache *AWS, instanceIDs []string) error {
 		p.log.Error(fmt.Errorf("failed to update progressing condition: %w", err))
 	}
 
-	// Terminate all instances with retries
+	// Terminate all instances with retries. NotFound is retried too: the
+	// ownership check found every instance, EC2 accepts the ID of a
+	// terminated one, and a request that names an instance EC2 does not
+	// find terminates none.
 	err := p.retryWithBackoff(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), apiCallTimeout)
 		defer cancel()
-		err := internalaws.TerminateInstances(ctx, p.ec2, instanceIDs)
-		if err != nil {
-			// Check if instances are already terminated
-			if strings.Contains(err.Error(), "InvalidInstanceID.NotFound") {
-				p.log.Info("Some instances already terminated")
-				return nil
-			}
-			return err
-		}
-		return nil
+		return internalaws.TerminateInstances(ctx, p.ec2, instanceIDs)
 	})
 
 	if err != nil {

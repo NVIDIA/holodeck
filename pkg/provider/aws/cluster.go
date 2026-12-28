@@ -108,8 +108,8 @@ func (p *Provider) IsMultinode() bool {
 // own.
 //
 // Each step records the resources it made in the cache file before the next
-// step starts. When a step or a cache file write fails, rollbackCluster
-// deletes what the create made.
+// step starts. When a step or a cache file write fails, rollback deletes
+// what the create made.
 func (p *Provider) CreateCluster() (err error) {
 	if err := p.requireName(); err != nil {
 		return err
@@ -135,7 +135,7 @@ func (p *Provider) CreateCluster() (err error) {
 	}
 	defer func() {
 		if err != nil {
-			err = p.rollbackCluster(cache, err)
+			err = p.rollback(cache, err)
 		}
 	}()
 
@@ -203,7 +203,7 @@ type clusterStep struct {
 // far, with a Progressing condition that carries message.
 func (p *Provider) recordCluster(cache *ClusterCache, message string) error {
 	p.setClusterRecord(cache, "Creating", "Pending")
-	return p.writeClusterRecord(getProgressingConditions("v1alpha1.Creating", message))
+	return p.writeRecord(getProgressingConditions("v1alpha1.Creating", message))
 }
 
 // setClusterRecord sets the environment status to record the resources in
@@ -244,32 +244,38 @@ func (p *Provider) setClusterRecord(cache *ClusterCache, phase, nodePhase string
 	p.Environment.Status.Cluster = status
 }
 
-// writeClusterRecord writes the environment status to the cache file with
+// writeRecord writes the environment status to the cache file with
 // conditions.
-func (p *Provider) writeClusterRecord(conditions []metav1.Condition) error {
+func (p *Provider) writeRecord(conditions []metav1.Condition) error {
 	env := p.DeepCopy()
 	env.Status.Conditions = conditions
 	if err := p.writeCacheFile(env); err != nil {
-		return fmt.Errorf("error recording cluster resources in the cache file: %w", err)
+		return fmt.Errorf("error recording resources in the cache file: %w", err)
 	}
 	return nil
 }
 
-// rollbackCluster deletes the resources a failed create made, in reverse
+// rollback deletes the resources a failed create made, in reverse
 // dependency order, once they passed the ownership checks Delete makes. It
-// acts on the IDs the create's own requests returned, recorded or not. It
-// returns createErr when the rollback completes. Otherwise the cache file
-// keeps the record of every resource and a Degraded condition with both
-// errors, so holodeck delete can finish, and it returns both errors.
+// acts on the IDs the create's own requests returned, recorded or not; for a
+// single node, cache holds only its AWS part. It returns createErr when the
+// rollback completes. Otherwise the cache file keeps the record of every
+// resource and a Degraded condition with both errors, so holodeck delete can
+// finish, and it returns both errors.
 //
 // A cache file write that fails does not stop the rollback. The error then
 // says the cache file could not be written and, when the rollback stopped,
 // names the resources the cache file does not record, since no delete can
 // find them from there.
-func (p *Provider) rollbackCluster(cache *ClusterCache, createErr error) error {
+func (p *Provider) rollback(cache *ClusterCache, createErr error) error {
 	p.log.Warning("Creation failed, rolling back created resources...")
-	p.setClusterRecord(cache, "Failed", "Failed")
-	if err := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", createErr.Error())); err != nil {
+	if p.IsMultinode() {
+		p.setClusterRecord(cache, "Failed", "Failed")
+	} else {
+		// Drop the status the environment was submitted with.
+		p.Environment.Status = v1alpha1.EnvironmentStatus{Properties: awsProperties(&cache.AWS)}
+	}
+	if err := p.writeRecord(getDegradedConditions("v1alpha1.Creating", createErr.Error())); err != nil {
 		p.log.Warning("%v; the cache file %s does not record: %s", err, p.cacheFile, strings.Join(p.unrecordedIDs(cache), ", "))
 	}
 
@@ -283,7 +289,7 @@ func (p *Provider) rollbackCluster(cache *ClusterCache, createErr error) error {
 		message = fmt.Sprintf("%v; error rolling back the create, the cache file %s records the resources that may remain: %v",
 			createErr, p.cacheFile, rollbackErr)
 	}
-	writeErr := p.writeClusterRecord(getDegradedConditions("v1alpha1.Creating", message))
+	writeErr := p.writeRecord(getDegradedConditions("v1alpha1.Creating", message))
 	switch {
 	case rollbackErr == nil && writeErr == nil:
 		return createErr
@@ -330,7 +336,7 @@ func (p *Provider) unrecordedIDs(cache *ClusterCache) []string {
 	if cache.LoadBalancerDNS == "" || cache.LoadBalancerDNS != recordedLB {
 		ids = append(ids, cache.LoadBalancerArn)
 	}
-	ids = append(ids, cache.TargetGroupArn)
+	ids = append(ids, cache.TargetGroupArn, cache.Instanceid)
 	for _, inst := range slices.Concat(cache.ControlPlaneInstances, cache.WorkerInstances) {
 		ids = append(ids, inst.InstanceID)
 	}
@@ -756,8 +762,8 @@ func (p *Provider) createWorkerInstances(cache *ClusterCache) error {
 }
 
 // instanceEvent reports on one instance launchInstances starts: once
-// RunInstances returned its ID (done false), then once it is running and
-// described, or failed (done true).
+// RunInstances returned its ID (done false), then once it is running or
+// failed (done true).
 type instanceEvent struct {
 	index int
 	info  InstanceInfo
@@ -772,8 +778,8 @@ type instanceEvent struct {
 // each instance as soon as RunInstances returns its ID; the wait for the
 // instance to run starts once launched returned. It returns every instance
 // that launched, in index order, even when it also returns an error; the
-// instances whose wait or describe failed carry only their ID, role, name
-// and SSH username.
+// instances whose wait failed carry only their ID, role, name and SSH
+// username.
 func (p *Provider) launchInstances(
 	cache *ClusterCache,
 	count int,
@@ -906,34 +912,11 @@ func (p *Provider) launchInstances(
 				events <- instanceEvent{index: index, info: info, done: true, err: err}
 			}
 
-			// Wait for instance to be running
-			waiterOptions := []func(*ec2.InstanceRunningWaiterOptions){
-				func(o *ec2.InstanceRunningWaiterOptions) {
-					o.MaxDelay = 1 * time.Minute
-					o.MinDelay = 5 * time.Second
-				},
-			}
-			waiter := ec2.NewInstanceRunningWaiter(p.ec2, waiterOptions...)
-
-			ctxWait, cancelWait := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancelWait()
-			if err = waiter.Wait(ctxWait, &ec2.DescribeInstancesInput{
-				InstanceIds: []string{instanceID},
-			}, 5*time.Minute, waiterOptions...); err != nil {
+			inst, err := p.waitForRunningInstance(instanceID)
+			if err != nil {
 				fail(fmt.Errorf("error waiting for instance %s: %w", instanceName, err))
 				return
 			}
-
-			// Get instance details
-			instanceRunning, err := p.ec2.DescribeInstances(context.Background(), &ec2.DescribeInstancesInput{
-				InstanceIds: []string{instanceID},
-			})
-			if err != nil {
-				fail(fmt.Errorf("error describing instance %s: %w", instanceName, err))
-				return
-			}
-
-			inst := instanceRunning.Reservations[0].Instances[0]
 			info.PublicDNS = aws.ToString(inst.PublicDnsName)
 			info.PublicIP = aws.ToString(inst.PublicIpAddress)
 			info.PrivateIP = aws.ToString(inst.PrivateIpAddress)
@@ -1038,7 +1021,7 @@ func (p *Provider) disableSourceDestCheck(cache *ClusterCache) error {
 // Available in the cache file.
 func (p *Provider) updateClusterStatus(cache *ClusterCache) error {
 	p.setClusterRecord(cache, "Ready", "Ready")
-	return p.writeClusterRecord(getAvailableConditions())
+	return p.writeRecord(getAvailableConditions())
 }
 
 // TODO: Add ELBv2 support for HA load balancer

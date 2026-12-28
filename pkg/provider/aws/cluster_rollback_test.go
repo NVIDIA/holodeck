@@ -1036,7 +1036,7 @@ func TestCreateCluster_SaysWhenTheRollbackCannotWriteTheCacheFile(t *testing.T) 
 
 			mark := f.Store.CallCount()
 			err := p.Create()
-			createErr := "error recording cluster resources in the cache file: " + injected.Error()
+			createErr := "error recording resources in the cache file: " + injected.Error()
 			if want := tt.want(createErr, cacheFile, w.id("subnet")); err == nil || err.Error() != want {
 				t.Fatalf("Create error:\n got: %v\nwant: %s", err, want)
 			}
