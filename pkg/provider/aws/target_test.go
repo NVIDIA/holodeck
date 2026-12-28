@@ -273,18 +273,17 @@ func TestCreateRecordsTheProfileRegion(t *testing.T) {
 // region and account keeps both in the cache file through its rollback,
 // with every resource the rollback left, so holodeck delete then removes
 // them, and the cache file, instead of taking it for a cache file from an
-// earlier holodeck or reporting success over a live resource. With strict
-// dependencies the fake refuses to delete a route table that a subnet
-// uses, as AWS does: the rollback, which deletes the route table before
-// the subnet, leaves it. A failure after RunInstances leaves the instance.
+// earlier holodeck or reporting success over a live resource. The rollback
+// leaves nothing unless one of its requests is denied.
 //
 // Mutations: write the cache file from the rollback without the region and
-// account -> the RunInstances rows RED; write it from the security group
-// ID alone -> the strict-dependency rows RED.
+// account -> every row RED; write it from the security group ID alone ->
+// the rows with a denied request RED.
 func TestDeleteAfterAFailedCreate(t *testing.T) {
 	for _, tc := range []struct {
 		method string
-		strict bool
+		// denied is the request of the rollback that is denied every time.
+		denied string
 	}{
 		{method: "CreateVpc"},
 		{method: "CreateSubnet"},
@@ -292,26 +291,34 @@ func TestDeleteAfterAFailedCreate(t *testing.T) {
 		{method: "CreateRouteTable"},
 		{method: "CreateSecurityGroup"},
 		{method: "RunInstances"},
-		{method: "RunInstances", strict: true},
-		{method: "CreateTags", strict: true},
-		{method: "ModifyNetworkInterfaceAttribute", strict: true},
+		{method: "RunInstances", denied: "DeleteRouteTable"},
+		{method: "CreateTags", denied: "TerminateInstances"},
+		{method: "ModifyNetworkInterfaceAttribute", denied: "DeleteSecurityGroup"},
 	} {
 		name := tc.method + " fails"
-		if tc.strict {
-			name += ", strict dependencies"
+		if tc.denied != "" {
+			name += ", " + tc.denied + " denied"
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("AWS_REGION", "")
 			f := awsfake.New()
 			f.Store.SetAccount(testAccount)
-			if tc.strict {
-				f.Store.StrictDependencies()
+			f.Store.StrictDependencies()
+			f.Store.StrictSecurityGroups()
+			unauthorized := errors.New("UnauthorizedOperation: you are not authorized to perform this operation")
+			f.Store.FailNext(tc.method, unauthorized)
+			if tc.denied != "" {
+				for range maxRetries {
+					f.Store.FailNext(tc.denied, unauthorized)
+				}
 			}
-			f.Store.FailNext(tc.method, errors.New("UnauthorizedOperation: you are not authorized to perform this operation"))
 			cacheFile := filepath.Join(t.TempDir(), "cache.yaml")
 
 			if err := newDeleteTestProvider(t, f, singleNodeEnv("failed-create"), cacheFile).Create(); err == nil {
 				t.Fatalf("Create error = nil, want the %s failure", tc.method)
+			}
+			if left := liveResources(f); (tc.denied != "") != (len(left) > 0) {
+				t.Fatalf("the rollback left %q", left)
 			}
 			props := cacheProps(t, cacheFile)
 			if props[regionProp] != "us-west-2" || props[accountProp] != testAccount {

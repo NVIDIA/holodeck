@@ -22,8 +22,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/require"
 
 	"github.com/NVIDIA/holodeck/api/holodeck/v1alpha1"
@@ -204,6 +207,68 @@ func TestActionEC2RollbackWhenCreateFails(t *testing.T) {
 	require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
 	require.NoDirExists(t, a.checkpointDir())
 	require.NoError(t, a.post())
+}
+
+// TestActionEC2InstanceNotFoundAfterLaunch: EC2 can answer NotFound for an
+// instance it launched and already reported as running. One such answer does
+// not fail the main phase. When the main phase fails for another reason
+// after the launch, it leaves nothing, whether EC2 answers NotFound to the
+// rollback's first request, to its first three, or to all of them: then the
+// rollback fails and the delete that follows it in the main phase finds the
+// instance. The post phase has nothing left to delete.
+// Mutations: describe the instance again after the wait, or take the first
+// NotFound for a deleted instance -> every row RED.
+func TestActionEC2InstanceNotFoundAfterLaunch(t *testing.T) {
+	const refused = "error creating EC2 instance: error disabling source/dest check: api error UnauthorizedOperation: injected"
+	for _, tc := range []struct {
+		name string
+		// notFound is how many DescribeInstances requests, after the one that
+		// sees the instance running, get NotFound.
+		notFound int
+		// fail makes the main phase fail after the launch.
+		fail bool
+		// rollbackFails is set when the create's rollback fails too.
+		rollbackFails bool
+	}{
+		{name: "the create goes on", notFound: 1},
+		{name: "one NotFound in the rollback", notFound: 1, fail: true},
+		{name: "three NotFound in the rollback", notFound: 3, fail: true},
+		{name: "only NotFound in the rollback", notFound: 8, fail: true, rollbackFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := newEC2Run(t)
+				a.r.awsOpts = append(a.r.awsOpts, awsprovider.WithSleep(time.Sleep))
+				a.f.Store.StrictDependencies()
+				a.f.Store.StrictSecurityGroups()
+				a.f.Store.FailNext("DescribeInstances", nil)
+				for range tc.notFound {
+					a.f.Store.FailNext("DescribeInstances", &smithy.GenericAPIError{Code: "InvalidInstanceID.NotFound", Message: "injected"})
+				}
+				if tc.fail {
+					a.f.Store.FailNext("ModifyNetworkInterfaceAttribute", &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "injected"})
+				}
+
+				err := a.create()
+
+				switch {
+				case !tc.fail:
+					require.NoError(t, err)
+					require.Equal(t, 1, a.f.Store.ResourceCounts()["instances"])
+				case tc.rollbackFails:
+					require.ErrorContains(t, err, refused+"; error rolling back the create, ")
+				default:
+					require.EqualError(t, err, refused)
+				}
+				if tc.fail {
+					require.True(t, a.f.Store.Empty(), "resources left by the main phase: %v", a.f.Store.ResourceCounts())
+					require.NoDirExists(t, a.checkpointDir())
+				}
+				require.NoError(t, a.post())
+				require.True(t, a.f.Store.Empty(), "resources left: %v", a.f.Store.ResourceCounts())
+			})
+		})
+	}
 }
 
 // TestActionEC2IgnoresForgedState: a status in the config input, before

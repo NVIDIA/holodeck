@@ -39,8 +39,6 @@ const (
 	defaultNATGatewayTimeout    = 5 * time.Minute
 )
 
-type cleanupFunc func() error
-
 // requireName refuses an environment without metadata.name. Create and
 // CreateCluster call it before any request: every resource carries the
 // name as its Name tag, and Delete acts only on resources whose Name tag is
@@ -56,8 +54,8 @@ func (p *Provider) requireName() error {
 // VPC, Subnet, Internet Gateway, Route Table, Security Group
 // If the environment specifies a cluster configuration, it delegates to CreateCluster()
 // It refuses an environment without metadata.name before any request
-// (requireName).
-func (p *Provider) Create() error {
+// (requireName). When a step fails, rollback deletes what the create made.
+func (p *Provider) Create() (err error) {
 	if err := p.requireName(); err != nil {
 		return err
 	}
@@ -82,106 +80,48 @@ func (p *Provider) Create() error {
 		return err
 	}
 
-	var cleanupStack []cleanupFunc
-	var err error
-
-	// Defer cleanup on failure - execute cleanup functions in reverse order
 	defer func() {
 		if err != nil {
-			p.log.Warning("Creation failed, rolling back created resources...")
-			for i := len(cleanupStack) - 1; i >= 0; i-- {
-				if cleanupErr := cleanupStack[i](); cleanupErr != nil {
-					p.log.Warning("Cleanup failed: %v", cleanupErr)
-				}
-			}
+			err = p.rollback(&ClusterCache{AWS: *cache}, err)
 		}
 	}()
 
 	if err = p.createVPC(cache); err != nil {
-		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating VPC"); updateErr != nil {
-			p.log.Warning("Failed to update degraded condition: %v", updateErr)
-		}
 		return fmt.Errorf("error creating VPC: %w", err)
 	}
-	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{Vpcid: cache.Vpcid}
-		return p.deleteVPC(cleanupCache)
-	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "VPC created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
 	}
 
 	if err = p.createSubnet(cache); err != nil {
-		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating subnet"); updateErr != nil {
-			p.log.Warning("Failed to update degraded condition: %v", updateErr)
-		}
 		return fmt.Errorf("error creating subnet: %w", err)
 	}
-	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{Subnetid: cache.Subnetid}
-		return p.deleteSubnet(cleanupCache)
-	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Subnet created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
 	}
 
 	if err = p.createInternetGateway(cache); err != nil {
-		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating Internet Gateway"); updateErr != nil {
-			p.log.Warning("Failed to update degraded condition: %v", updateErr)
-		}
 		return fmt.Errorf("error creating Internet Gateway: %w", err)
 	}
-	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{
-			InternetGwid: cache.InternetGwid,
-			Vpcid:        cache.Vpcid,
-		}
-		return p.deleteInternetGateway(cleanupCache)
-	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Internet Gateway created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
 	}
 
 	if err = p.createRouteTable(cache); err != nil {
-		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating route table"); updateErr != nil {
-			p.log.Warning("Failed to update degraded condition: %v", updateErr)
-		}
 		return fmt.Errorf("error creating route table: %w", err)
 	}
-	cleanupStack = append(cleanupStack, func() error {
-		cleanupCache := &AWS{
-			RouteTable: cache.RouteTable,
-			Vpcid:      cache.Vpcid,
-		}
-		return p.deleteRouteTable(cleanupCache)
-	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Route Table created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
 	}
 
 	if err = p.createSecurityGroup(cache); err != nil {
-		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating security group"); updateErr != nil {
-			p.log.Warning("Failed to update degraded condition: %v", updateErr)
-		}
 		return fmt.Errorf("error creating security group: %w", err)
 	}
-	cleanupStack = append(cleanupStack, func() error {
-		// deleteSecurityGroups writes the cache file from the cache it is
-		// given, and the later rollback steps do not write it, so it gets
-		// every ID and the region and account recordTarget recorded: Delete
-		// then removes what the rollback leaves, such as a route table AWS
-		// refuses to delete before its subnet, or an instance.
-		cleanupCache := *cache
-		return p.deleteSecurityGroups(&cleanupCache)
-	})
 	if err = p.updateProgressingCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Security Group created"); err != nil {
 		p.log.Warning("Failed to update progressing condition: %v", err)
 	}
 
 	if err = p.createEC2Instance(cache); err != nil {
-		if updateErr := p.updateDegradedCondition(*p.DeepCopy(), cache, "v1alpha1.Creating", "Error creating EC2 instance"); updateErr != nil {
-			p.log.Warning("Failed to update degraded condition: %v", updateErr)
-		}
 		return fmt.Errorf("error creating EC2 instance: %w", err)
 	}
 
@@ -549,30 +489,12 @@ func (p *Provider) createEC2Instance(cache *AWS) error {
 	}
 	cache.Instanceid = *instanceOut.Instances[0].InstanceId
 
-	waiterOptions := []func(*ec2.InstanceRunningWaiterOptions){
-		func(o *ec2.InstanceRunningWaiterOptions) {
-			o.MaxDelay = 1 * time.Minute
-			o.MinDelay = 5 * time.Second
-		},
-	}
-	waiter := ec2.NewInstanceRunningWaiter(p.ec2, waiterOptions...)
-
-	if err = waiter.Wait(context.Background(), &ec2.DescribeInstancesInput{
-		InstanceIds: []string{*instanceOut.Instances[0].InstanceId},
-	}, 5*time.Minute, waiterOptions...); err != nil {
+	running, err := p.waitForRunningInstance(cache.Instanceid)
+	if err != nil {
 		cancelLoading(logger.ErrLoadingFailed)
 		return fmt.Errorf("error waiting for instance to be in running state: %w", err)
 	}
-
-	// Describe instance now that is running
-	instanceRunning, err := p.ec2.DescribeInstances(context.Background(), &ec2.DescribeInstancesInput{
-		InstanceIds: []string{*instanceOut.Instances[0].InstanceId},
-	})
-	if err != nil {
-		cancelLoading(logger.ErrLoadingFailed)
-		return fmt.Errorf("error describing instances: %w", err)
-	}
-	cache.PublicDnsName = *instanceRunning.Reservations[0].Instances[0].PublicDnsName
+	cache.PublicDnsName = aws.ToString(running.PublicDnsName)
 
 	// tag network interface
 	instance := instanceOut.Instances[0]
@@ -607,6 +529,22 @@ func (p *Provider) createEC2Instance(cache *AWS) error {
 
 	cancelLoading(nil)
 	return nil
+}
+
+// waitForRunningInstance waits up to five minutes until the instance id runs
+// and returns it as the request that saw it running described it. Callers
+// do not describe it again: EC2 can answer InvalidInstanceID.NotFound for a
+// new instance even after a request saw it, and the waiter alone retries
+// that.
+func (p *Provider) waitForRunningInstance(id string) (*types.Instance, error) {
+	waiter := ec2.NewInstanceRunningWaiter(p.ec2, func(o *ec2.InstanceRunningWaiterOptions) {
+		o.MinDelay, o.MaxDelay = 5*time.Second, time.Minute
+	})
+	out, err := waiter.WaitForOutput(context.Background(), &ec2.DescribeInstancesInput{InstanceIds: []string{id}}, 5*time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return &out.Reservations[0].Instances[0], nil
 }
 
 // createPublicSubnet creates a public subnet (10.0.1.0/24) for NAT gateway and NLB.

@@ -132,22 +132,27 @@ var _ = Describe("AWS Mock E2E", Label("mock"), func() {
 	DescribeTable("single-node create rolls back cleanly on injected API failure",
 		func(failMethod string) {
 			p, fake, _, _ := newMockProvider("test_aws.yml")
+			fake.Store.StrictDependencies()
+			fake.Store.StrictSecurityGroups()
 			fake.Store.FailNext(failMethod, fmt.Errorf("injected: %s down", failMethod))
 
 			Expect(p.Create()).NotTo(Succeed())
 			Expect(fake.Store.Empty()).To(BeTrue(),
-				"cleanupStack left orphans after %s failure: %v", failMethod, fake.Store.ResourceCounts())
+				"rollback left orphans after %s failure: %v", failMethod, fake.Store.ResourceCounts())
 		},
 		Entry("at CreateSubnet", "CreateSubnet"),
 		Entry("at CreateInternetGateway", "CreateInternetGateway"),
 		Entry("at CreateRouteTable", "CreateRouteTable"),
 		Entry("at CreateSecurityGroup", "CreateSecurityGroup"),
 		Entry("at RunInstances", "RunInstances"),
+		Entry("after RunInstances", "CreateTags"),
 	)
 
 	DescribeTable("cluster create rolls back cleanly on injected API failure",
 		func(cfgFile, failMethod string) {
 			p, fake, _, _ := newMockProvider(cfgFile)
+			fake.Store.StrictDependencies()
+			fake.Store.StrictSecurityGroups()
 			fake.Store.FailNext(failMethod, fmt.Errorf("injected: %s down", failMethod))
 
 			Expect(p.Create()).NotTo(Succeed())
