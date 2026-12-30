@@ -119,8 +119,11 @@ type pathSpec struct {
 func parsePath(path string) pathSpec {
 	// Check for instance-id:path format
 	if idx := strings.Index(path, ":"); idx > 0 {
-		// Make sure it's not a Windows path like C:\
+		// Make sure it's not a Windows path like C:\ or a local path containing a separator before ':'
 		if idx == 1 && len(path) > 2 && path[2] == '\\' {
+			return pathSpec{path: path, isRemote: false}
+		}
+		if strings.ContainsAny(path[:idx], "/\\") {
 			return pathSpec{path: path, isRemote: false}
 		}
 		return pathSpec{

@@ -105,3 +105,15 @@ func TestParsePath_JustFilename(t *testing.T) {
 		t.Errorf("expected file.txt, got %s", spec.path)
 	}
 }
+
+func TestParsePath_LocalPathWithColonAfterSlash(t *testing.T) {
+	for _, p := range []string{"/tmp/2026-01-01T12:00:00.log", "./dir/a:b"} {
+		spec := parsePath(p)
+		if spec.isRemote {
+			t.Errorf("expected local path for %q, got remote %+v", p, spec)
+		}
+		if spec.path != p {
+			t.Errorf("expected %q, got %q", p, spec.path)
+		}
+	}
+}
