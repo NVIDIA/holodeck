@@ -26,10 +26,14 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
+	"log"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -583,6 +587,110 @@ func TestLoadConfigKeepsCredentialsFileSettings(t *testing.T) {
 	require.NotNil(t, got, "the custom CA bundle must reach the HTTP client")
 	assert.True(t, want.Equal(got), "root CAs must be exactly the ca_bundle certificate")
 	assert.True(t, rootCAs(t, base).Equal(got), "root CAs must equal LoadDefaultConfig's")
+}
+
+// TestLoadConfigSSOClientUsesCredentialsFileSettings: the SSO client behind
+// the preferred SSO credentials uses the CA bundle, FIPS and retry settings of
+// the credentials file, as every other client does.
+func TestLoadConfigSSOClientUsesCredentialsFileSettings(t *testing.T) {
+	const roleCredentials = `{"roleCredentials":{"accessKeyId":"AKIAHOLODECKFAKESSO1",` +
+		`"secretAccessKey":"fake","sessionToken":"fake","expiration":4102444800000}}`
+
+	tests := []struct {
+		name         string
+		config       string // extra lines of the profile in ~/.aws/config
+		keysFile     string // extra lines of the profile in ~/.aws/credentials
+		env          map[string]string
+		status       int
+		wantErr      string
+		wantRequests int32
+	}{
+		{
+			name:         "ca_bundle",
+			keysFile:     "ca_bundle = server.pem\n",
+			status:       http.StatusOK,
+			wantRequests: 1,
+		},
+		{
+			name:         "ca_bundle wins over the config file",
+			config:       "ca_bundle = other.pem\n",
+			keysFile:     "ca_bundle = server.pem\n",
+			status:       http.StatusOK,
+			wantRequests: 1,
+		},
+		{
+			name:     "AWS_CA_BUNDLE wins over ca_bundle",
+			keysFile: "ca_bundle = server.pem\nmax_attempts = 1\n",
+			env:      map[string]string{"AWS_CA_BUNDLE": "other.pem"},
+			wantErr:  "x509",
+		},
+		{
+			name:         "max_attempts",
+			keysFile:     "ca_bundle = server.pem\nmax_attempts = 2\n",
+			status:       http.StatusInternalServerError,
+			wantErr:      "exceeded maximum number of attempts, 2",
+			wantRequests: 2,
+		},
+		{
+			// The SDK refuses FIPS with a custom endpoint, before any request.
+			name:     "use_fips_endpoint",
+			keysFile: "ca_bundle = server.pem\nuse_fips_endpoint = true\n",
+			wantErr:  "FIPS and custom endpoint are not supported",
+		},
+		{
+			name:         "AWS_USE_FIPS_ENDPOINT wins over use_fips_endpoint",
+			keysFile:     "ca_bundle = server.pem\nuse_fips_endpoint = true\n",
+			env:          map[string]string{"AWS_USE_FIPS_ENDPOINT": "false"},
+			status:       http.StatusOK,
+			wantRequests: 1,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, roleCredentials)
+			}))
+			srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+			srv.StartTLS()
+			defer srv.Close()
+
+			home := isolateAWSEnv(t)
+			require.NoError(t, os.Unsetenv("AWS_CONFIG_FILE"))
+			require.NoError(t, os.Unsetenv("AWS_SHARED_CREDENTIALS_FILE"))
+			t.Setenv("AWS_ENDPOINT_URL_SSO", srv.URL)
+			// The fixtures name the PEM files relative to HOME.
+			abs := strings.NewReplacer("server.pem", filepath.Join(home, "server.pem"),
+				"other.pem", filepath.Join(home, "other.pem"))
+			for k, v := range tc.env {
+				t.Setenv(k, abs.Replace(v))
+			}
+			writeFile(t, filepath.Join(home, "server.pem"), string(pem.EncodeToMemory(
+				&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})))
+			writeFile(t, filepath.Join(home, "other.pem"), string(selfSignedPEM(t)))
+			writeFile(t, filepath.Join(home, ".aws", "config"),
+				withDefault(legacySSOConfig, abs.Replace(tc.config)))
+			writeFile(t, filepath.Join(home, ".aws", "credentials"),
+				"[default]\n"+staticKeys+abs.Replace(tc.keysFile))
+			writeFile(t, cachePath(home, testStartURL),
+				`{"accessToken":"fake","expiresAt":"2100-01-01T00:00:00Z"}`)
+
+			r := loadConfig(t)
+			require.NoError(t, r.err)
+			require.True(t, aws.IsCredentialsProvider(r.cfg.Credentials, (*ssocreds.Provider)(nil)))
+
+			creds, err := r.cfg.Credentials.Retrieve(context.Background())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "AKIAHOLODECKFAKESSO1", creds.AccessKeyID)
+			}
+			assert.Equal(t, tc.wantRequests, requests.Load())
+		})
+	}
 }
 
 // TestLoadConfigRejectsInvalidCredentialsFileCABundle: an invalid ca_bundle
