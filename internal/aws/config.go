@@ -17,6 +17,7 @@
 package aws
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -62,7 +63,8 @@ const preferSSOWarning = "AWS profile %q has SSO configured and static keys in t
 //
 // Only the credentials change. Every other setting (region, use_fips_endpoint,
 // ca_bundle, max_attempts, ...) comes from the full default load of both
-// files, and an error from that load is returned as is.
+// files, and an error from that load is returned as is. The SSO clients use
+// the same CA bundle, FIPS and retry settings.
 //
 // The warning is written once per process to the logger's Out writer
 // (os.Stderr by default), never to stdout, which carries machine-readable
@@ -102,10 +104,15 @@ func LoadConfig(ctx context.Context, log *logger.FunLogger, region string) (aws.
 		return cfg, nil
 	}
 
-	ssoCfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region),
+	clientOpts, err := ssoClientOptions(cfg, env, merged)
+	if err != nil {
+		return cfg, nil
+	}
+	ssoCfg, err := config.LoadDefaultConfig(ctx, append(clientOpts,
+		config.WithRegion(region),
 		config.WithSharedConfigFiles([]string{configFile}),
 		// An empty, non-nil list reads no credentials file at all.
-		config.WithSharedCredentialsFiles([]string{}))
+		config.WithSharedCredentialsFiles([]string{}))...)
 	if err != nil {
 		return cfg, nil
 	}
@@ -119,6 +126,28 @@ func LoadConfig(ctx context.Context, log *logger.FunLogger, region string) (aws.
 	preferSSOWarnOnce.Do(func() { warnPreferSSO(log, merged.Profile) })
 	cfg.Credentials = ssoCfg.Credentials
 	return cfg, nil
+}
+
+// ssoClientOptions returns the CA bundle, FIPS and retry settings of the full
+// load, for the SSO reload to use. The reload reads no credentials file, so
+// its SSO clients would otherwise miss the settings that are only there.
+// Load options win over the environment, so a value set there is left to it.
+func ssoClientOptions(cfg aws.Config, env config.EnvConfig, merged config.SharedConfig) ([]func(*config.LoadOptions) error, error) {
+	opts := []func(*config.LoadOptions) error{
+		config.WithRetryMaxAttempts(cfg.RetryMaxAttempts),
+		config.WithRetryMode(cfg.RetryMode),
+	}
+	if env.UseFIPSEndpoint == aws.FIPSEndpointStateUnset {
+		opts = append(opts, config.WithUseFIPSEndpoint(merged.UseFIPSEndpoint))
+	}
+	if env.CustomCABundle == "" && merged.CustomCABundle != "" {
+		pem, err := os.ReadFile(merged.CustomCABundle)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, config.WithCustomCABundle(bytes.NewReader(pem)))
+	}
+	return opts, nil
 }
 
 // sharedConfigOf returns the shared-config profile among cfg's
